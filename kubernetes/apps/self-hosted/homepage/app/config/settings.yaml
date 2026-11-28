@@ -9,6 +9,12 @@ blockStyle: refined
 statusStyle: dot
 useEqualHeights: true
 maxGroupColumns: 4
+# Default warn/danger label colours fail 4.5:1 on the dark cards; these keep the tint and pass.
+blockHighlights:
+  levels:
+    good: "bg-emerald-900/60 text-emerald-100"
+    warn: "bg-amber-900/50 text-amber-100"
+    danger: "bg-rose-900/70 text-rose-100"
 quicklaunch:
   searchDescriptions: true
   hideInternetSearch: false
