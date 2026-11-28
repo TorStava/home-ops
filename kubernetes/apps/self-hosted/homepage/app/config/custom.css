@@ -1,0 +1,12 @@
+/* A danger block must stand out and stay readable (>= 4.5:1). Homepage's built-in danger classes
+   give a pale label at 60% opacity on an untinted card, so tint the block itself. Matched by the
+   data attribute Homepage sets on every highlighted block. */
+.service-block[data-highlight-level="danger"] {
+  background-color: rgb(190 18 60 / 0.4) !important;
+  color: #ffe4e6 !important;
+}
+.service-block[data-highlight-level="danger"] .service-block-label,
+.service-block[data-highlight-level="danger"] .service-block-value {
+  color: #ffe4e6 !important;
+  opacity: 1 !important;
+}
