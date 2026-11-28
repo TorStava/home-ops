@@ -37,7 +37,7 @@ spec:
               sectionName: https
           annotations:
             gethomepage.dev/enabled: 'true'
-            gethomepage.dev/group: Observability
+            gethomepage.dev/group: Ops
             gethomepage.dev/name: Alertmanager
             gethomepage.dev/icon: alertmanager.svg
             gethomepage.dev/pod-selector: app.kubernetes.io/name=alertmanager
@@ -72,7 +72,7 @@ spec:
               sectionName: https
           annotations:
             gethomepage.dev/enabled: 'true'
-            gethomepage.dev/group: Observability
+            gethomepage.dev/group: Ops
             gethomepage.dev/name: Prometheus
             gethomepage.dev/icon: prometheus.svg
             gethomepage.dev/pod-selector: operator.prometheus.io/name=kube-prometheus-stack

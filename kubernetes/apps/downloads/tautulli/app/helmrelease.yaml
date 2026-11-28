@@ -70,7 +70,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Downloads
+          gethomepage.dev/group: Media
           gethomepage.dev/name: Tautulli
           gethomepage.dev/icon: tautulli.svg
           gethomepage.dev/app: tautulli

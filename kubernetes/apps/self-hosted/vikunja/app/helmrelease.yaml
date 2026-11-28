@@ -101,7 +101,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Documents
           gethomepage.dev/name: Vikunja
           gethomepage.dev/icon: vikunja.svg
           gethomepage.dev/app: *app
