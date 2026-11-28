@@ -110,7 +110,7 @@ spec:
         annotations:
           gethomepage.dev/enabled: "true"
           gethomepage.dev/name: Penpot
-          gethomepage.dev/group: Design
+          gethomepage.dev/group: Tools
           gethomepage.dev/icon: penpot.png
           gethomepage.dev/app: penpot
         rules:

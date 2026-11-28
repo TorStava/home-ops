@@ -140,7 +140,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Ops
           gethomepage.dev/name: n8n
           gethomepage.dev/icon: n8n.png
           gethomepage.dev/app: *app

@@ -74,7 +74,8 @@ spec:
           gethomepage.dev/name: Tdarr
           gethomepage.dev/group: Downloads
           gethomepage.dev/icon: tdarr.png
-          gethomepage.dev/app: tdarr
+          # Stopped on purpose (arr HEVC): external keeps the card without a pod status that would read as an error
+          gethomepage.dev/external: 'true'
         rules:
           - backendRefs:
               - name: "tdarr-app"

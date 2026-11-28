@@ -94,7 +94,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Documents
           gethomepage.dev/name: AFFiNE
           gethomepage.dev/icon: affine.png
           gethomepage.dev/app: *app

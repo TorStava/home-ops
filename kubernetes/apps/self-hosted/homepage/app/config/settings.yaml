@@ -4,28 +4,59 @@ favicon: https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png/homepage.png
 theme: dark
 color: slate
 headerStyle: clean
+cardStyle: hairline
+blockStyle: refined
+statusStyle: dot
+useEqualHeights: true
+maxGroupColumns: 4
+quicklaunch:
+  searchDescriptions: true
+  hideInternetSearch: false
+  provider: custom
+  url: https://kagi.com/search?q=
+  target: _blank
+# Order = reading order: health first, then the apps by how often they are opened.
 layout:
+  Status:
+    style: row
+    columns: 5
+    icon: mdi-heart-pulse
+  Ops:
+    style: row
+    columns: 4
+    icon: mdi-server-network
+  Projects:
+    style: row
+    columns: 4
+    icon: mdi-rocket-launch
   Media:
     style: row
     columns: 4
     icon: mdi-play-circle
-  Calendar:
-    style: column
-    icon: mdi-calendar
   Home:
-    style: column
-    icon: mdi-home-analytics
-  Dev Tools:
-    style: column
-    icon: mdi-desktop-tower
-  Observability:
-    style: column
-    icon: mdi-chart-line
-  Infrastructure:
     style: row
     columns: 4
-    icon: mdi-server
+    icon: mdi-home-analytics
+  Documents:
+    style: row
+    columns: 4
+    icon: mdi-file-document-multiple
   Downloads:
     style: row
     columns: 4
     icon: mdi-download
+    initiallyCollapsed: true
+  Tools:
+    style: row
+    columns: 4
+    icon: mdi-toolbox
+    initiallyCollapsed: true
+  Ops links:
+    style: row
+    columns: 4
+    icon: mdi-link-variant
+  Inspiration:
+    style: row
+    columns: 4
+    icon: mdi-lightbulb-outline
+    initiallyCollapsed: true

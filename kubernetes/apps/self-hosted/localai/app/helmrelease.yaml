@@ -75,7 +75,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Tools
           gethomepage.dev/name: LocalAI
           gethomepage.dev/icon: https://github.com/mudler/LocalAI/blob/master/cmd/launcher/logo.png
           gethomepage.dev/app: *app

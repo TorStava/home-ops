@@ -1,1 +1,208 @@
 ---
+# Services come from HTTPRoute annotations (gethomepage.dev/*). This file adds what has no route
+# card of its own: the Status row (Prometheus) and the Projects.
+#
+# Status cards stay neutral while a value is fine; only warn (amber) and danger (red) tint a block.
+# Highlight rules are matched by block label, and the first rule that matches wins.
+# Every query is plain PromQL against the in-cluster Prometheus.
+
+- Status:
+    - Alerts:
+        icon: mdi-bell-alert
+        href: https://alertmanager.${SECRET_DOMAIN}
+        description: Firing alerts and certificates
+        widget:
+          type: prometheusmetric
+          url: &prometheus http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090
+          refreshInterval: 30000
+          metrics:
+            - label: Critical
+              query: count(ALERTS{alertstate="firing",severity="critical",alertname!~"Watchdog|InfoInhibitor"}) or vector(0)
+              format: {type: number, options: {maximumFractionDigits: 0}}
+            - label: Warning
+              query: count(ALERTS{alertstate="firing",severity="warning",alertname!~"Watchdog|InfoInhibitor"}) or vector(0)
+              format: {type: number, options: {maximumFractionDigits: 0}}
+            - label: Cert days
+              query: min(certmanager_certificate_expiration_timestamp_seconds{issuer_name="letsencrypt-production"}) - time()
+              format: {type: number, scale: 1/86400, suffix: d, options: {maximumFractionDigits: 0}}
+          highlight:
+            Critical:
+              numeric:
+                - {level: danger, when: gte, value: 1}
+            Warning:
+              numeric:
+                - {level: warn, when: gte, value: 1}
+            Cert days:
+              numeric:
+                - {level: danger, when: lt, value: 7}
+                - {level: warn, when: lt, value: 20}
+
+    - Cluster:
+        icon: mdi-kubernetes
+        href: https://grafana.${SECRET_DOMAIN}/dashboards?query=global
+        description: Compute, pods and GitOps
+        widget:
+          type: prometheusmetric
+          url: *prometheus
+          refreshInterval: 30000
+          metrics:
+            - label: CPU
+              query: 100 * (1 - avg(rate(node_cpu_seconds_total{job="node-exporter",mode="idle"}[5m])))
+              format: {type: number, suffix: '%', options: {maximumFractionDigits: 0}}
+            - label: RAM
+              query: 100 * (1 - sum(node_memory_MemAvailable_bytes{job="node-exporter"}) / sum(node_memory_MemTotal_bytes{job="node-exporter"}))
+              format: {type: number, suffix: '%', options: {maximumFractionDigits: 0}}
+            - label: Pods down
+              query: count(kube_pod_status_ready{condition="false"} == 1 and on(namespace,pod) kube_pod_status_phase{phase=~"Pending|Running"} == 1) or vector(0)
+              format: {type: number, options: {maximumFractionDigits: 0}}
+            - label: Flux down
+              query: count(flux_resource_info{ready="False"}) or vector(0)
+              format: {type: number, options: {maximumFractionDigits: 0}}
+          highlight:
+            CPU:
+              numeric:
+                - {level: danger, when: gte, value: 90}
+                - {level: warn, when: gte, value: 75}
+            RAM:
+              numeric:
+                - {level: danger, when: gte, value: 90}
+                - {level: warn, when: gte, value: 80}
+            Pods down:
+              numeric:
+                - {level: danger, when: gte, value: 3}
+                - {level: warn, when: gte, value: 1}
+            Flux down:
+              numeric:
+                - {level: danger, when: gte, value: 3}
+                - {level: warn, when: gte, value: 1}
+
+    - Capacity:
+        icon: mdi-harddisk
+        href: https://grafana.${SECRET_DOMAIN}/dashboards?query=node%20exporter
+        description: Node disk, storage pool and volumes
+        widget:
+          type: prometheusmetric
+          url: *prometheus
+          refreshInterval: 60000
+          metrics:
+            - label: Node disk
+              query: 100 * (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var"} / node_filesystem_size_bytes{job="node-exporter",mountpoint="/var"})
+              format: {type: number, suffix: '%', options: {maximumFractionDigits: 0}}
+            - label: NAS pool
+              # The pool's root dataset is empty, so pool use = the top-level datasets' used space over (used + free).
+              query: >-
+                100 * sum(node_filesystem_size_bytes{job="truenas-node-exporter",fstype="zfs",mountpoint=~"/mnt/tank/[^/]+"} - node_filesystem_avail_bytes{job="truenas-node-exporter",fstype="zfs",mountpoint=~"/mnt/tank/[^/]+"})
+                / (sum(node_filesystem_size_bytes{job="truenas-node-exporter",fstype="zfs",mountpoint=~"/mnt/tank/[^/]+"} - node_filesystem_avail_bytes{job="truenas-node-exporter",fstype="zfs",mountpoint=~"/mnt/tank/[^/]+"}) + sum(node_filesystem_avail_bytes{job="truenas-node-exporter",mountpoint="/mnt/tank"}))
+              format: {type: number, suffix: '%', options: {maximumFractionDigits: 0}}
+            - label: Fullest PVC
+              query: max(100 * kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes)
+              format: {type: number, suffix: '%', options: {maximumFractionDigits: 0}}
+            - label: PVC over 80
+              query: count(100 * kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 80) or vector(0)
+              format: {type: number, options: {maximumFractionDigits: 0}}
+          highlight:
+            Node disk:
+              numeric:
+                - {level: danger, when: gte, value: 90}
+                - {level: warn, when: gte, value: 80}
+            NAS pool:
+              numeric:
+                - {level: danger, when: gte, value: 90}
+                - {level: warn, when: gte, value: 80}
+            Fullest PVC:
+              numeric:
+                - {level: danger, when: gte, value: 90}
+                - {level: warn, when: gte, value: 80}
+            PVC over 80:
+              numeric:
+                - {level: warn, when: gte, value: 1}
+
+    - Backups:
+        icon: mdi-backup-restore
+        href: https://grafana.${SECRET_DOMAIN}/dashboards?query=volsync
+        description: VolSync and Postgres backups
+        widget:
+          type: prometheusmetric
+          url: *prometheus
+          refreshInterval: 60000
+          metrics:
+            - label: VolSync stale
+              query: count(volsync_volume_out_of_sync == 1) or vector(0)
+              format: {type: number, options: {maximumFractionDigits: 0}}
+            - label: Missed 24h
+              query: sum(increase(volsync_missed_intervals_total[24h])) or vector(0)
+              format: {type: number, options: {maximumFractionDigits: 0}}
+            - label: Oldest DB
+              # CNPG backups run through the Barman Cloud plugin, which reports under its own prefix.
+              query: max(time() - barman_cloud_cloudnative_pg_io_last_available_backup_timestamp)
+              format: {type: number, scale: 1/3600, suffix: h, options: {maximumFractionDigits: 0}}
+            - label: DB failed
+              query: count(barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp > barman_cloud_cloudnative_pg_io_last_available_backup_timestamp) or vector(0)
+              format: {type: number, options: {maximumFractionDigits: 0}}
+          highlight:
+            VolSync stale:
+              numeric:
+                - {level: danger, when: gte, value: 5}
+                - {level: warn, when: gte, value: 1}
+            Missed 24h:
+              numeric:
+                - {level: danger, when: gte, value: 5}
+                - {level: warn, when: gte, value: 1}
+            Oldest DB:
+              numeric:
+                - {level: danger, when: gte, value: 50}
+                - {level: warn, when: gte, value: 30}
+            DB failed:
+              numeric:
+                - {level: danger, when: gte, value: 1}
+
+    - Hardware:
+        icon: mdi-server
+        href: https://grafana.${SECRET_DOMAIN}/dashboards?query=ilo
+        description: Server health, power and temperature
+        widget:
+          type: prometheusmetric
+          url: *prometheus
+          refreshInterval: 60000
+          metrics:
+            - label: Degraded
+              # Redfish health: 1 = OK, 2 = warning, 3 = critical. The block counts servers that are not OK.
+              query: count(redfish_system_health_state > 1) or vector(0)
+              format: {type: number, options: {maximumFractionDigits: 0}}
+            - label: PSU faults
+              query: count(redfish_chassis_power_powersupply_health > 1) or vector(0)
+              format: {type: number, options: {maximumFractionDigits: 0}}
+            - label: Power
+              query: sum(redfish_chassis_power_average_consumed_watts)
+              format: {type: number, suffix: ' W', options: {maximumFractionDigits: 0}}
+            - label: CPU temp
+              query: max(redfish_chassis_temperature_celsius{sensor=~".*CPU.*"})
+              format: {type: number, suffix: ' °C', options: {maximumFractionDigits: 0}}
+          highlight:
+            Degraded:
+              numeric:
+                - {level: danger, when: gte, value: 1}
+            PSU faults:
+              numeric:
+                - {level: danger, when: gte, value: 1}
+            CPU temp:
+              numeric:
+                - {level: danger, when: gte, value: 85}
+                - {level: warn, when: gte, value: 75}
+
+- Projects:
+    - Slektly:
+        icon: mdi-family-tree
+        href: https://${SECRET_DOMAIN_SLEKTLY}
+        description: Family tree
+        siteMonitor: https://${SECRET_DOMAIN_SLEKTLY}
+    - Turvis:
+        icon: mdi-home-city
+        href: https://app.${SECRET_DOMAIN_TURVIS}
+        description: Holiday-rental booking
+        siteMonitor: https://app.${SECRET_DOMAIN_TURVIS}
+    - Afterword:
+        icon: mdi-email-lock
+        href: https://${SECRET_DOMAIN_AFTERWORD}
+        description: Live app
+        siteMonitor: https://${SECRET_DOMAIN_AFTERWORD}

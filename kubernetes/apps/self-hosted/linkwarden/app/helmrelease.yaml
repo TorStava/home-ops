@@ -78,7 +78,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Documents
           gethomepage.dev/name: Linkwarden
           gethomepage.dev/icon: linkwarden.png
           gethomepage.dev/app: linkwarden
