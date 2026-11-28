@@ -165,12 +165,13 @@
           url: *prometheus
           refreshInterval: 60000
           metrics:
-            - label: Degraded
-              # Redfish health: 1 = OK, 2 = warning, 3 = critical. The block counts servers that are not OK.
-              query: count(redfish_system_health_state > 1) or vector(0)
+            - label: Faults
+              # Firing Redfish alerts, so the card follows the alert rules (including their exclusion
+              # for the PSU left unplugged on purpose) instead of the raw health state, which stays 2.
+              query: count(ALERTS{alertstate="firing",alertname=~"Redfish.*"}) or vector(0)
               format: {type: number, options: {maximumFractionDigits: 0}}
             - label: PSU faults
-              query: count(redfish_chassis_power_powersupply_health > 1) or vector(0)
+              query: count(ALERTS{alertstate="firing",alertname="RedfishPowerSupplyUnhealthy"}) or vector(0)
               format: {type: number, options: {maximumFractionDigits: 0}}
             - label: Power
               query: sum(redfish_chassis_power_average_consumed_watts)
@@ -179,7 +180,7 @@
               query: max(redfish_chassis_temperature_celsius{sensor=~".*CPU.*"})
               format: {type: number, suffix: ' °C', options: {maximumFractionDigits: 0}}
           highlight:
-            Degraded:
+            Faults:
               numeric:
                 - {level: danger, when: gte, value: 1}
             PSU faults:
