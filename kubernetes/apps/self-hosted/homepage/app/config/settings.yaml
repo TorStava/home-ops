@@ -9,12 +9,11 @@ blockStyle: refined
 statusStyle: dot
 useEqualHeights: true
 maxGroupColumns: 4
-# Default warn/danger label colours fail 4.5:1 on the dark cards; these keep the tint and pass.
+# The default danger label colour (rose-400) fails 4.5:1 on the dark cards. Homepage's CSS is built
+# without a safelist, so only classes already in it work here (check with grep -F on the live CSS).
 blockHighlights:
   levels:
-    good: "bg-emerald-900/60 text-emerald-100"
-    warn: "bg-amber-900/50 text-amber-100"
-    danger: "bg-rose-900/70 text-rose-100"
+    danger: "bg-rose-700/45 text-rose-200 dark:bg-rose-950/70 dark:text-rose-100"
 quicklaunch:
   searchDescriptions: true
   hideInternetSearch: false
