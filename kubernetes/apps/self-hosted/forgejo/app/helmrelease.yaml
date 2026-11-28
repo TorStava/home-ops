@@ -63,7 +63,7 @@ spec:
           sectionName: https
       annotations:
         gethomepage.dev/enabled: "true"
-        gethomepage.dev/group: Home
+        gethomepage.dev/group: Ops
         gethomepage.dev/name: Forgejo
         gethomepage.dev/icon: forgejo.svg
         gethomepage.dev/app: *app

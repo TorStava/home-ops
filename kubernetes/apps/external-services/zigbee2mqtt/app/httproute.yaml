@@ -6,6 +6,7 @@ metadata:
   annotations:
     gethomepage.dev/enabled: 'true'
     gethomepage.dev/group: Home
+    gethomepage.dev/external: 'true'
     gethomepage.dev/name: Zigbee2MQTT
     gethomepage.dev/icon: zigbee2mqtt.svg
     gethomepage.dev/href: https://${APP}.${SECRET_DOMAIN}

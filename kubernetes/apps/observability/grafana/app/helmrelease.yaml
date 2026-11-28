@@ -390,7 +390,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Observability
+          gethomepage.dev/group: Ops
           gethomepage.dev/name: Grafana
           gethomepage.dev/icon: grafana.svg
 

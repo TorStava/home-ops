@@ -80,7 +80,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Ops
           gethomepage.dev/name: ntfy
           gethomepage.dev/icon: ntfy.svg
           gethomepage.dev/app: *app

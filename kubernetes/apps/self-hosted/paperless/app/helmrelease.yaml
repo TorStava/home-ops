@@ -152,7 +152,7 @@ spec:
           - backendRefs: [{}]
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Documents
           gethomepage.dev/name: Paperless
           gethomepage.dev/icon: paperless-ngx.png
           gethomepage.dev/widget.type: paperlessngx

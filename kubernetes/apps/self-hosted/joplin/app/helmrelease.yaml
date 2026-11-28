@@ -109,7 +109,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Documents
           gethomepage.dev/name: Joplin
           gethomepage.dev/icon: joplin.png
           gethomepage.dev/app: *app

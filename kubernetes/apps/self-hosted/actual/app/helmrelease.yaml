@@ -51,7 +51,7 @@ spec:
                 port: *port
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Finance
+          gethomepage.dev/group: Documents
           gethomepage.dev/name: Actual Budget
           gethomepage.dev/description: Personal finance manager
           gethomepage.dev/icon: actual-budget.svg

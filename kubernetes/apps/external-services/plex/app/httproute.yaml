@@ -5,7 +5,8 @@ metadata:
   name: ${APP}
   annotations:
     gethomepage.dev/enabled: 'true'
-    gethomepage.dev/group: Home
+    gethomepage.dev/group: Media
+    gethomepage.dev/external: 'true'
     gethomepage.dev/name: Plex
     gethomepage.dev/icon: plex.svg
     gethomepage.dev/href: https://${APP}.${SECRET_DOMAIN}

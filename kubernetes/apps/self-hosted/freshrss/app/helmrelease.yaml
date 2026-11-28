@@ -129,7 +129,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Documents
           gethomepage.dev/name: FreshRSS
           gethomepage.dev/description: Personal news reader
           gethomepage.dev/icon: freshrss.svg
@@ -146,12 +146,6 @@ spec:
           - name: internal
             namespace: kube-system
             sectionName: https
-        annotations:
-          gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
-          gethomepage.dev/name: Full-Text RSS
-          gethomepage.dev/description: FiveFilters Full-Text RSS extracts full article content and converts summary feeds into full-text feeds.
-          gethomepage.dev/icon: mdi-rss
         rules:
           - backendRefs:
               - identifier: fivefilters
@@ -163,12 +157,6 @@ spec:
           - name: internal
             namespace: kube-system
             sectionName: https
-        annotations:
-          gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
-          gethomepage.dev/name: mkfd
-          gethomepage.dev/description: Self-hosted feed generation toolkit
-          gethomepage.dev/icon: mdi-rss-box
         rules:
           - backendRefs:
               - identifier: mkfd

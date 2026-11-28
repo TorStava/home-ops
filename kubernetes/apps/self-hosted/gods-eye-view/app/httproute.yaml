@@ -10,7 +10,7 @@ metadata:
   name: gods-eye-view
   annotations:
     gethomepage.dev/enabled: "true"
-    gethomepage.dev/group: Home
+    gethomepage.dev/group: Tools
     gethomepage.dev/name: God's Eye View
     gethomepage.dev/icon: mdi-earth
     gethomepage.dev/description: Live 3D globe of aircraft, ships and satellites
