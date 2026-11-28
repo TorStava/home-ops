@@ -26,7 +26,29 @@ spec:
         annotations:
           reloader.stakater.com/auto: 'true'
         initContainers:
+          # gluetun's built-in PureVPN server list is from 2023 and dead (hostnames gone, IPs silent),
+          # so refresh it on every pod start; gluetun reads the newer /gluetun/servers.json.
+          # If the update fails the init container fails and retries, rather than gluetun
+          # falling back to the dead built-in list.
+          gluetun-update:
+            image:
+              repository: ghcr.io/qdm12/gluetun
+              tag: v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
+            args: [update, -enduser, -providers, purevpn]
+            env:
+              TZ: ${TIMEZONE}
+            securityContext:
+              runAsNonRoot: false
+              runAsUser: 0
+              runAsGroup: 0
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: false
+              capabilities: { drop: [ALL] }
+            resources:
+              requests:
+                cpu: 20m
           gluetun:
+            dependsOn: gluetun-update
             image:
               repository: ghcr.io/qdm12/gluetun
               tag: v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
@@ -42,8 +64,8 @@ spec:
               VPN_SERVICE_PROVIDER: purevpn
               VPN_TYPE: openvpn
               OPENVPN_PROTOCOL: udp
-              # gluetun keeps its own PureVPN server list and picks another server when one fails
-              SERVER_COUNTRIES: Netherlands
+              # several countries: the fresh PureVPN list has one UDP server per country in some, so failover needs more than one
+              SERVER_COUNTRIES: Netherlands,Germany,Sweden,Denmark,Norway
               VPN_INTERFACE: tun0
             envFrom:
               - secretRef:
@@ -215,6 +237,14 @@ spec:
             vuetorrent:
               - path: /addons
                 subPath: addons
+      gluetun-servers:
+        type: emptyDir
+        advancedMounts:
+          *app :
+            gluetun-update:
+              - path: /gluetun
+            gluetun:
+              - path: /gluetun
       gluetun-auth:
         type: secret
         name: '{{ .Release.Name }}-gluetun'
