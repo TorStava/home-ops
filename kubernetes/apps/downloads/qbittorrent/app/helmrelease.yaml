@@ -64,7 +64,7 @@ spec:
               VPN_SERVICE_PROVIDER: purevpn
               VPN_TYPE: openvpn
               OPENVPN_PROTOCOL: udp
-              # several countries: the fresh PureVPN list has one UDP server per country in some, so failover needs more than one
+              # several countries: the fresh PureVPN list has one UDP server per country, so five countries give five servers to fail over across
               SERVER_COUNTRIES: Netherlands,Germany,Sweden,Denmark,Norway
               VPN_INTERFACE: tun0
             envFrom:
