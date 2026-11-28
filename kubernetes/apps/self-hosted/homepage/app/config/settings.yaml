@@ -9,6 +9,11 @@ blockStyle: refined
 statusStyle: dot
 useEqualHeights: true
 maxGroupColumns: 4
+# The default danger label colour (rose-400) fails 4.5:1 on the dark cards. Homepage's CSS is built
+# without a safelist, so only classes already in it work here (check with grep -F on the live CSS).
+blockHighlights:
+  levels:
+    danger: "bg-rose-700/45 text-rose-200 dark:bg-rose-950/70 dark:text-rose-100"
 quicklaunch:
   searchDescriptions: true
   hideInternetSearch: false
