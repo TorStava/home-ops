@@ -1,0 +1,85 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: generic-device-plugin
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+  driftDetection:
+    mode: enabled
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    controllers:
+      generic-device-plugin:
+        type: daemonset
+        containers:
+          app:
+            image:
+              repository: docker.io/squat/generic-device-plugin
+              tag: 0ae0011@sha256:6fd8023741b24c0302a97153605ff77f4d55535a4b5a8b0c8502b208e8310525
+            args:
+              # Exposes /dev/net/tun as the extended resource devic.es/tun, so a pod that
+              # needs a tunnel device asks for `resources.limits: devic.es/tun: 1` instead of
+              # running privileged. Each pod holds one of the slots while it runs.
+              - --device
+              - |
+                name: tun
+                groups:
+                  - count: 5
+                    paths:
+                      - path: /dev/net/tun
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: &port 8080
+                  periodSeconds: 30
+            ports:
+              - name: http
+                containerPort: *port
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: [ALL] }
+              seccompProfile: { type: RuntimeDefault }
+            resources:
+              requests:
+                cpu: 10m
+                memory: 10Mi
+              limits:
+                memory: 32Mi
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      # the kubelet's device-plugins directory is root-only
+      securityContext:
+        runAsNonRoot: false
+        runAsUser: 0
+        runAsGroup: 0
+      tolerations:
+        - operator: Exists
+    persistence:
+      device-plugins:
+        type: hostPath
+        hostPath: /var/lib/kubelet/device-plugins
+        globalMounts:
+          - path: /var/lib/kubelet/device-plugins
+      dev-net:
+        type: hostPath
+        hostPath: /dev/net
+        globalMounts:
+          - path: /dev/net
+            readOnly: true

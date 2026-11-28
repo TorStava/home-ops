@@ -39,12 +39,15 @@ spec:
               FIREWALL_OUTBOUND_SUBNETS: 10.42.0.0/16,10.43.0.0/16 # Allow access to k8s subnets
               HEALTH_SERVER_ADDRESS: :9999
               HEALTH_SUCCESS_WAIT_DURATION: 10s
-              VPN_TYPE: "wireguard"
-              WIREGUARD_ENDPOINT_PORT: 51820
+              VPN_SERVICE_PROVIDER: purevpn
+              VPN_TYPE: openvpn
+              OPENVPN_PROTOCOL: udp
+              # gluetun keeps its own PureVPN server list and picks another server when one fails
+              SERVER_COUNTRIES: Netherlands
               VPN_INTERFACE: tun0
             envFrom:
               - secretRef:
-                  name: wireguard
+                  name: gluetun
             probes:
               startup:
                 enabled: true
@@ -61,14 +64,6 @@ spec:
                   successThreshold: 1
                   timeoutSeconds: 5
                   failureThreshold: 30
-            lifecycle:
-              postStart:
-                exec:
-                  command:
-                    - /bin/sh
-                    - -c
-                    - >-
-                      (ip rule del table 51820; ip -6 rule del table 51820) || true
             restartPolicy: Always
             securityContext:
               # can't be non-root, or it has no access to tunnel
@@ -82,6 +77,9 @@ spec:
             resources:
               requests:
                 cpu: 20m
+              limits:
+                # /dev/net/tun for OpenVPN, from the generic-device-plugin (no privileged needed)
+                devic.es/tun: 1
           # TODO: Replace once gluetun supports socks5, nothing supports shadowsocks
           socks5:
             restartPolicy: Always
