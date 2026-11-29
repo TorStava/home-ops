@@ -38,8 +38,29 @@ spec:
               prefix: loki_index_
               period: 24h
       limits_config:
-        retention_period: 720h
+        # 90 days. The compactor below does the deleting: without it this is only a query limit.
+        retention_period: 2160h
         max_query_series: 100000
+      compactor:
+        working_directory: /var/loki/compactor
+        retention_enabled: true
+        delete_request_store: filesystem
+      # Alerts on log lines: rules come from ConfigMaps labelled loki_rule (see ./rules),
+      # which the chart's rules sidecar writes under /rules/<tenant>; auth is off, so the tenant is "fake".
+      rulerConfig:
+        storage:
+          type: local
+          local:
+            directory: /rules
+        rule_path: /tmp/loki-rules
+        alertmanager_url: http://kube-prometheus-stack-alertmanager.observability.svc.cluster.local:9093
+        enable_alertmanager_v2: true
+        ring:
+          kvstore:
+            store: inmemory
+    sidecar:
+      rules:
+        folderAnnotation: k8s-sidecar-target-directory
     singleBinary:
       replicas: 1
       persistence:

@@ -5,3 +5,13 @@ kind: Kustomization
 resources:
   - ./helmrelease.yaml
   - ./ocirepository.yaml
+configMapGenerator:
+  - name: loki-rules-slektly
+    files:
+      - slektly.yaml=./rules/slektly.yaml
+    options:
+      disableNameSuffixHash: true
+      labels:
+        loki_rule: "1"
+      annotations:
+        k8s-sidecar-target-directory: /rules/fake
