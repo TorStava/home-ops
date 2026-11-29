@@ -14,7 +14,7 @@ The snapshot is taken while Loki runs: it holds the WAL, so Loki replays what wa
 
 ## Restore test
 
-Scratch objects, none committed; everything in `observability`). Use the local repository; swap `loki-volsync-remote-secret` to test the R2 copy too.
+Scratch objects, none committed, all in `observability`. Use the local repository; swap `loki-volsync-remote-secret` to test the R2 copy too.
 
 1. Scratch volume and the restore of the latest backup into it (`copyMethod: Direct` writes straight into the claim, so `storage-loki-0` is never touched):
    ```sh
