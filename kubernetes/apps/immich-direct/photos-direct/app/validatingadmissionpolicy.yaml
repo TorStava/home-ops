@@ -33,7 +33,9 @@ spec:
         object.spec.endpoints[0].?labels == oldObject.spec.endpoints[0].?labels &&
         object.spec.endpoints[0].?providerSpecific == oldObject.spec.endpoints[0].?providerSpecific &&
         object.metadata.?labels == oldObject.metadata.?labels &&
-        object.metadata.?annotations == oldObject.metadata.?annotations
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+        object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences
       message: the DDNS job may change only the target of the one A record
     - expression: >-
         size(object.spec.endpoints[0].targets) == 1 &&

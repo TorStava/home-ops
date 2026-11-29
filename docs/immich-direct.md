@@ -46,12 +46,16 @@ phone ──https──▶ home public IP :443 ──router port-forward──�
     or a new TTL.
   - **Editing the record later:** Flux creates the DNSEndpoint once and never applies a later git edit to it
     (`IfNotPresent`), so a change to its TTL, proxied setting or name does not reach the cluster on its own. To
-    apply one, merge it, then delete the object and let Flux create it again:
+    apply one, merge it, then delete the object and let Flux create it again from the new revision:
 
     ```
     kubectl -n immich-direct delete dnsendpoint photos-direct
-    flux reconcile kustomization photos-direct -n immich-direct
+    flux reconcile kustomization photos-direct -n immich-direct --with-source
+    kubectl -n immich-direct get dnsendpoint photos-direct -o yaml
     ```
+
+    Keep `--with-source`: without it, Flux may still be on the old revision, recreate the old object, and from then
+    on skip the edit without an error. The last command shows whether the edit landed.
 
     The public record then holds the placeholder (or is briefly gone) until the next DDNS run, at most about
     5 minutes.

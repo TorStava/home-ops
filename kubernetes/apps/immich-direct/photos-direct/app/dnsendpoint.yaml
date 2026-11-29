@@ -6,7 +6,8 @@
 # sets the real address within 5 minutes and whenever it changes.
 # The cost of IfNotPresent: a later git edit here (TTL, proxied, name) never reaches the cluster. To apply one, merge,
 # then `kubectl -n immich-direct delete dnsendpoint photos-direct` and `flux reconcile ks photos-direct -n
-# immich-direct`; the public record is on the placeholder (or gone) for up to about 5 minutes.
+# immich-direct --with-source` (without --with-source Flux may recreate the old revision, and the edit is then skipped
+# for good), and read the object back to check; the public record is on the placeholder (or gone) for up to 5 minutes.
 # validatingadmissionpolicy.yaml compares each change with the object's old value, so such an edit needs no change there.
 # yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/externaldns.k8s.io/dnsendpoint_v1alpha1.json
 apiVersion: externaldns.k8s.io/v1alpha1
