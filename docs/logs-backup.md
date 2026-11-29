@@ -12,7 +12,9 @@ while Loki's claim is created by the StatefulSet and must not be replaced. The m
 
 The snapshot is taken while Loki runs: it holds the WAL, so Loki replays what was not flushed to chunks on start.
 
-Restore test (scratch objects, none committed; everything in `observability`). Use the local repository; swap `loki-volsync-remote-secret` to test the R2 copy too.
+## Restore test
+
+Scratch objects, none committed; everything in `observability`). Use the local repository; swap `loki-volsync-remote-secret` to test the R2 copy too.
 
 1. Scratch volume and the restore of the latest backup into it (`copyMethod: Direct` writes straight into the claim, so `storage-loki-0` is never touched):
    ```sh
@@ -48,7 +50,6 @@ Restore test (scratch objects, none committed; everything in `observability`). U
    YAML
    kubectl -n observability get replicationdestination loki-restore-test -w   # wait for lastSyncTime
    ```
-   If the pod mounting the claim later refuses `Direct` while the mover is up, wait for the destination to finish first.
 2. Throwaway Loki on the restored volume. It has its own minimal config: no memberlist (it must not join the live ring), no compactor retention (it must not delete anything), no caches:
    ```sh
    kubectl -n observability apply -f - <<'YAML'
