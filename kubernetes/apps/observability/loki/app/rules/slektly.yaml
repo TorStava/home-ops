@@ -1,0 +1,29 @@
+groups:
+  - name: slektly-logs
+    rules:
+      # Messages are fixed strings in the slektly server (server/trees.ts, server/main.ts, server/notices.ts).
+      # Alert text is static on purpose: it never repeats a log line or a label that could hold user data.
+      - alert: SlektlyStoredViewOverTrigger
+        expr: sum(count_over_time({namespace="self-hosted", app="slektly"} |= "a stored view passed the ADR 0031 trigger" [1h])) > 0
+        labels:
+          severity: warning
+          app: slektly
+        annotations:
+          summary: Slektly stored a tree view past the ADR 0031 size trigger
+          description: Slektly stored a tree view past the ADR 0031 size trigger in the last hour. Read the server log for the tree id and sizes.
+      - alert: SlektlyRebuildFailed
+        expr: sum(count_over_time({namespace="self-hosted", app="slektly"} |= "rebuild failed, tried again later" [1h])) > 0
+        labels:
+          severity: warning
+          app: slektly
+        annotations:
+          summary: Slektly could not rebuild a published tree
+          description: Slektly failed to rebuild a published tree in the last hour and will try again. Read the server log for the tree id.
+      - alert: SlektlyNoticePassFailed
+        expr: sum(count_over_time({namespace="self-hosted", app="slektly"} |= "mail notice pass failed" [1h])) > 0
+        labels:
+          severity: warning
+          app: slektly
+        annotations:
+          summary: Slektly mail notice pass failed
+          description: A Slektly mail notice pass failed in the last hour. Read the server log for the error code.
