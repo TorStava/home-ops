@@ -23,6 +23,11 @@ so chunks past that age are deleted from the volume; without it nothing is delet
 The 50Gi volume is sized for it: ingest is about 0.5 GB of stored chunks per week, so 90 days is about 7 GB.
 Check the volume with `kubelet_volume_stats_used_bytes{persistentvolumeclaim="storage-loki-0"}`.
 
+One stream is kept shorter: the direct gateway's access log, `{log_stream="direct-gateway-access"}`, 30 days
+(`limits_config.retention_stream`, 720h, priority 1). Alloy sets that label on the access-log lines of
+`kube-system/direct` that Cilium's Envoy writes to its stdout; they hold client addresses. See
+`docs/immich-direct.md`, "Access log". The label value is fixed, so it adds one stream.
+
 ## Deleting logs, and who can reach Loki
 
 `limits_config.deletion_mode: filter-and-delete` turns on the delete API (`POST /loki/api/v1/delete`): it removes
@@ -67,6 +72,7 @@ all severity `warning`, each firing on any matching line in the last hour:
 | `SlektlyStoredViewOverTrigger` | `a stored view passed the ADR 0031 trigger` |
 | `SlektlyRebuildFailed` | `rebuild failed, tried again later` |
 | `SlektlyNoticePassFailed` | `mail notice pass failed` |
+| `DirectGatewayErrorBurst` | one client address got over 30 answers with status 401 or 404 from the direct gateway in 10 minutes (`rules/direct-gateway.yaml`) |
 
 Alert text is fixed. It never repeats a log line or a label that could hold user data, so read the log in Grafana
 (Explore, Loki) for the tree id or error code.

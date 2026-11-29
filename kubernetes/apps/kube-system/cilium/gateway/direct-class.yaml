@@ -1,0 +1,50 @@
+---
+# A GatewayClass of its own for the direct gateway, because Cilium takes access-log settings from the GatewayClass
+# (CiliumGatewayClassConfig), not from a single Gateway. Only gateways in this class write an access log; external
+# and internal stay on the plain "cilium" class and log nothing.
+# yaml-language-server: $schema=https://datreeio.github.io/CRDs-catalog/cilium.io/ciliumgatewayclassconfig_v2alpha1.json
+apiVersion: cilium.io/v2alpha1
+kind: CiliumGatewayClassConfig
+metadata:
+  name: direct
+spec:
+  description: Gateway class of the direct gateway, with an access log
+  # No service.externalTrafficPolicy here: "Local" makes the L2 announcer drop the LB IP (a gateway Service has no
+  # Endpoints, so no node qualifies) and the gateway stops answering. The default, "Cluster", keeps the real client
+  # address on this single-node cluster: Envoy takes the connection on the node that got it, with no extra hop and
+  # no SNAT.
+  telemetry:
+    accessLogs:
+      # One JSON line per request on the stdout of the cilium-envoy pod. Alloy picks it up by the "gateway" field
+      # and puts it in its own Loki stream (kubernetes/apps/observability/alloy). Fields are listed one by one on
+      # purpose: nothing logs a query string, a header other than User-Agent, or a cookie. PATH(NQ:...) drops the
+      # query string, which for Immich holds share-link keys and tokens. Long values are cut so a client cannot
+      # inflate the stream.
+      - format: JSON
+        targets:
+          - HTTP
+        json:
+          gateway: "%CILIUM_GATEWAY_NAMESPACE%/%CILIUM_GATEWAY_NAME%"
+          time: "%START_TIME%"
+          client_ip: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+          method: "%REQUEST_HEADER(:METHOD)%"
+          path: "%PATH(NQ:ORIG_OR_PATH):512%"
+          status: "%RESPONSE_CODE%"
+          bytes_in: "%BYTES_RECEIVED%"
+          bytes_out: "%BYTES_SENT%"
+          duration_ms: "%DURATION%"
+          user_agent: "%REQUEST_HEADER(USER-AGENT):256%"
+---
+# yaml-language-server: $schema=https://kubernetes.io/schema/gateway.networking.k8s.io/gatewayclass_v1.json
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: cilium-direct
+spec:
+  controllerName: io.cilium/gateway-controller
+  description: Cilium gateways with an access log (the direct gateway)
+  parametersRef:
+    group: cilium.io
+    kind: CiliumGatewayClassConfig
+    name: direct
+    namespace: kube-system

@@ -28,3 +28,12 @@ configMapGenerator:
         loki_rule: "1"
       annotations:
         k8s-sidecar-target-directory: /rules/fake
+  - name: loki-rules-direct-gateway
+    files:
+      - direct-gateway.yaml=./rules/direct-gateway.yaml
+    options:
+      disableNameSuffixHash: true
+      labels:
+        loki_rule: "1"
+      annotations:
+        k8s-sidecar-target-directory: /rules/fake
