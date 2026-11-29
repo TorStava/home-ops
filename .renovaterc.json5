@@ -84,7 +84,7 @@
         "ghcr.io/siderolabs/kubelet",
       ],
       automerge: false,
-      labels: ["upgrade/talos-manual"],
+      addLabels: ["upgrade/talos-manual"],
     },
     {
       // Tested Sun 29 Nov 2026 on a throwaway gotenberg 9.10.3 pod: Paperless-ngx 3.4.1
