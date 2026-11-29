@@ -9,6 +9,9 @@ spec:
   commonMetadata:
     labels:
       app.kubernetes.io/name: *app
+  dependsOn:
+    - name: volsync
+      namespace: volsync-system
   healthChecks:
     - apiVersion: helm.toolkit.fluxcd.io/v2
       kind: HelmRelease
@@ -16,6 +19,12 @@ spec:
       namespace: *namespace
   interval: 1h
   path: ./kubernetes/apps/observability/loki/app
+  postBuild:
+    substitute:
+      APP: *app
+      # the mover runs as Loki does (securityContext of the chart), to read its files
+      VOLSYNC_PUID: "10001"
+      VOLSYNC_PGID: "10001"
   prune: true
   retryInterval: 2m
   sourceRef:
