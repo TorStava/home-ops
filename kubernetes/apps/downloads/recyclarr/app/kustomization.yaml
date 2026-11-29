@@ -12,5 +12,7 @@ configMapGenerator:
       - settings.yml=./resources/settings.yaml
       - radarr-not-mkv.json=./resources/custom-formats/radarr-not-mkv.json
       - sonarr-not-mkv.json=./resources/custom-formats/sonarr-not-mkv.json
+      - radarr-hevc-webrip.json=./resources/custom-formats/radarr-hevc-webrip.json
+      - sonarr-hevc-webrip.json=./resources/custom-formats/sonarr-hevc-webrip.json
 generatorOptions:
   disableNameSuffixHash: true

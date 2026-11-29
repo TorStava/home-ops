@@ -35,6 +35,13 @@ sonarr:
         assign_scores_to:
           - name: HD HEVC
             score: -1000
+      # HEVC guards: a release with no group, or a WEBRip re-encode, is not the HEVC we want.
+      - trash_ids:
+          - 82d40da2bc6923f41e14394075dd4b03  # No-RlsGroup
+          - b17c55d9dcd5662c2c6454f3c55073e0  # HEVC WEBRip (local)
+        assign_scores_to:
+          - name: HD HEVC
+            score: -1500
     custom_format_groups:
       add:
         - trash_id: d920fd959d220306888f40b6f38e1578  # [Optional] Season Packs
@@ -98,8 +105,15 @@ radarr:
       # New downloads: same guide profile, HEVC preferred, MKV preferred.
       - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
         name: HD HEVC
+        # One 1080p group so the format score decides between Bluray and WEB
+        # (as TRaSH's German HD Bluray + WEB "Merged QPs" and SQP-1 do).
         upgrade:
           allowed: true
+          until_quality: Bluray + WEB 1080p
+        qualities:  # highest first
+          - name: Bluray + WEB 1080p
+            qualities: [Bluray-1080p, WEBDL-1080p, WEBRip-1080p]
+          - name: Bluray-720p
         reset_unmatched_scores:
           enabled: true
     custom_formats:
@@ -113,6 +127,13 @@ radarr:
         assign_scores_to:
           - name: HD HEVC
             score: -1000
+      # HEVC guards: a release with no group, or a WEBRip re-encode, is not the HEVC we want.
+      - trash_ids:
+          - ae9b7c9ebde1f3bd336a8cbd1ec4c5e5  # No-RlsGroup
+          - 9870bcc50beb64b1c9f96a90f317f665  # HEVC WEBRip (local)
+        assign_scores_to:
+          - name: HD HEVC
+            score: -1500
     media_naming:
       folder: default
       movie:
