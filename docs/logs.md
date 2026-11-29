@@ -31,14 +31,14 @@ the compactor's 24 h cancel period (`GET /loki/api/v1/delete` shows its status, 
 lines are rewritten out of the chunks. `end` may not be in the future.
 
 Loki has no auth, so `loki/app/networkpolicy.yaml` limits port 3100 to Alloy (push), Grafana (query), Prometheus
-(scrape) and Loki itself. Nothing else in the cluster can query, hide or delete logs. A person uses
+(scrape) and Loki itself. The policy keeps ordinary pods out. It does not cover the node, hostNetwork pods (Cilium lets host traffic in) or a person with `services/proxy` or `pods/portforward` rights, who can still reach Loki. A person uses
 `kubectl -n observability port-forward loki-0 3100:3100` and then `http://127.0.0.1:3100`, for the delete API and
-for pushing a test line. (The API server's service proxy is not allowed.)
+for pushing a test line. (The API server's service proxy also works for whoever has that right.)
 
 ```sh
 kubectl -n observability port-forward loki-0 3100:3100 &
 curl -s -X POST -G http://127.0.0.1:3100/loki/api/v1/delete \
-  --data-urlencode 'query={job="loki.source.kubernetes.pods"} |= "[org.keycloak.events]" |= "LOGIN_ERROR"' \
+  --data-urlencode 'query={job="loki.source.kubernetes.pods", instance=~"self-hosted/turvis-keycloak-.+"} |= "[org.keycloak.events]" |= "LOGIN_ERROR"' \
   --data-urlencode "start=$(date -u -d 2026-10-30 +%s)" --data-urlencode "end=$(date -u +%s)"
 ```
 
