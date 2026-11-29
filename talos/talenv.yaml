@@ -1,4 +1,9 @@
 # renovate: datasource=docker depName=ghcr.io/siderolabs/installer
-talosVersion: v1.13.12
+talosVersion: v1.14.7
+# Machine-config contract: what talhelper generates the config for. Deliberately NOT bumped with
+# talosVersion: with the v1.14 contract Talos generates the Kubernetes and DNS settings as separate
+# documents (KubeAPIServerConfig, ResolverConfig, ...) and our v1alpha1 patches clash with them, so
+# `talhelper genconfig` fails. A v1.13 config runs fine on a v1.14 node. Move it with the patch migration.
+talosContractVersion: v1.13.12
 # renovate: datasource=docker depName=ghcr.io/siderolabs/kubelet
 kubernetesVersion: v1.36.6
