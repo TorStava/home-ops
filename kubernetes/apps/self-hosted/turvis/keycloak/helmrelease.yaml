@@ -30,7 +30,7 @@ spec:
             # an optimized build for Postgres, health and metrics on the management port.
             image:
               repository: ghcr.io/torstava/turvis-keycloak
-              tag: sha-901130e@sha256:f5942882b444af590c4a96df96930509a375b41bae33f92776ed5923716dcd33
+              tag: sha-ff86530@sha256:85e820f0784827aaac826cdbd9c6ed1b2c15044100b24471327a87d3c4be98d9
             # Production mode. --import-realm imports turvis only when it does not exist yet, so the
             # users and settings made in the admin console stay across restarts and new images.
             args: ["start", "--optimized", "--import-realm"]
