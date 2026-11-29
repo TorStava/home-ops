@@ -1,0 +1,17 @@
+---
+# Lets the photos-direct route (namespace immich-direct, gateway direct) reach immich-server, and nothing else in this
+# namespace. See docs/immich-direct.md.
+# yaml-language-server: $schema=https://schemas.tholinka.dev/gateway.networking.k8s.io/referencegrant_v1beta1.json
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: immich-direct-ref-immich-server
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: immich-direct
+  to:
+    - group: ''
+      kind: Service
+      name: immich-server

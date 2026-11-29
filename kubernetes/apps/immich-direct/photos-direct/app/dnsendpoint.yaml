@@ -1,0 +1,23 @@
+---
+# The public record: DNS only (not proxied), so the phone reaches the home address and Cloudflare's 100 MB body limit
+# does not apply. cloudflare-dns (policy sync, TXT ownership) writes it and deletes it with this object.
+# The home address is dynamic (residential line), so the target is not kept in git: Flux creates this object once with
+# a placeholder (TEST-NET-1, reaches nothing) and never overwrites it (IfNotPresent); the photos-direct-ddns CronJob
+# sets the real address within 5 minutes and whenever it changes.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/externaldns.k8s.io/dnsendpoint_v1alpha1.json
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: photos-direct
+  annotations:
+    kustomize.toolkit.fluxcd.io/ssa: IfNotPresent
+spec:
+  endpoints:
+    - dnsName: "photos-direct.${SECRET_DOMAIN}"
+      recordType: A
+      recordTTL: 300
+      targets: ["192.0.2.1"]
+      providerSpecific:
+        # The canonical name in external-dns 0.23; it overrides --cloudflare-proxied for this record.
+        - name: cloudflare/proxied
+          value: "false"

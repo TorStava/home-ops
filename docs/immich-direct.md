@@ -1,0 +1,147 @@
+# Immich direct upload (photos-direct)
+
+A second address for Immich, `photos-direct.<domain>`, that does not go through Cloudflare, so the Immich phone app
+can upload videos over 100 MB from outside the home without a VPN. Added Sun 29 Nov 2026.
+
+## Why
+
+Immich is normally reached at `photos.<domain>` through Cloudflare. Cloudflare refuses any request body over
+100 MB with `413 Payload Too Large`, so a long video from the phone fails to upload. (Tested: 110 MB gets 413 via
+Cloudflare.) The usual way around it, a VPN, is not possible on the phone that needs it.
+
+## How it works
+
+```
+phone ──https──▶ home public IP :443 ──router port-forward──▶ gateway "direct" 192.168.1.7:443 (Envoy)
+                                                                 └─ HTTPRoute photos-direct ─▶ immich-server:2283
+```
+
+- **Gateway `direct`** (`kubernetes/apps/kube-system/cilium/gateway/direct.yaml`), on its own LAN IP, 192.168.1.7:
+  - It has one listener: HTTPS on 443, hostname `photos-direct.<domain>`, the same wildcard certificate as the
+    other gateways.
+  - It takes routes only from the namespace `immich-direct`.
+  - It has no port 80.
+- **The router forwards WAN TCP 443 to 192.168.1.7 and nothing else.** Never forward to the external gateway
+  (192.168.1.9): it routes by Host header to every external app, so a forward there would expose all of them
+  without Cloudflare.
+- **HTTPRoute `photos-direct`** (`kubernetes/apps/immich-direct/photos-direct/app/httproute.yaml`) is the only
+  route in that namespace. It sends only these to `immich-server`, and everything else gets 404:
+  - `/.well-known/immich`, which the app uses to find the server;
+  - `/api`, which covers uploads, sync, thumbnails, the websocket, and the OAuth login calls.
+
+  The web UI is not served here. Use `photos.<domain>` in a browser.
+- **ReferenceGrant** (`kubernetes/apps/self-hosted/immich/immich/referencegrant.yaml`) lets routes from
+  `immich-direct` reach the Service `immich-server` and no other Service in `self-hosted`.
+- **DNS:**
+  - **Public:** an A record `photos-direct` → the home public IP, DNS only (not proxied). It is the DNSEndpoint
+    `photos-direct` in `immich-direct`, and the existing `cloudflare-dns` external-dns writes it, as it writes the
+    others.
+  - **Dynamic address:** the home line is a residential connection with a dynamic address, so the address is not
+    in git. Flux creates the DNSEndpoint once with a placeholder (192.0.2.1) and never overwrites it. The CronJob
+    `photos-direct-ddns` runs `ddns.sh` every 5 minutes: it asks Cloudflare (`1.1.1.1/cdn-cgi/trace`) for the
+    address the cluster's traffic leaves from, checks that it is a public IPv4 address, and patches the
+    DNSEndpoint only when the address changed. Its token may only get and patch that one object.
+  - **At home:** Pi-hole answers `photos-direct` with the gateway (192.168.1.7) directly, through
+    pihole-external-dns and the gateway's `direct.<domain>` name.
+- **Share links** keep using `photos.<domain>` through Cloudflare: Immich's `externalDomain` is unchanged.
+
+The isolation was tested on the LAN with a copy of this gateway, before the port-forward existed:
+- A request with any other Host header gets 404.
+- A TLS handshake with any other name, or with no name at all, is reset.
+- A route from another namespace is refused (`NotAllowedByListeners`).
+- A backend other than `immich-server` is refused (`RefNotPermitted`).
+
+## What it exposes
+
+- **The home public IP is in public DNS.** Anyone who looks up `photos-direct.<domain>` learns it, and it is
+  tied to the domain.
+- **WAN port 443 reaches Envoy on 192.168.1.7.** Behind it is only the Immich API: no other app, and not the
+  Immich web UI.
+- **No Cloudflare protection on this path.** There is no WAF, no bot or DDoS filtering and no rate limiting at
+  the edge. TLS ends at the cluster's Envoy.
+- **What an unauthenticated caller can reach** is the same Immich API that is public through Cloudflare today:
+  - server info, ping and features;
+  - the OAuth start and callback;
+  - shared-link access, which needs the link's key.
+
+  Everything else answers 401. Keep Immich up to date; Renovate opens the updates.
+
+## Authentication
+
+- **Password login is off** (`passwordLogin.enabled: false` in the HelmRelease). `POST /api/auth/login` answers
+  `401 Password login has been disabled`, so there is no password form to guess at. Immich has no login rate
+  limit of its own.
+- **The only way in is OAuth via authentik** (PKCE). authentik:
+  - requires MFA, and makes a user without a device set one up;
+  - locks a username after repeated failures (reputation policy);
+  - allows Immich only to the Guests group and has no self-enrollment.
+
+  Immich's `autoRegister` therefore only creates accounts for people Tor already added in authentik.
+- **The app's OAuth redirect is `app.immich:///oauth-callback`.** It is the same for any server address, and the
+  authentik blueprint already allows it, so login via photos-direct needs no new redirect URI.
+- **Other credentials the API accepts** are session tokens, API keys and share-link keys. All are long and random.
+
+## Limits on this path
+
+| Layer | Limit |
+|---|---|
+| Cloudflare | Not in the path, so its 100 MB limit does not apply. |
+| Envoy (Cilium gateway) | No body size limit. The route timeouts are 0s, so there is no cap on how long a request may take. The stream idle timeout is 5 minutes: Envoy closes an upload only if no bytes move for 5 minutes. |
+| Immich | Server request timeout is 24 h. No upload size limit. |
+
+Tested through the copy of the gateway, before the port-forward existed:
+- 110 MB to `/api/assets` without login gets 401, not 413.
+- 2 GiB throttled to about 6 MB/s takes over 5 minutes and arrives complete.
+
+A 2 GB video on a 1 MB/s uplink takes about 35 minutes, well inside the limits.
+
+## Monitoring
+
+- **Gatus** (`gatus.yaml`):
+  - `photos-direct` (internal group): the whole path at home, from Pi-hole through TLS and the route to Immich,
+    via `/api/server/ping`.
+  - `photos-direct-dns` (external group): the public record exists at 1.1.1.1 and is no longer the placeholder.
+
+  The public path itself (internet → router → gateway) is checked once by hand after the port-forward. Checking it
+  from inside the cluster would need the router to loop traffic back to its own WAN address.
+- **Metrics:** Envoy metrics for this gateway are in Prometheus, under the cluster
+  `kube-system/cilium-gateway-direct/self-hosted_immich-server_2283` (`envoy_cluster_*`). Hubble's HTTP flow
+  metrics cover it the same way as the other gateways.
+- **Logs:**
+  - Immich's own logs, in Loki as before.
+  - The DDNS job's logs: namespace `immich-direct`. A failed run fires `KubeJobFailed`. The job never logs the
+    address.
+
+## On the phone
+
+The family member uses their own login, as on `photos`.
+
+1. Open the Immich app.
+2. Open the profile picture (top right), then **Sign out**.
+3. On the login screen, set the server URL to `https://photos-direct.<domain>`.
+4. Tap **Next**, then **Login with Authentik**. Log in as usual, with the second factor.
+5. Turn backup on again, if it was on.
+
+At home this works too: Pi-hole sends the name straight to the gateway. To go back, sign out and set the server
+URL to `https://photos.<domain>` again.
+
+## Turning it off
+
+1. **Remove the port-forward** of WAN TCP 443 on the router. This alone closes the exposure at once.
+2. **Remove the public record and the gateway:** revert the PR, or delete all of these:
+   - `kubernetes/apps/immich-direct/`;
+   - `kubernetes/apps/kube-system/cilium/gateway/direct.yaml` and its line in that `kustomization.yaml`;
+   - `kubernetes/apps/self-hosted/immich/immich/referencegrant.yaml` and its line.
+
+   Flux prunes the DNSEndpoint, and cloudflare-dns then deletes the public record.
+3. **Delete the empty namespace by hand.** Flux never prunes namespaces here:
+   `kubectl delete namespace immich-direct`.
+
+Do not just delete the DNSEndpoint while Flux still manages it. Flux recreates it with the placeholder, and the
+DDNS job then points it at the home address again. To pause without git, run
+`flux suspend kustomization photos-direct -n immich-direct`, then delete the DNSEndpoint.
+
+Phones set to photos-direct stop uploading until their server URL is set back to `photos`.
+
+The router's own DDNS client is an alternative to the CronJob. It would need a Cloudflare token on the router and a
+record outside external-dns, which is why this setup does not use it.
