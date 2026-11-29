@@ -87,6 +87,16 @@
       labels: ["upgrade/talos-manual"],
     },
     {
+      // Tested Sun 29 Nov 2026 on a throwaway gotenberg 9.10.3 pod: Paperless-ngx 3.4.1
+      // (gotenberg-client 1.0.0) still sends Gotenberg v8 requests. LibreOffice convert
+      // with pdfa returned 400, and /forms/pdfengines/merge returned 404 (v9 moved it to
+      // /forms/pdf/merge). Lift this cap when a Paperless release supports Gotenberg 9.
+      description: "Keep Gotenberg below v9: Paperless-ngx 3.4.1 still speaks the v8 API (pdfa convert 400, pdfengines/merge 404 on v9). Lift when Paperless supports Gotenberg 9",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["gotenberg/gotenberg"],
+      allowedVersions: "<9",
+    },
+    {
       description: "Override Helmfile Dependency Name",
       matchDatasources: ["docker"],
       matchManagers: ["helmfile"],

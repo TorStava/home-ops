@@ -4,6 +4,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ./helmrelease.yaml
+  - ./networkpolicy.yaml
   - ./ocirepository.yaml
   # VolSync, local and remote, from the shared component but without its PVC and ReplicationDestination:
   # Loki's volume is the StatefulSet's own claim (storage-loki-0) and must never be replaced by a restore.
@@ -17,3 +18,13 @@ patches:
       - op: replace
         path: /spec/sourcePVC
         value: storage-loki-0
+configMapGenerator:
+  - name: loki-rules-slektly
+    files:
+      - slektly.yaml=./rules/slektly.yaml
+    options:
+      disableNameSuffixHash: true
+      labels:
+        loki_rule: "1"
+      annotations:
+        k8s-sidecar-target-directory: /rules/fake
