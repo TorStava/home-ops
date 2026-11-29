@@ -28,7 +28,7 @@ spec:
           time: "%START_TIME%"
           client_ip: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
           method: "%REQUEST_HEADER(:METHOD)%"
-          path: "%PATH(NQ:ORIG_OR_PATH):512%"
+          path: "%PATH(NQ:PATH):512%"
           status: "%RESPONSE_CODE%"
           bytes_in: "%BYTES_RECEIVED%"
           bytes_out: "%BYTES_SENT%"

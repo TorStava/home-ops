@@ -126,12 +126,12 @@ A 2 GB video on a 1 MB/s uplink takes about 35 minutes, well inside the limits.
   `kube-system/cilium-gateway-direct/self-hosted_immich-server_2283` (`envoy_cluster_*`). Hubble's HTTP flow
   metrics cover it the same way as the other gateways.
 - **Logs:**
-  - **The gateway's access log** (see the next section): who connected, in Loki.
+  - **The gateway's access log** (see the next section): which client address sent each request, in Loki.
   - Immich's own logs, in Loki as before.
   - The DDNS job's logs: namespace `immich-direct`. A run that still fails after two retries fires `KubeJobFailed`. The job never logs the
     address.
 
-## Access log (who connected)
+## Access log (which client sent what)
 
 This gateway is the one path that skips Cloudflare, so Cloudflare's logs do not show who connects. The gateway writes
 its own access log: one JSON line per request, only for this gateway (external and internal write none).
@@ -143,7 +143,10 @@ its own access log: one JSON line per request, only for this gateway (external a
   `log_stream="direct-gateway-access"` (`loki.process "pods"` in the Alloy config). Loki keeps that stream **30 days**
   (`retention_stream` in the Loki HelmRelease); everything else is kept 90 days (`docs/logs.md`).
 - **Fields:** `time`, `client_ip`, `method`, `path`, `status`, `bytes_in`, `bytes_out`, `duration_ms`, `user_agent`,
-  `gateway`. `bytes_in` is what the client sent (body and headers), `bytes_out` what the gateway sent back.
+  `gateway`. `bytes_in` is the size of the request body and `bytes_out` the size of the response body (headers are not counted, so a plain GET has `bytes_in` 0).
+- **What it holds:** requests that reach HTTP. A TLS connection with another name than `photos-direct.<domain>`, or
+  with no name (a scanner going by IP), is closed before HTTP and leaves no line, so the log and the 401/404 alert
+  only see clients that know the name.
 - **What is not logged:** the query string (Immich puts keys and tokens in it for shared links: `path` is cut at the
   first `?`), the `Authorization` header, cookies and every other header. The fields are listed one by one in
   `direct-class.yaml`; a new field is a new line there, so check each addition against this list. `path` and
@@ -157,7 +160,9 @@ its own access log: one JSON line per request, only for this gateway (external a
   a request from outside.
 - **Personal data:** the client address is personal data. That is why this stream has its own, shorter retention (30
   days). Do not copy lines into issues, chat or the repo. To remove an address earlier, use the delete API
-  (`docs/logs.md`, "Deleting logs"), selecting `{log_stream="direct-gateway-access"}`.
+  (`docs/logs.md`, "Deleting logs"), selecting `{log_stream="direct-gateway-access"}`. Loki logs the text of every
+  query and delete request it gets, so a request that names one address writes that address into Loki's own log
+  (kept 90 days); prefer a query without the address and filter in Grafana.
 
 Read it in Grafana (Explore, Loki):
 
@@ -165,7 +170,7 @@ Read it in Grafana (Explore, Loki):
 # every request, newest first, as a table
 {log_stream="direct-gateway-access"} | json
 
-# who connected in the last day, and how often
+# which addresses sent requests in the last day, and how often
 sum by (client_ip) (count_over_time({log_stream="direct-gateway-access"} | json [1d]))
 
 # answers that are not 2xx or 3xx, per address, 1 hour
@@ -185,8 +190,18 @@ A line looks like this (address masked):
 warning) fires when one client address gets more than 30 answers with status 401 or 404 in 10 minutes. Only
 `/.well-known/immich` and `/api` are routed, so many 404s mean someone is scanning, and many 401s mean guessed keys or
 tokens. It goes through Alertmanager's default route (Pushover), like the other Loki rules. The alert text carries no
-address: find it with the second query above. A phone with an expired login can make a few 401s but not 30 in 10
-minutes. If it fires for a known client, raise the number in the rule.
+address: find it with the second query above. The threshold of 30 is a guess, not measured: if it fires for a known
+client, look at the lines and raise the number in the rule.
+
+**After the first rollout**, check that no line escaped the labelled stream. The gateway and Alloy are reconciled
+separately and Alloy only reads its config on a restart, so lines written before Alloy runs the new config land in the
+ordinary 90-day stream. This must return nothing:
+
+```logql
+{namespace="kube-system", app="cilium-envoy", log_stream=""} |= "\"gateway\":\"kube-system/direct\""
+```
+
+If it returns lines, delete them with the delete API (`docs/logs.md`, "Deleting logs") using that selector.
 
 If the access log has to be turned off, remove the `telemetry` block from `direct-class.yaml`.
 
