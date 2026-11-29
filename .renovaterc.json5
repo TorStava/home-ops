@@ -15,8 +15,10 @@
   prHourlyLimit: 4,
   prConcurrentLimit: 25,
   branchConcurrentLimit: 40,
-  dependencyDashboard: true,
-  dependencyDashboardTitle: "Renovate Dashboard 🤖",
+  dependencyDashboard: {
+    enabled: true,
+    title: "Renovate Dashboard 🤖",
+  },
   schedule: ["every weekend"],
   ignorePaths: ["**/*.sops.*"],
   flux: {
@@ -42,6 +44,12 @@
       automerge: true,
       automergeType: "pr",
       minimumReleaseAge: "3 days",
+    },
+    {
+      description: "Digest updates skip the release-age wait: a floating tag (python:3.x, :latest, ...) is re-pushed more often than every 3 days, so on Docker Hub the age restarts on each push and the stability check never passes, and registries without release timestamps (GHCR, Quay) or unversioned tags are held forever. Flux Local CI still gates the automerge, and the manual-review rules below still apply. Must stay after the 3-day rule above. https://docs.renovatebot.com/key-concepts/minimum-release-age/",
+      matchDatasources: ["docker"],
+      matchUpdateTypes: ["digest"],
+      minimumReleaseAge: null,
     },
     {
       description: "Pre-1.0 minors are breaking by convention; leave them for manual review",
