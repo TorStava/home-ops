@@ -108,14 +108,52 @@ Scratch objects, none committed, all in `observability`. Use the local repositor
    YAML
    kubectl -n observability port-forward pod/loki-restore-test 3517:3100
    ```
-3. Find a Slektly line from a day you know (pick a day inside the backup, that is older than a few hours so it is in chunks, not only the WAL):
+3. Find a Slektly line from a day you know (pick a day after #931 was deployed: older lines carry only `job`/`service_name`, not `app`; and older than a few hours, so it is in chunks, not only the WAL):
    ```sh
    curl -sG localhost:3517/loki/api/v1/query_range \
      --data-urlencode 'query={namespace="self-hosted", app="slektly"}' \
      --data-urlencode "start=$(date -d '<day> 00:00' +%s)000000000" \
      --data-urlencode "end=$(date -d '<day> 23:59' +%s)000000000" --data-urlencode limit=5 | jq '.data.result[].values'
    ```
-   Expect lines from that day. `curl localhost:3517/loki/api/v1/labels` should list `namespace, pod, container, app`.
+   Expect lines from that day. `curl -sG localhost:3517/loki/api/v1/labels --data-urlencode "start=<same start as the query>"` should list (without `start` only the last 6 h are searched, and the restored data ends at about 03:00) `namespace, pod, container, app`.
 4. Clean up: `kubectl -n observability delete pod/loki-restore-test cm/loki-restore-test replicationdestination/loki-restore-test pvc/loki-restore-test`.
 
-A real restore into the live volume is a different job: scale `loki` to 0, restore into the claim `storage-loki-0` the same way (destination `destinationPVC: storage-loki-0`), scale back up.
+A real restore into the live volume overwrites `storage-loki-0` (`enableFileDeletion` makes it irreversible), so:
+
+1. Stop Flux and Helm putting Loki back mid-restore: `flux -n observability suspend ks loki` and `flux -n observability suspend hr loki`.
+2. Snapshot the volume first (class `openebs-zfs`):
+   ```sh
+   kubectl -n observability apply -f - <<'YAML'
+   apiVersion: snapshot.storage.k8s.io/v1
+   kind: VolumeSnapshot
+   metadata:
+     name: storage-loki-0-before-restore
+   spec:
+     volumeSnapshotClassName: openebs-zfs
+     source:
+       persistentVolumeClaimName: storage-loki-0
+   YAML
+   ```
+3. `kubectl -n observability scale sts/loki --replicas=0`, then restore into the claim:
+   ```sh
+   kubectl -n observability apply -f - <<'YAML'
+   apiVersion: volsync.backube/v1alpha1
+   kind: ReplicationDestination
+   metadata:
+     name: loki-restore-live
+   spec:
+     trigger:
+       manual: restore-live-1
+     restic:
+       repository: loki-volsync-local-secret
+       copyMethod: Direct
+       destinationPVC: storage-loki-0
+       cacheStorageClassName: openebs-zfs-128k
+       cacheAccessModes: [ReadWriteOnce]
+       cacheCapacity: 8Gi
+       moverSecurityContext: {runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+       enableFileDeletion: true
+       cleanupCachePVC: true
+   YAML
+   ```
+4. When `lastSyncTime` is set: delete `replicationdestination/loki-restore-live`, then `flux -n observability resume hr loki` and `flux -n observability resume ks loki` (the HelmRelease brings the replicas back).
