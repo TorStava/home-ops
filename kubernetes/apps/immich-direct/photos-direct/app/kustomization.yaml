@@ -6,6 +6,7 @@ resources:
   - ./httproute.yaml
   - ./dnsendpoint.yaml
   - ./helmrelease.yaml
+  - ./validatingadmissionpolicy.yaml
   - ./gatus.yaml
 configMapGenerator:
   - name: photos-direct-ddns

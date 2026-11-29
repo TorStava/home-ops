@@ -40,7 +40,21 @@ phone ──https──▶ home public IP :443 ──router port-forward──�
     in git. Flux creates the DNSEndpoint once with a placeholder (192.0.2.1) and never overwrites it. The CronJob
     `photos-direct-ddns` runs `ddns.sh` every 5 minutes: it asks Cloudflare (`1.1.1.1/cdn-cgi/trace`) for the
     address the cluster's traffic leaves from, checks that it is a public IPv4 address, and patches the
-    DNSEndpoint only when the address changed. Its token may only get and patch that one object.
+    DNSEndpoint only when the address changed. Its token may only get and patch that one object, and a
+    ValidatingAdmissionPolicy (`validatingadmissionpolicy.yaml`) lets that patch change only the record's target,
+    to one IPv4 address. Any other change from the job's token is refused: another name, more records, proxied on,
+    or a new TTL.
+  - **Editing the record later:** Flux creates the DNSEndpoint once and never applies a later git edit to it
+    (`IfNotPresent`), so a change to its TTL, proxied setting or name does not reach the cluster on its own. To
+    apply one, merge it, then delete the object and let Flux create it again:
+
+    ```
+    kubectl -n immich-direct delete dnsendpoint photos-direct
+    flux reconcile kustomization photos-direct -n immich-direct
+    ```
+
+    The public record then holds the placeholder (or is briefly gone) until the next DDNS run, at most about
+    5 minutes.
   - **At home:** Pi-hole answers `photos-direct` with the gateway (192.168.1.7) directly, through
     pihole-external-dns and the gateway's `direct.<domain>` name.
 - **Share links** keep using `photos.<domain>` through Cloudflare: Immich's `externalDomain` is unchanged.
@@ -109,7 +123,7 @@ A 2 GB video on a 1 MB/s uplink takes about 35 minutes, well inside the limits.
   metrics cover it the same way as the other gateways.
 - **Logs:**
   - Immich's own logs, in Loki as before.
-  - The DDNS job's logs: namespace `immich-direct`. A failed run fires `KubeJobFailed`. The job never logs the
+  - The DDNS job's logs: namespace `immich-direct`. A run that still fails after two retries fires `KubeJobFailed`. The job never logs the
     address.
 
 ## On the phone
@@ -129,7 +143,8 @@ URL to `https://photos.<domain>` again.
 
 1. **Remove the port-forward** of WAN TCP 443 on the router. This alone closes the exposure at once.
 2. **Remove the public record and the gateway:** revert the PR, or delete all of these:
-   - `kubernetes/apps/immich-direct/`;
+   - `kubernetes/apps/immich-direct/` (it also holds the cluster-wide ValidatingAdmissionPolicy
+     `photos-direct-ddns`, which Flux prunes with it);
    - `kubernetes/apps/kube-system/cilium/gateway/direct.yaml` and its line in that `kustomization.yaml`;
    - `kubernetes/apps/self-hosted/immich/immich/referencegrant.yaml` and its line.
 
@@ -138,8 +153,26 @@ URL to `https://photos.<domain>` again.
    `kubectl delete namespace immich-direct`.
 
 Do not just delete the DNSEndpoint while Flux still manages it. Flux recreates it with the placeholder, and the
-DDNS job then points it at the home address again. To pause without git, run
-`flux suspend kustomization photos-direct -n immich-direct`, then delete the DNSEndpoint.
+DDNS job then points it at the home address again.
+
+To pause without git (after removing the port-forward), stop Flux and the job first, then delete the record:
+
+```
+flux suspend kustomization photos-direct -n immich-direct
+flux suspend helmrelease photos-direct-ddns -n immich-direct
+kubectl -n immich-direct patch cronjob photos-direct-ddns -p '{"spec":{"suspend":true}}'
+kubectl -n immich-direct delete dnsendpoint photos-direct
+```
+
+Without the CronJob suspended, it fails every 5 minutes on the missing object and fires `KubeJobFailed`. To
+resume, do it in this order. Flux recreates the record with the placeholder, and the next job run sets the
+address:
+
+```
+kubectl -n immich-direct patch cronjob photos-direct-ddns -p '{"spec":{"suspend":false}}'
+flux resume helmrelease photos-direct-ddns -n immich-direct
+flux resume kustomization photos-direct -n immich-direct
+```
 
 Phones set to photos-direct stop uploading until their server URL is set back to `photos`.
 

@@ -2,7 +2,8 @@
 # Keeps the DNSEndpoint photos-direct pointed at the home line's public IPv4 (dynamic; residential). It runs every
 # 5 minutes from the photos-direct-ddns CronJob, asks Cloudflare which address this cluster's traffic leaves from,
 # and patches that one object's target when it differs. cloudflare-dns then updates the public record.
-# Its RBAC allows get and patch on that one object and nothing else. It never prints the address.
+# Its RBAC allows get and patch on that one object and nothing else, and validatingadmissionpolicy.yaml lets the patch
+# change only the record's target. It never prints the address.
 set -eu
 
 sa=/var/run/secrets/kubernetes.io/serviceaccount
