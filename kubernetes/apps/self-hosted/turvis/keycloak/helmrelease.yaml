@@ -57,6 +57,11 @@ spec:
               # TLS ends at the gateway; Keycloak gets plain http with X-Forwarded-* from Envoy.
               KC_HTTP_ENABLED: "true"
               KC_PROXY_HEADERS: xforwarded
+              # Keycloak's event logger writes failed logins (LOGIN_ERROR and the like) at WARN with userId,
+              # ipAddress and the username typed, usually an e-mail address, and logs are kept 90 days.
+              # Error events go down to DEBUG, below the INFO log level, so they are not logged. The events
+              # themselves are untouched (admin console, event store). A runtime option: works with --optimized.
+              KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__ERROR_LEVEL: debug
               # One replica, so local caches: with the default ispn (JGroups jdbc-ping) a start after an
               # unclean stop waits about 20 s on cluster JOIN (measured: ready in 29 s, 7 s with local).
               KC_CACHE: local

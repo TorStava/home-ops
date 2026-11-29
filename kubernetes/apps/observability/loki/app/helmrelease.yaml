@@ -38,8 +38,10 @@ spec:
               prefix: loki_index_
               period: 24h
       limits_config:
-        # 90 days. The compactor below does the deleting: without it this is only a query limit.
+        # 90 days. The compactor below does the deleting: without it nothing is deleted.
         retention_period: 2160h
+        # Also turns on the delete API (POST /loki/api/v1/delete), see networkpolicy.yaml for who can call it.
+        deletion_mode: filter-and-delete
         max_query_series: 100000
       compactor:
         working_directory: /var/loki/compactor

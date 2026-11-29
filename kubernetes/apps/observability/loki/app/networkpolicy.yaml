@@ -1,0 +1,33 @@
+---
+# Loki has no auth (single tenant) and the compactor's delete API is on, so whoever can reach port 3100 can
+# read, hide and delete logs. Only Alloy (push), Grafana (query) and Prometheus (scrape) may, and Loki itself
+# for its internal ports (gRPC 9095, memberlist 7946). The kubelet's probes are let in from the node, and so
+# is `kubectl port-forward` (the way for a person to query, run the delete API or test a rule). Egress is left
+# open (ruler to Alertmanager).
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/networking.k8s.io/networkpolicy_v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+      app.kubernetes.io/instance: loki
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [alloy, grafana, prometheus]
+      ports:
+        - port: 3100
+          protocol: TCP
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/instance: loki

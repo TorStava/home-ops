@@ -5,9 +5,11 @@ Talos node logs arrive separately with `job="talos"`.
 
 ## Labels
 
-Every pod log stream carries `namespace`, `pod`, `container` and `app`. `app` is `app.kubernetes.io/name`,
-else the `app` label, else `app.kubernetes.io/instance`. There are no per-request labels (no uid, ip or path),
-so a container is one stream.
+Every pod log stream carries `namespace`, `pod`, `container` and `app`, plus `job` and `instance`
+(`namespace/pod:container`). `app` is `app.kubernetes.io/name`,
+else the `app` label, else `app.kubernetes.io/instance`. `service_name` (derived by Loki) is now the `app` value
+instead of `loki.source.kubernetes.pods`. There are no per-request labels (no uid, ip or path), so a container is
+one stream, as before (`instance` already split streams per container). Lines from before the change only have `job`.
 
 ```logql
 {namespace="self-hosted", app="slektly"}
@@ -17,9 +19,38 @@ sum by (namespace, app) (count_over_time({namespace=~".+"}[5m]))
 ## Retention
 
 Logs are kept 90 days (`limits_config.retention_period: 2160h`). The compactor has `retention_enabled: true`,
-so chunks past that age are deleted from the volume; without it the setting is only a query limit.
+so chunks past that age are deleted from the volume; without it nothing is deleted.
 The 50Gi volume is sized for it: ingest is about 0.5 GB of stored chunks per week, so 90 days is about 7 GB.
 Check the volume with `kubelet_volume_stats_used_bytes{persistentvolumeclaim="storage-loki-0"}`.
+
+## Deleting logs, and who can reach Loki
+
+`limits_config.deletion_mode: filter-and-delete` turns on the delete API (`POST /loki/api/v1/delete`): it removes
+lines matching a selector and line filter, for example to remove personal data that got logged. A request waits
+the compactor's 24 h cancel period (`GET /loki/api/v1/delete` shows its status, `DELETE` cancels it), then the
+lines are rewritten out of the chunks. `end` may not be in the future.
+
+Loki has no auth, so `loki/app/networkpolicy.yaml` limits port 3100 to Alloy (push), Grafana (query), Prometheus
+(scrape) and Loki itself. Nothing else in the cluster can query, hide or delete logs. A person uses
+`kubectl -n observability port-forward loki-0 3100:3100` and then `http://127.0.0.1:3100`, for the delete API and
+for pushing a test line. (The API server's service proxy is not allowed.)
+
+```sh
+kubectl -n observability port-forward loki-0 3100:3100 &
+curl -s -X POST -G http://127.0.0.1:3100/loki/api/v1/delete \
+  --data-urlencode 'query={job="loki.source.kubernetes.pods"} |= "[org.keycloak.events]" |= "LOGIN_ERROR"' \
+  --data-urlencode "start=$(date -u -d 2026-10-30 +%s)" --data-urlencode "end=$(date -u +%s)"
+```
+
+## Personal data in logs
+
+Keycloak's event logger (the Turvis Keycloak) wrote failed logins at WARN with the user id, IP and the username
+typed (often an e-mail address). `KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__ERROR_LEVEL=debug` in its HelmRelease
+moves error events (`LOGIN_ERROR` and the like) below the INFO log level, so they are no longer logged; success
+events were already at DEBUG. Keycloak's own event store and admin console are unchanged. Authentik logs its
+events (login, logout, failed mail) as JSON lines with the user's name and e-mail in them; that is its event
+log by design and is not changed. Check a new app the same way: a LogQL count of lines with `@` next to
+login/auth words, counts only.
 
 ## Alerts on log lines
 
