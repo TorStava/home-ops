@@ -50,7 +50,24 @@ discovery.relabel "pods" {
 
 loki.source.kubernetes "pods" {
   targets    = discovery.relabel.pods.output
+  forward_to = [loki.process.pods.receiver]
+}
+
+// authentik writes its event log as JSON, and a login_failed event holds the username that was typed
+// (context.username) and the account it matched (user.username, user.email). Mask those three values in
+// that event only, before the line reaches Loki. stage.replace swaps just the first capture group, so the
+// keys and the rest of the line stay. Other apps and other authentik events are not touched.
+loki.process "pods" {
   forward_to = [loki.write.default.receiver]
+
+  stage.match {
+    selector = `{app="authentik"} |= "login_failed"`
+
+    stage.replace {
+      expression = `"(?:username|email)": "([^"]*)"`
+      replace    = "<masked>"
+    }
+  }
 }
 
 otelcol.receiver.tcplog "talos" {

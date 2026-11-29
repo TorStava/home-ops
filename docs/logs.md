@@ -47,9 +47,10 @@ curl -s -X POST -G http://127.0.0.1:3100/loki/api/v1/delete \
 Keycloak's event logger (the Turvis Keycloak) wrote failed logins at WARN with the user id, IP and the username
 typed (often an e-mail address). `KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__ERROR_LEVEL=debug` in its HelmRelease
 moves error events (`LOGIN_ERROR` and the like) below the INFO log level, so they are no longer logged; success
-events were already at DEBUG. Keycloak's own event store and admin console are unchanged. Authentik logs its
-events (login, logout, failed mail) as JSON lines with the user's name and e-mail in them; that is its event
-log by design and is not changed. Check a new app the same way: a LogQL count of lines with `@` next to
+events were already at DEBUG. Keycloak's own event store and admin console are unchanged. Authentik logs its events (login, logout, failed mail) as JSON lines. For `login_failed` events Alloy masks the
+typed username and the matched account's name and e-mail (`loki.process "pods"` in `config.alloy`, scoped to
+`app="authentik"`) before the line reaches Loki. Other authentik events still carry the signed-in user's own
+e-mail, as does the failed "update available" mail; they are not changed. Check a new app the same way: a LogQL count of lines with `@` next to
 login/auth words, counts only.
 
 ## Alerts on log lines
