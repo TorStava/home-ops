@@ -68,6 +68,20 @@ loki.process "pods" {
       replace    = "<masked>"
     }
   }
+
+  // The access log of the direct gateway (Cilium Envoy, kubernetes/apps/kube-system/cilium/gateway/direct-class.yaml)
+  // goes to the stdout of the shared cilium-envoy pod as one JSON line per request, with "gateway":"kube-system/direct".
+  // Give those lines a stream label of their own: Loki's retention rule for client addresses (30 days) selects on it,
+  // and the alert rule queries it. The value is fixed, so the number of streams stays one.
+  stage.match {
+    selector = `{namespace="kube-system", app="cilium-envoy"} |= "\"gateway\":\"kube-system/direct\""`
+
+    stage.static_labels {
+      values = {
+        log_stream = "direct-gateway-access",
+      }
+    }
+  }
 }
 
 otelcol.receiver.tcplog "talos" {

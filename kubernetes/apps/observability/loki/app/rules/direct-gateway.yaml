@@ -1,0 +1,15 @@
+groups:
+  - name: direct-gateway-logs
+    rules:
+      # The access log of the direct gateway (log_stream label set in Alloy, fields in cilium/gateway/direct-class.yaml).
+      # Only /.well-known/immich and /api are routed, so a client that collects many 404s is scanning, and one that
+      # collects many 401s is guessing keys or tokens. The inner sum counts per client address; the outer max drops
+      # the address, so the alert carries no personal data (read the address in Grafana, Explore, Loki).
+      - alert: DirectGatewayErrorBurst
+        expr: max(sum by (client_ip) (count_over_time({log_stream="direct-gateway-access"} | json | status=~"401|404" [10m]))) > 30
+        labels:
+          severity: warning
+          app: direct-gateway
+        annotations:
+          summary: One client got many 401 or 404 answers from the direct gateway
+          description: In the last 10 minutes one client address got more than 30 answers with status 401 or 404 from the direct gateway (the Immich path that skips Cloudflare). That looks like scanning or key guessing. Find the address in the Loki log stream log_stream="direct-gateway-access".

@@ -40,6 +40,12 @@ spec:
       limits_config:
         # 90 days. The compactor below does the deleting: without it nothing is deleted.
         retention_period: 2160h
+        # Client addresses are personal data: the direct gateway's access log (label set in Alloy) is kept 30 days,
+        # not 90. The compactor applies it, a stream rule beats retention_period.
+        retention_stream:
+          - selector: '{log_stream="direct-gateway-access"}'
+            priority: 1
+            period: 720h
         # Also turns on the delete API (POST /loki/api/v1/delete), see networkpolicy.yaml for who can call it.
         deletion_mode: filter-and-delete
         max_query_series: 100000
