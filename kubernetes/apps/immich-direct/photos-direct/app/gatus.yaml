@@ -1,0 +1,40 @@
+---
+# Gatus for the direct path. Internal: the whole path at home (Pi-hole answers with the gateway direct), TLS, the route
+# and Immich. External: the public record exists at Cloudflare's resolver. Checking the public path itself from inside
+# would need the router to loop traffic back to its own WAN address, so the after-merge test does that from outside.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: photos-direct-gatus-ep
+  labels:
+    gatus.io/enabled: 'true'
+data:
+  config.yaml: |
+    endpoints:
+      - name: photos-direct
+        group: internal
+        url: 'https://photos-direct.${SECRET_DOMAIN}/api/server/ping'
+        interval: 5m
+        client:
+          # pihole
+          dns-resolver: tcp://192.168.1.2:53
+        ui:
+          hide-hostname: true
+          hide-url: true
+        conditions:
+          - '[STATUS] == 200'
+          - '[BODY].res == pong'
+      - name: photos-direct-dns
+        group: external
+        url: '1.1.1.1'
+        interval: 5m
+        dns:
+          query-name: 'photos-direct.${SECRET_DOMAIN}'
+          query-type: A
+        ui:
+          hide-hostname: true
+          hide-url: true
+        conditions:
+          - '[DNS_RCODE] == NOERROR'
+          # The placeholder the DDNS job replaces (dnsendpoint.yaml); still there means the job is not running.
+          - '[BODY] != 192.0.2.1'
