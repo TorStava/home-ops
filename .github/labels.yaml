@@ -45,3 +45,33 @@
   color: "370fb2"
 - name: hold
   color: "ee0701"
+# Workflow
+- name: needs-triage
+  color: "d4c5f9"
+- name: needs-info
+  color: "d4c5f9"
+- name: ready-for-agent
+  color: "0e8a16"
+- name: ready-for-human
+  color: "fbca04"
+- name: needs-tor
+  color: "b60205"
+- name: in-progress
+  color: "1d76db"
+- name: in-review
+  color: "1d76db"
+- name: blocked
+  color: "000000"
+- name: hard
+  color: "5319e7"
+- name: ui
+  color: "c5def5"
+- name: light-review
+  color: "c5def5"
+# Priority
+- name: P1
+  color: "b60205"
+- name: P2
+  color: "fbca04"
+- name: P3
+  color: "cccccc"
