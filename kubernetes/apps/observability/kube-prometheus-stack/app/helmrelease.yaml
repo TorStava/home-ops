@@ -123,6 +123,50 @@ spec:
         - pods=[*]
         - deployments=[*]
         - persistentvolumeclaims=[*]
+      rbac:
+        extraRules:
+          - apiGroups: ["volsync.backube"]
+            resources: ["replicationsources"]
+            verbs: ["list", "watch"]
+      customResourceState:
+        enabled: true
+        config:
+          kind: CustomResourceStateMetrics
+          spec:
+            resources:
+              - groupVersionKind:
+                  group: volsync.backube
+                  version: v1alpha1
+                  kind: ReplicationSource
+                metricNamePrefix: volsync_replicationsource
+                labelsFromPath:
+                  name: [metadata, name]
+                  namespace: [metadata, namespace]
+                metrics:
+                  # The schedule, so alerts can tell scheduled sources from manual ones.
+                  - name: trigger_info
+                    help: ReplicationSource trigger schedule
+                    each:
+                      type: Info
+                      info:
+                        path: [spec, trigger]
+                        labelsFromPath:
+                          schedule: [schedule]
+                  # status.lastSyncTime (RFC 3339) as a unix timestamp.
+                  - name: last_sync_timestamp_seconds
+                    help: Unix time of the last successful sync
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, lastSyncTime]
+                  - name: mover_result
+                    help: Result of the latest mover run
+                    each:
+                      type: StateSet
+                      stateSet:
+                        labelName: result
+                        path: [status, latestMoverStatus, result]
+                        list: [Successful, Failed]
       prometheus:
         monitor:
           enabled: true
