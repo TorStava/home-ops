@@ -117,6 +117,12 @@ spec:
           - path: /config/custom-formats/sonarr/not-mkv.json
             subPath: sonarr-not-mkv.json
             readOnly: true
+          - path: /config/custom-formats/radarr/hevc-webrip.json
+            subPath: radarr-hevc-webrip.json
+            readOnly: true
+          - path: /config/custom-formats/sonarr/hevc-webrip.json
+            subPath: sonarr-hevc-webrip.json
+            readOnly: true
       tmpfs:
         type: emptyDir
         globalMounts:
