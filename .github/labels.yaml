@@ -75,3 +75,14 @@
   color: "fbca04"
 - name: P3
   color: "cccccc"
+# Wayfinder
+- name: wayfinder:grilling
+  color: "5319e7"
+- name: wayfinder:map
+  color: "5319e7"
+- name: wayfinder:prototype
+  color: "5319e7"
+- name: wayfinder:research
+  color: "5319e7"
+- name: wayfinder:task
+  color: "5319e7"
