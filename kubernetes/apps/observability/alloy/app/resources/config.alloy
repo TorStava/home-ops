@@ -64,7 +64,7 @@ loki.process "pods" {
     selector = `{app="authentik"} |= "login_failed"`
 
     stage.replace {
-      expression = `"(?:username|email)": "([^"]*)"`
+      expression = `"(?:username|email)": "((?:[^"\\]|\\.)*)"`
       replace    = "<masked>"
     }
   }
