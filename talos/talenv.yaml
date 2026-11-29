@@ -1,4 +1,4 @@
-# renovate: datasource=docker depName=ghcr.io/siderolabs/installer
+# renovate: datasource=github-releases depName=siderolabs/talos
 talosVersion: v1.14.7
 # Machine-config contract: what talhelper generates the config for. Deliberately NOT bumped with
 # talosVersion: with the v1.14 contract Talos generates the Kubernetes and DNS settings as separate
