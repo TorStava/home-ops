@@ -156,4 +156,4 @@ A real restore into the live volume overwrites `storage-loki-0` (`enableFileDele
        cleanupCachePVC: true
    YAML
    ```
-4. When `lastSyncTime` is set: delete `replicationdestination/loki-restore-live`, then `flux -n observability resume hr loki` and `flux -n observability resume ks loki` (the HelmRelease brings the replicas back).
+4. When `lastSyncTime` is set: delete `replicationdestination/loki-restore-live`, then `kubectl -n observability scale sts/loki --replicas=1`, then `flux -n observability resume hr loki` and `flux -n observability resume ks loki`.
