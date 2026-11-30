@@ -18,6 +18,8 @@ spec:
   postBuild:
     substitute:
       APP: *app
+      # Anonymous access is off, so / redirects to the login page; the health endpoint needs no auth.
+      GATUS_PATH: /api/health
   prune: true
   sourceRef:
     kind: GitRepository
