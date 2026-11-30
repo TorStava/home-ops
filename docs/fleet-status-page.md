@@ -58,7 +58,9 @@ workstation (LAN) ─▶ gateway internal ─▶ HTTPRoute fleet-push ───�
   - `X-Content-Type-Options: nosniff`
   - `Referrer-Policy: no-referrer`
   - `Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';
-    img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+    img-src data:; base-uri 'none'; form-action 'none'; connect-src 'self'; frame-ancestors 'none'`
+  - `connect-src 'self'` is there because the page polls its own URL every 60 s to update itself. Without it
+    `default-src 'none'` blocks that fetch. It allows no other origin.
 - **The page pins its own script.** The page shows PR and issue titles, and anyone can choose a title in a public
   repo. One missed escape in the generator would run script in an Operators session. So the page carries a
   `<meta http-equiv="Content-Security-Policy">` with `script-src 'sha256-…'` of its one inline script. The browser
