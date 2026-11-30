@@ -10,6 +10,7 @@ metadata:
     external-dns.alpha.kubernetes.io/hostname: git-ssh.${SECRET_DOMAIN}
 spec:
   type: LoadBalancer
+  allocateLoadBalancerNodePorts: false
   selector:
     app.kubernetes.io/instance: forgejo
     app.kubernetes.io/name: forgejo

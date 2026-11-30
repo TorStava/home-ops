@@ -40,6 +40,7 @@ spec:
       app:
         controller: *app
         type: LoadBalancer
+        allocateLoadBalancerNodePorts: false
         annotations:
           lbipam.cilium.io/ips: 192.168.1.248
         externalTrafficPolicy: Cluster

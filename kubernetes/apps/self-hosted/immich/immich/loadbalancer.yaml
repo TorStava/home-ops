@@ -13,3 +13,4 @@ spec:
     - port: 2283
       targetPort: 2283
   type: LoadBalancer
+  allocateLoadBalancerNodePorts: false
