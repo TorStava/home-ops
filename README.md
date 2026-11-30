@@ -217,6 +217,8 @@ There are **5 stages** outlined below for completing this project, make sure you
 
 The `external-dns` application created in the `network` namespace will handle creating public DNS records. By default, `echo` and the `flux-webhook` are the only subdomains reachable from the public internet. In order to make additional applications public you must **set the correct gateway** like in the HelmRelease for `echo`.
 
+The `external` gateway accepts routes from every namespace, so CI (`scripts/check-external-routes.py`) fails a pull request that attaches a route to it unless the route is listed in `scripts/external-routes.allowlist`. To add an external app, set `parentRefs` to `external` and add the line the check prints to that file in the same pull request.
+
 ### 🏠 Home DNS
 
 > [!TIP]
