@@ -7,7 +7,18 @@ metadata:
 spec:
   image: ghcr.io/dragonflydb/dragonfly:v2.0.2
   replicas: 2
+  authentication:
+    passwordFromSecret:
+      name: dragonfly-${APP}-auth
+      key: password
   env:
+    # Replicas authenticate to the master with the same password (the operator itself talks
+    # to the admin port, which does not need it)
+    - name: DFLY_masterauth
+      valueFrom:
+        secretKeyRef:
+          name: dragonfly-${APP}-auth
+          key: password
     - name: MAX_MEMORY
       valueFrom:
         resourceFieldRef:

@@ -53,6 +53,11 @@ spec:
             env:
               REDIS_HOSTNAME: dragonfly-cluster.database.svc.cluster.local
               REDIS_PORT: '6379'
+              REDIS_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: immich-dragonfly
+                    key: password
               REDIS_DBINDEX: '2'
               LOG_LEVEL: verbose
               MACHINE_LEARNING_MODEL_TTL: 0  # disable model TTL

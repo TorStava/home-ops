@@ -142,6 +142,7 @@ spec:
     labels:
       app.kubernetes.io/name: *app
   components:
+    - ../../../../components/dragonfly/client
     - ../../../../components/gatus/internal
     - ../../../../components/gatus/external
     # also cpu scales the api, which is fine, but theoretically only really need to scale the microservices
