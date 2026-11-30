@@ -7,18 +7,19 @@ paths:
 
 # Cluster lessons
 
-- cluster-apps patches `substituteFrom` into every child Kustomization, so a script or config inside a `configMapGenerator` has its `${VAR}` blanked (`$VAR` survives). Grep the `flux build --dry-run` output, not the file on disk; the fix is the generatorOptions annotation `kustomize.toolkit.fluxcd.io/substitute: disabled`.
-- Green flux-local does not check CRD types. A Flux variable `'100'` lands as a number; a string field needs `'"100"'`. Render with `flux build kustomization <name> --path <dir> --kustomization-file <ks.yaml> --dry-run`, then `kubectl apply --dry-run=server` on the object. `--dry-run` leaves cluster-secrets variables null: fill them before a `kubectl diff`.
-- `flux build kustomization` needs `--namespace <ns>` when the Kustomization is not in `flux-system` or the ks file holds several.
-- When faking domains for a server dry run, give each variable its own value, or the Gateway fails on duplicate listeners.
-- app-template renames the primary service to `<name>-app` once a second service exists: set `forceRename`. A server-side apply dry run keeps fields owned by other managers; use `kubectl replace --dry-run=server` for a full-object check.
-- After a Kustomization reconcile, run `flux reconcile hr` too, or the old pod keeps running. The reloader here has no `--reload-on-create`.
-- A Gateway redirect behind the tunnel must not set `scheme`. When a route 404s, read the CiliumEnvoyConfig for the gateway.
-- Cilium's Gateway controller can check an HTTPRoute before the HelmRelease in the same Kustomization has made its Service, set `ResolvedRefs=False BackendNotFound` and not look again. After the first apply of a new app, check every route's `ResolvedRefs`; touch the route with an annotation if it is False.
-- A HelmRelease with no `install.remediation` goes Stalled when its Secret arrives only after merge, and stays so. Ask for remediation, or list the step after merge.
-- KEDA ScaledObjects undo a plain `scale 0`: pause with the pause annotation.
-- `allocateLoadBalancerNodePorts: false` on an existing Service does not free its nodePorts: a one-off JSON patch removing `nodePort` per port is needed (git has none, so Flux keeps it). List it as a post-merge step.
-- "Nothing can reach it" is false under Cilium on a single node: every `hostNetwork` pod is the host and passes any policy, as do port-forward and `services/proxy`. The `ingress` identity is shared by every gateway, so a policy cannot say "internal gateway only".
-- "Fails closed" has two moments: a config that stops the container at start is closed only on first install. With `RollingUpdate` and one replica, a bad Secret on rotation crash-loops the new pod while the old one keeps the old credential; ask for `Recreate`.
-- Run an image as the cluster does before pinning `readOnlyRootFilesystem`: run it writable and read-only with the PR's mounts, compare startup time and warnings, and `docker diff` the writable run for paths outside the emptyDirs.
-- A stale-branch squash can silently revert other PRs. Check it with `git diff <pre-merge> HEAD -- <paths>`.
+- Flux substitution: a `${VAR}` inside a `configMapGenerator` file is replaced like any other manifest text when the Kustomization has `postBuild.substituteFrom`; `$VAR` is left alone. A script or config that needs a literal `${VAR}` gets the generatorOptions annotation `kustomize.toolkit.fluxcd.io/substitute: disabled`. Check the rendered output, not the file on disk.
+- `flux build kustomization … --dry-run` does not resolve `substituteFrom` from a Secret or ConfigMap (the reference stays literal). To exercise substitution, put non-secret fixture values in `postBuild.substitute`, as the CI fixture does for `cluster-secrets`; the render then differs from the live one only in those values.
+- Green flux-local does not check CRD field types. A substituted `'100'` becomes a number, so a string field needs `'"100"'`. Render, then `kubectl apply --dry-run=server` the object.
+- `flux build kustomization` needs `--namespace <ns>` when the Kustomization is not in `flux-system` or the file holds several.
+- When faking domains for a dry run, give each variable its own value, or the Gateway fails on duplicate listeners.
+- app-template renames the primary service to `<name>-app` once a second service exists: set `forceRename` (see the chart's values reference). A server-side apply dry run keeps fields owned by other managers; `kubectl replace --dry-run=server` checks the full object.
+- After a Kustomization reconcile, `flux reconcile hr` as well when the HelmRelease should roll now; Helm reconciles on its own interval otherwise. A reloader only restarts on changes unless it is configured to act on create.
+- A Gateway redirect that sets `scheme` can loop or mislead when TLS ends in front of the cluster (for example at a tunnel). Whether it is safe depends on where TLS terminates and how the redirect is set up: test the real path with `curl -I`.
+- A Gateway API controller may evaluate an HTTPRoute before the Service it names exists and mark `ResolvedRefs=False`. After the first apply of a new app, check each route's status and touch the route (change an annotation) if it stays False.
+- A HelmRelease whose values need a Secret that arrives later can fail in values resolution or in the Helm install; which one decides whether Flux retries by itself. Read the HelmRelease's conditions and the helm-controller version's retry behaviour (Flux HelmRelease docs, `install.remediation`) before you assume it recovers.
+- KEDA ScaledObjects undo a plain `scale 0`: pause with the `autoscaling.keda.sh/paused-replicas` annotation.
+- Setting `allocateLoadBalancerNodePorts: false` on an existing Service does not free the nodePorts Kubernetes already allocated; a one-off patch removing `nodePort` is needed. List it as a post-merge step.
+- A NetworkPolicy does not make a workload unreachable: by default Cilium allows traffic from local endpoints' own host, and port-forward and `services/proxy` bypass pod-to-pod policy. Verify a claim of isolation with a probe from each path.
+- A config that stops a container at start is "closed" only on the first install. With `RollingUpdate` and one replica, a bad value on rotation crash-loops the new pod while the old one keeps running with the old credential; use `Recreate` when that matters.
+- Before `readOnlyRootFilesystem`, run the image writable and read-only with the PR's mounts, compare startup time and warnings, and `docker diff` the writable run for paths outside the mounted emptyDirs.
+- After a squash merge, compare the result with the branch (`git diff <pre-merge> HEAD -- <paths>`): a branch based on old `main` can revert later changes.

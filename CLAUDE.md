@@ -20,9 +20,9 @@ A single-node home Kubernetes cluster (Talos Linux, Flux GitOps, Cilium), built 
 
 ## Validate before you push
 
-- Run `flux-local` as CI does: `flux-local test --enable-helm --all-namespaces --path kubernetes/flux/cluster`, and `flux-local diff helmrelease|kustomization` against `main`. See `.github/workflows/flux-local.yaml` for the pinned image and the fixture that stands in for `cluster-secrets` (it exists only in CI checkouts; never commit it).
+- Run `flux-local` as CI does: `flux-local test --enable-helm --all-namespaces --path kubernetes/flux/cluster`, and `flux-local diff helmrelease|kustomization` against `main`. `.github/workflows/flux-local.yaml` has the pinned image and the fixture that stands in for `cluster-secrets`: without it, substituted variables are null and chart schema checks fail for unrelated reasons. Copy its values into a local, uncommitted file to reproduce CI; `flux build` alone does not resolve Secret-based substitution.
 - Green flux-local does not check CRD field types. For a CNPG, Dragonfly or similar custom resource, render with `flux build kustomization … --dry-run` and `kubectl apply --dry-run=server`.
-- `python3 scripts/check-authentik-blueprints.py` and `python3 scripts/check-external-routes.py` before touching blueprints or routes.
+- `python3 scripts/check-authentik-blueprints.py` and `python3 scripts/check-external-routes.py` (both need PyYAML: `pip install pyyaml`, or the repo's venv) before touching blueprints or routes.
 - Renovate config: `npx --package renovate renovate-config-validator --strict`.
 
 ## Rules
