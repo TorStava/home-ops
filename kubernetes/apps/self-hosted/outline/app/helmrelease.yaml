@@ -47,7 +47,11 @@ spec:
             env:
               URL: https://outline.${SECRET_DOMAIN}
               PORT: &port 3000
-              REDIS_URL: redis://dragonfly-cluster.database.svc.cluster.local:6379
+              REDIS_URL:
+                valueFrom:
+                  secretKeyRef:
+                    name: outline-dragonfly
+                    key: url
               ENABLE_UPDATES: "false"
               FILE_STORAGE: "local"
               FILE_STORAGE_UPLOAD_MAX_SIZE: "104857600"
