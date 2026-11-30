@@ -55,6 +55,7 @@ spec:
       server:
         controller: *app
         type: LoadBalancer
+        allocateLoadBalancerNodePorts: false
         loadBalancerIP: ${CLUSTER_LB_TDARR}
         externalTrafficPolicy: Cluster
         ports:
