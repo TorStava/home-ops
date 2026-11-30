@@ -42,13 +42,9 @@ spec:
       auth:
         signout_redirect_url: https://auth.${SECRET_DOMAIN}/application/o/grafana/end-session/
         oauth_auto_login: false
-        oauth_allow_insecure_email_lookup: true
+        oauth_allow_insecure_email_lookup: false
       auth.anonymous:
-        enabled: true
-        org_id: 1
-        org_name: Main Org.
-        org_role: Viewer
-        hide_version: true
+        enabled: false
       auth.generic_oauth:
         name: authentik
         enabled: true
@@ -353,6 +349,10 @@ spec:
           gnetId: 20842
           revision: 3
           datasource: Prometheus
+    rbac:
+      # The chart's ClusterRole always grants get/list/watch on Secrets. The sidecars only read
+      # ConfigMaps, so bind the narrower role in clusterrole.yaml instead.
+      useExistingClusterRole: grafana-sidecar
     sidecar:
       image:
         registry: ghcr.io
@@ -361,6 +361,7 @@ spec:
       dashboards:
         enabled: true
         searchNamespace: ALL
+        resource: configmap
         label: grafana_dashboard
         folderAnnotation: grafana_folder
         provider:
@@ -369,6 +370,7 @@ spec:
       datasources:
         enabled: true
         searchNamespace: ALL
+        resource: configmap
         labelValue: ''
     plugins:
       - grafana-clock-panel
