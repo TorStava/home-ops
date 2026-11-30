@@ -1,0 +1,50 @@
+---
+# yaml-language-server: $schema=https://schemas.tholinka.dev/gateway.networking.k8s.io/httproute_v1.json
+# The page lists private work details, so the public hostname goes to the authentik embedded outpost (proxy
+# provider "Provider for Fleet Status", Operators only), never straight to the app.
+# ReferenceGrant: security/authentik/references.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: fleet-status
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/group: Tools
+    gethomepage.dev/name: Fleet status
+    gethomepage.dev/icon: mdi-robot-outline
+    gethomepage.dev/description: What the agents are doing
+spec:
+  hostnames:
+    - fleet.${SECRET_DOMAIN}
+  parentRefs:
+    - name: external
+      namespace: kube-system
+      sectionName: https
+  rules:
+    - backendRefs:
+        - name: ak-outpost-authentik-embedded-outpost
+          namespace: security
+          port: 9000
+---
+# yaml-language-server: $schema=https://schemas.tholinka.dev/gateway.networking.k8s.io/httproute_v1.json
+# The upload endpoint: PUT /fleet-status.html with a bearer token (resources/nginx.conf). LAN only: the internal
+# gateway. NEVER attach this to `external` or `direct`: the network policy cannot tell the gateways apart.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: fleet-push
+spec:
+  hostnames:
+    - fleet-push.${SECRET_DOMAIN}
+  parentRefs:
+    - name: internal
+      namespace: kube-system
+      sectionName: https
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /fleet-status.html
+      backendRefs:
+        - name: fleet-status
+          port: 8081

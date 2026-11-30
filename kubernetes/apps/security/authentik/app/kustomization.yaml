@@ -13,6 +13,7 @@ configMapGenerator:
     files:
       - access-groups.yaml=./resources/blueprints/access-groups.yaml
       - app-actual-budget.yaml=./resources/blueprints/apps/actual-budget.yaml
+      - app-fleet-status.yaml=./resources/blueprints/apps/fleet-status.yaml
       - app-forgejo.yaml=./resources/blueprints/apps/forgejo.yaml
       - app-freshrss.yaml=./resources/blueprints/apps/freshrss.yaml
       - app-gods-eye.yaml=./resources/blueprints/apps/gods-eye.yaml

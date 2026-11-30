@@ -1,0 +1,24 @@
+---
+# The external check (ks.yaml) ends on the Authentik login page whether the pod is up or not. This one asks the
+# push server, from the LAN, for a GET it must refuse with 405: only the pod answers that.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fleet-status-gatus-push-ep
+  labels:
+    gatus.io/enabled: "true"
+data:
+  config.yaml: |
+    endpoints:
+      - name: fleet-status-push
+        group: internal
+        url: 'https://fleet-push.${SECRET_DOMAIN}/fleet-status.html'
+        interval: 5m
+        client:
+          # pihole
+          dns-resolver: tcp://192.168.1.2:53
+        ui:
+          hide-hostname: true
+          hide-url: true
+        conditions:
+          - '[STATUS] == 405'

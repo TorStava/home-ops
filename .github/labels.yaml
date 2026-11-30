@@ -68,6 +68,9 @@
   color: "c5def5"
 - name: light-review
   color: "c5def5"
+- name: conductor
+  color: "5319e7"
+  description: "The fleet conductor runs this issue"
 # Priority
 - name: P1
   color: "b60205"

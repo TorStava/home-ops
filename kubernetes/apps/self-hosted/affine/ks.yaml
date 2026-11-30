@@ -10,8 +10,11 @@ spec:
     labels:
       app.kubernetes.io/name: *app
   components:
+    - ../../../../components/dragonfly/client
     - ../../../../components/volsync
   dependsOn:
+    - name: dragonfly-cluster
+      namespace: database
     - name: volsync
       namespace: volsync-system
     - name: postgres-cluster

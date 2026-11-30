@@ -69,6 +69,12 @@ loki.process "pods" {
     }
   }
 
+  // Penpot logs its Redis URI at start (backend and exporter), password included, and has no separate password setting.
+  stage.replace {
+    expression = `redis://:([^@\s"]+)@`
+    replace    = "***"
+  }
+
   // The access log of the direct gateway (Cilium Envoy, kubernetes/apps/kube-system/cilium/gateway/direct-class.yaml)
   // goes to the stdout of the shared cilium-envoy pod as one JSON line per request, with "gateway":"kube-system/direct".
   // Give those lines a stream label of their own: Loki's retention rule for client addresses (30 days) selects on it,

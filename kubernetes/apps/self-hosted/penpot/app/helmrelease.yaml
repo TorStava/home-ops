@@ -62,7 +62,11 @@ spec:
               # silently turned OIDC login off.
               PENPOT_SSRF_ALLOWED_HOSTS: auth.${SECRET_DOMAIN}
               PENPOT_DATABASE_URI: postgresql://postgres-cluster-rw.database.svc.cluster.local/{{ .PENPOT_POSTGRES_DBNAME }}
-              PENPOT_REDIS_URI: redis://dragonfly-cluster.database.svc.cluster.local:6379
+              PENPOT_REDIS_URI:
+                valueFrom:
+                  secretKeyRef:
+                    name: penpot-dragonfly
+                    key: url
               PENPOT_ASSETS_STORAGE_BACKEND: assets-fs
               PENPOT_STORAGE_ASSETS_FS_DIRECTORY: /opt/data/assets
               PENPOT_TELEMETRY_ENABLED: false
@@ -75,7 +79,11 @@ spec:
               tag: 2.19.5@sha256:30eb19b6d86daa9f36fbfcbf3284835ae9da9cbe03ca2eab472bd1b8a6054e95
             env:
               PENPOT_PUBLIC_URI: https://penpot.${SECRET_DOMAIN}
-              PENPOT_REDIS_URI: redis://dragonfly-cluster.database.svc.cluster.local:6379
+              PENPOT_REDIS_URI:
+                valueFrom:
+                  secretKeyRef:
+                    name: penpot-dragonfly
+                    key: url
             envFrom:
               - secretRef:
                   name: *app

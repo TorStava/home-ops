@@ -7,6 +7,10 @@ metadata:
 spec:
   image: ghcr.io/dragonflydb/dragonfly:v2.0.2
   replicas: 2
+  authentication:
+    passwordFromSecret:
+      name: dragonfly-${APP}-auth
+      key: password
   env:
     - name: MAX_MEMORY
       valueFrom:

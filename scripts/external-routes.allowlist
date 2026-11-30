@@ -13,6 +13,7 @@ kubernetes/apps/security/authentik/app/httproute.yaml HTTPRoute/authentik spec
 kubernetes/apps/self-hosted/afterword/app/helmrelease.yaml HelmRelease/afterword spec.values.route.app
 kubernetes/apps/self-hosted/afterword/app/redirect.yaml HTTPRoute/afterword-old-host spec
 kubernetes/apps/self-hosted/collabora/app/helmrelease.yaml HelmRelease/collabora spec.values.route.app
+kubernetes/apps/self-hosted/fleet-status/app/httproute.yaml HTTPRoute/fleet-status spec
 kubernetes/apps/self-hosted/gods-eye-view/app/httproute.yaml HTTPRoute/gods-eye-view spec
 kubernetes/apps/self-hosted/immich/immich/httproute.yaml HTTPRoute/immich-server spec
 kubernetes/apps/self-hosted/outline/app/helmrelease.yaml HelmRelease/outline spec.values.route.app

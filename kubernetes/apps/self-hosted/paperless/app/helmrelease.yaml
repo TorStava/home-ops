@@ -77,7 +77,11 @@ spec:
               # nor.traineddata comes from the init-tessdata init container
               PAPERLESS_OCR_LANGUAGE: eng+nor
               # Configure redis integration
-              PAPERLESS_REDIS: redis://dragonfly-cluster.database.svc.cluster.local:6379
+              PAPERLESS_REDIS:
+                valueFrom:
+                  secretKeyRef:
+                    name: paperless-dragonfly
+                    key: url
               # Configure user permissions
               USERMAP_UID: '568'
               USERMAP_GID: '1234'
