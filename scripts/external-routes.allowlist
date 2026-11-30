@@ -1,0 +1,22 @@
+# Routes allowed to attach to the public `external` gateway (it accepts routes from every
+# namespace). Checked by scripts/check-external-routes.py. One line per route:
+#   <file> <Kind>/<name> <path to the parentRefs list>
+# Add a line in the same PR that makes an app public, so a reviewer sees it.
+kubernetes/apps/default/echo/app/helmrelease.yaml HelmRelease/echo spec.values.route.app
+kubernetes/apps/downloads/jellyseerr/app/helmrelease.yaml HelmRelease/jellyseerr spec.values.route.app
+kubernetes/apps/external-services/nextcloud/app/httproute.yaml HTTPRoute/${APP} spec
+kubernetes/apps/external-services/plex/app/httproute.yaml HTTPRoute/${APP} spec
+kubernetes/apps/flux-system/flux-instance/app/httproute.yaml HTTPRoute/github-webhook spec
+kubernetes/apps/kube-system/cilium/gateway/redirect.yaml HTTPRoute/https-redirect spec
+kubernetes/apps/observability/gatus/app/helmrelease.yaml HelmRelease/gatus spec.values.route.app
+kubernetes/apps/security/authentik/app/httproute.yaml HTTPRoute/authentik spec
+kubernetes/apps/self-hosted/afterword/app/helmrelease.yaml HelmRelease/afterword spec.values.route.app
+kubernetes/apps/self-hosted/afterword/app/redirect.yaml HTTPRoute/afterword-old-host spec
+kubernetes/apps/self-hosted/collabora/app/helmrelease.yaml HelmRelease/collabora spec.values.route.app
+kubernetes/apps/self-hosted/gods-eye-view/app/httproute.yaml HTTPRoute/gods-eye-view spec
+kubernetes/apps/self-hosted/immich/immich/httproute.yaml HTTPRoute/immich-server spec
+kubernetes/apps/self-hosted/outline/app/helmrelease.yaml HelmRelease/outline spec.values.route.app
+kubernetes/apps/self-hosted/slektly/app/helmrelease.yaml HelmRelease/slektly spec.values.route.app
+kubernetes/apps/self-hosted/turvis/app/helmrelease.yaml HelmRelease/turvis spec.values.route.app
+kubernetes/apps/self-hosted/turvis/keycloak/helmrelease.yaml HelmRelease/turvis-keycloak spec.values.route.app
+kubernetes/apps/self-hosted/umami/app/helmrelease.yaml HelmRelease/umami spec.values.route.app
