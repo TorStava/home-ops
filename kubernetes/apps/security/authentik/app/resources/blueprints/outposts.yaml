@@ -15,9 +15,16 @@ entries:
         path: mounted/cm-authentik-blueprints/app-gods-eye.yaml
       required: true
 
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers:
+        path: mounted/cm-authentik-blueprints/app-fleet-status.yaml
+      required: true
+
   - model: authentik_outposts.outpost
     identifiers:
       managed: goauthentik.io/outposts/embedded
     attrs:
       providers:
         - !Find [authentik_providers_proxy.proxyprovider, [name, Provider for Gods Eye]]
+        - !Find [authentik_providers_proxy.proxyprovider, [name, Provider for Fleet Status]]

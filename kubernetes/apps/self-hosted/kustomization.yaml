@@ -21,6 +21,7 @@ resources:
   - ./drawio/ks.yaml
   - ./excalidraw/ks.yaml
   - ./firefly-iii/ks.yaml
+  - ./fleet-status/ks.yaml
   - ./forgejo/ks.yaml
   - ./freshrss/ks.yaml
   - ./frigate/ks.yaml

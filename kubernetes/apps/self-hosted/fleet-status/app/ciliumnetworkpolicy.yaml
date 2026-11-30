@@ -1,0 +1,36 @@
+---
+# Keeps ordinary pods away from both nginx servers (resources/nginx.conf):
+#   8080 (read)  only from the Authentik server pods, which run the embedded outpost;
+#   8081 (push)  only from the gateways' Envoy (identity `ingress`, shared by internal, external and direct;
+#                only the internal gateway has a route here, see docs/fleet-status-page.md).
+# Not covered, because Cilium lets host traffic in (host firewall off): the node, hostNetwork pods, and a person
+# with services/proxy or pods/portforward rights. The kubelet probes on 8082 come in that way too. Accepted:
+# docs/fleet-status-page.md. Egress is left open.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: fleet-status
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: fleet-status
+  enableDefaultDeny:
+    ingress: true
+    egress: false
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: security
+            app.kubernetes.io/name: authentik
+            app.kubernetes.io/component: server
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8081"
+              protocol: TCP
