@@ -14,12 +14,20 @@ spec:
     name: app-template
   driftDetection:
     mode: enabled
+  # Without the token Secret the first install cannot start the pod. Keep retrying instead of stalling, so the
+  # release heals by itself once the ExternalSecret has synced.
+  install:
+    remediation:
+      retries: -1
 
   values:
     controllers:
       fleet-status:
         replicas: 1
-        strategy: RollingUpdate
+        # Not RollingUpdate: on a rotation to a bad token the new pod would crash-loop while the old pod kept
+        # accepting the old token. Recreate stops the old pod first, so a bad token fails closed. The page is on an
+        # emptyDir and lost on any restart anyway.
+        strategy: Recreate
 
         annotations:
           # Restarts on a new token or nginx config

@@ -124,13 +124,18 @@ gateway.
     ExternalSecret through `dataFrom.extract`.
 
   The ExternalSecret template writes one line, `"Bearer <token>" 1;`, as `token.map`. nginx includes the file
-  from a read-only Secret mount. The token is never in git, in an env var or in the nginx config itself. Every
-  wrong case fails closed, because nginx then does not start:
-  - no `PUSH_TOKEN` key: the template fails, so there is no Secret and the pod cannot mount it;
-  - a value that is not exactly 64 lowercase hex characters: the template writes a line nginx rejects
-    (`[emerg] invalid number of the map parameters`). This ESO has no `fail` function.
+  from a read-only Secret mount. The token is never in git, in an env var or in the nginx config itself.
+  A wrong value fails closed: nginx does not start, and nothing accepts a push.
+  - A value that is not exactly 64 lowercase hex characters: the template writes a line nginx rejects
+    (`[emerg] invalid number of the map parameters`). This ESO has no `fail` function. At the first start and on a
+    rotation alike, the pod does not come up. The Deployment uses `Recreate`, so on a rotation the old pod is
+    stopped first and does not go on taking the old token.
+  - No `PUSH_TOKEN` key: the template fails. At the first start there is then no Secret, so no pod. **On a rotation
+    ESO keeps the old Secret**, so the old token stays valid until the ExternalSecret error is fixed. The rotation
+    steps below check for this.
 
-  Reloader restarts the pod when the Secret changes.
+  Reloader restarts the pod when the Secret changes. The HelmRelease retries its install without limit, so a first
+  install that ran before the Secret existed heals by itself once the Secret arrives.
 - **Storage: emptyDir, not a PVC.** The page is derived data. The workstation rebuilds it on every fleet event and
   on a 15-minute timer, which also keeps the page's relative ages fresh. After a pod restart, the placeholder
   shows for up to 15 minutes.
@@ -173,8 +178,11 @@ Gatus checks two things:
 ## Rotating the token
 
 1. Write a new random hex value to the token file and to the Bitwarden secret.
-2. Wait for the ExternalSecret to refresh (5 minutes) and Reloader to restart the pod.
-3. Run one upload.
+2. Wait for the ExternalSecret to refresh (5 minutes) and Reloader to restart the pod. Check that the
+   ExternalSecret reports `SecretSynced`.
+3. Run one upload, and confirm it gets 201 or 204.
+4. Confirm that a `PUT` with the old token gets 401. If it gets 201 or 204, the old Secret is still in use: see the
+   ExternalSecret's error.
 
 Between the two writes, pushes get 401, and the page stays one version old.
 
@@ -192,6 +200,8 @@ Before merge:
   - security headers on the read server;
   - no token in the log;
   - fails to start without `token.map`.
+
+Before the merge: Tor creates the token, so the Secret exists when the pod is first installed.
 
 Live, after the merge:
 
