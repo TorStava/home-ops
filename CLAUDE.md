@@ -1,0 +1,40 @@
+# home-ops
+
+A single-node home Kubernetes cluster (Talos Linux, Flux GitOps, Cilium), built from a cluster template. The repo is **public**: never put domains, IP addresses, hostnames, node names, account or object ids, usernames, private repo names or secret-store item names in a file, commit message, PR text or comment. Use `${SECRET_DOMAIN}`-style Flux variables, and `192.0.2.x` / `example.com` in examples.
+
+## Layout
+
+- `kubernetes/apps/<namespace>/<app>/`: one folder per app. `ks.yaml` is the Flux Kustomization; `app/` holds `helmrelease.yaml`, `externalsecret.yaml`, routes and `kustomization.yaml`.
+- `kubernetes/components/`: shared Kustomize components (`common`, `cnpg`, `dragonfly`, `gatus`, `keda`, `volsync`). Each has its own README or is small enough to read.
+- `kubernetes/flux/`: the cluster entry point (`cluster/ks.yaml`, `meta/`).
+- `talos/`, `bootstrap/`, `templates/`, `makejinja.toml`: node config, first install and the template renderer.
+- `scripts/`: CI checks (Authentik blueprints, routes on the public gateway) and bootstrap helpers.
+- `.taskfiles/` + `Taskfile.yaml`: operator tasks (`task --list`). `.mise.toml` pins the tools.
+
+## How a change flows
+
+1. Branch, edit, open a PR to `main`. Renovate opens the dependency PRs the same way (config: `.renovaterc.json5`).
+2. CI runs `Flux Local` (test and diff of every HelmRelease and Kustomization), plus path-scoped checks for Authentik blueprints and for routes on the public gateway.
+3. After merge, Flux pulls `main` and reconciles. Nothing is applied by hand except what the PR lists as a post-merge step.
+4. Secrets come from ExternalSecrets (cluster-wide variables land in `cluster-secrets` and are substituted into every child Kustomization). Files under `*.sops.yaml` are SOPS-encrypted.
+
+## Validate before you push
+
+- Run `flux-local` as CI does: `flux-local test --enable-helm --all-namespaces --path kubernetes/flux/cluster`, and `flux-local diff helmrelease|kustomization` against `main`. See `.github/workflows/flux-local.yaml` for the pinned image and the fixture that stands in for `cluster-secrets` (it exists only in CI checkouts; never commit it).
+- Green flux-local does not check CRD field types. For a CNPG, Dragonfly or similar custom resource, render with `flux build kustomization … --dry-run` and `kubectl apply --dry-run=server`.
+- `python3 scripts/check-authentik-blueprints.py` and `python3 scripts/check-external-routes.py` before touching blueprints or routes.
+- Renovate config: `npx --package renovate renovate-config-validator --strict`.
+
+## Rules
+
+- A new route on the public gateway needs a line in `scripts/external-routes.allowlist` in the same PR.
+- A change that needs a manual step after merge (patch, backup, trigger) lists it in the PR body.
+- Every change ships its docs: `docs/` for operator notes, `docs/adr/` for decisions, `GLOSSARY.md` for terms.
+- Conventional commits. Squash merge: the commit bodies become history, so keep them true.
+- Never print a secret value; compare with `[ a = b ]`, list keys with `jq '.data|keys'`.
+
+## Where things are written down
+
+- `docs/`: `adr/` (decisions), `logs.md` and `logs-backup.md` (logging), `fleet-status-page.md`, `immich-direct.md`, `talos-reboot-investigation.md`.
+- `GLOSSARY.md`: access groups and other terms.
+- `.claude/rules/<area>.md`: one-line lessons per area (cluster, database, taskfiles, observability, authentik, renovate). Claude loads a file when you touch the paths its frontmatter lists; read the match before editing those files.

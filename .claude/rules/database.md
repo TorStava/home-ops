@@ -1,0 +1,20 @@
+---
+paths:
+  - "kubernetes/components/cnpg/**"
+  - "kubernetes/components/dragonfly/**"
+  - "kubernetes/components/volsync/**"
+  - "kubernetes/apps/database/**"
+  - "kubernetes/apps/volsync-system/**"
+---
+
+# Database and backup lessons
+
+- CNPG `parameters` must be strings (`'"100"'`). Recovery without `database` and `owner` defaults both to `app`, so the new cluster's `-app` Secret points at an empty database.
+- Every Postgres pod on this node needs a hugepages limit.
+- A `ScheduledBackup` with `immediate` applied together with `spec.plugins` starts on the old pod, without the sidecar: CNPG marks it failed and never retries. Apply the plugin first, then the schedule.
+- `firstRecoverabilityPoint` appears only after a completed base backup. Check it before a destructive step.
+- An ExternalSecret template maps provider fields to Secret keys, so the Secret never holds the provider's field names. This secret-store provider ignores `remoteRef.property` (it returns the whole item): probe fields with `dataFrom` extract and a template that prints only lengths.
+- Dragonfly operator replication uses the admin port with no password; setting a master auth variable makes AUTH fail and the rolling update waits on replica sync forever, silently. Verify after merge that an unauthenticated `PING` returns `NOAUTH`.
+- An app that takes a password only inside a URI may log the URI in full at start: grep its source before you hand it one.
+- VolSync reports a snapshot count at or above the previous one as Successful: check the count first. A "no users yet" claim must be re-checked in the database before a delete.
+- Walk the after-merge list of a backup change against a live sibling, not only the diff. A stale-branch revert can drop a backup change: diff the paths.
