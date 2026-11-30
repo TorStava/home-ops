@@ -25,7 +25,7 @@ spec:
           app:
             image:
               repository: docker.io/binwiederhier/ntfy
-              tag: v2.37.2@sha256:1875ddcf815c8a3c981d6d78c67a93452d0abba79b1ab9520b1f5f5238902bd7
+              tag: v2.38.2@sha256:ca35419d29a834824db2440fa9320897fbe40b026c5fc2360c76ed3501b5e716
             args: ["serve"]
             env:
               NTFY_BASE_URL: "https://{{ .Release.Name }}.${SECRET_DOMAIN}"
@@ -80,7 +80,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Ops
           gethomepage.dev/name: ntfy
           gethomepage.dev/icon: ntfy.svg
           gethomepage.dev/app: *app

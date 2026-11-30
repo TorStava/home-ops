@@ -1,0 +1,18 @@
+DOCKERHUB_USERNAME: ENC[AES256_GCM,data:xNDeSjtKQLs=,iv:MPSQeMJz3sPApffUGAPIs3QUciAGydNCpuLrNNtkzKY=,tag:D+QKj3EBRrGVSqGEsvOHQw==,type:str]
+DOCKERHUB_TOKEN: ENC[AES256_GCM,data:YbLYZssMRVK5WAsy6WsA2Bq4tnmabT/vyTDDc4yHoXwbuTpg,iv:uZeQDgXtCCgmPDqqf10jgExNmcS8iPzcsB5ao2op9wk=,tag:MYOY1VA1bDvZYeX/o1CuAg==,type:str]
+sops:
+  age:
+    - enc: |
+        -----BEGIN AGE ENCRYPTED FILE-----
+        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSA1K3FrL1ZqSU9tTzdQMWJy
+        bUpQSkhJWERld1RPLzNPaU1ZbnU1dDRlSmxVCndvTTlIRFJHaEJaZ2NQOXJEa0Fx
+        VFY5UlF4bnY2WVFkanRlNjRjaUsvekEKLS0tIHZGTWxWdG9tU3FCOU1DWU9vKzB6
+        NTRjcDBlQldCS1BzTjdKSG51aTZyRW8K7IMI4c7lWCciFssUgLFKCw+rfVcjiRH3
+        Fqhx4k8q/ZIRQOrjyimEwOYahp4qp2rkqPyg5GLh1ZjaHXR0hmZNFQ==
+        -----END AGE ENCRYPTED FILE-----
+      recipient: age1nyhlajy2nkv6fy064v5d80ekyuhnr5y23f9xznltraspavejmuzs0kzmac
+  lastmodified: "2026-11-28T18:41:49Z"
+  mac: ENC[AES256_GCM,data:gJfoyjGaOsh/Du5to+3BPlQzGR5hUyv4oyQi7qOyZvBkBLK341PWdEJnmjiA8In3/NU5iJh73cy7LPRt11+8jJKRznwVscyQfA8xP4q4ZjMg3nBAO4LV/EqoKgLWngLFBl1S8eX0oKCWnabbpmC88vawYn/IC9x7uVk49asnQDI=,iv:jmWgvq3ja2QOKXQqWakLmDHIKhtWhaRY5haoTSdsYbk=,tag:NCoB8dleb8AtcpdQxy4KBQ==,type:str]
+  mac_only_encrypted: true
+  unencrypted_suffix: _unencrypted
+  version: 3.13.3

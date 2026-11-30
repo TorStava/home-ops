@@ -6,7 +6,7 @@ metadata:
   name: immich-server
   annotations:
     gethomepage.dev/enabled: 'true'
-    gethomepage.dev/group: Home
+    gethomepage.dev/group: Media
     gethomepage.dev/name: Immich
     gethomepage.dev/icon: immich.svg
     gethomepage.dev/widget.type: immich

@@ -33,3 +33,42 @@ spec:
         certificateRefs:
           - kind: Secret
             name: ${SECRET_DOMAIN/./-}-production-tls
+    # Second zone. Apex only: www and the .com names are redirected at Cloudflare
+    # and never reach the cluster, so they need no listener or certificate.
+    - name: https-slektly
+      protocol: HTTPS
+      port: 443
+      hostname: "${SECRET_DOMAIN_SLEKTLY}"
+      allowedRoutes:
+        namespaces:
+          from: All
+      tls:
+        certificateRefs:
+          - kind: Secret
+            name: ${SECRET_DOMAIN_SLEKTLY/./-}-production-tls
+    # Afterword's own domain. Apex only, as for the second zone.
+    - name: https-afterword
+      protocol: HTTPS
+      port: 443
+      hostname: "${SECRET_DOMAIN_AFTERWORD}"
+      allowedRoutes:
+        namespaces:
+          from: All
+      tls:
+        certificateRefs:
+          - kind: Secret
+            name: ${SECRET_DOMAIN_AFTERWORD/./-}-production-tls
+    # Turvis: app and auth live on subdomains, so one wildcard listener. The apex is
+    # reserved for a future landing page and has no listener yet; the certificate
+    # already covers it.
+    - name: https-turvis
+      protocol: HTTPS
+      port: 443
+      hostname: "*.${SECRET_DOMAIN_TURVIS}"
+      allowedRoutes:
+        namespaces:
+          from: All
+      tls:
+        certificateRefs:
+          - kind: Secret
+            name: ${SECRET_DOMAIN_TURVIS/./-}-production-tls

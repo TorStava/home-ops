@@ -8,6 +8,7 @@ components:
 resources:
   - ./actual/ks.yaml
   - ./affine/ks.yaml
+  - ./afterword/ks.yaml
   - ./audiobookshelf/ks.yaml
   - ./bambu-studio/ks.yaml
   - ./bentopdf/ks.yaml
@@ -43,7 +44,10 @@ resources:
   - ./outline/ks.yaml
   - ./paperless/ks.yaml
   - ./penpot/ks.yaml
+  - ./slektly/ks.yaml
   - ./tandoor/ks.yaml
+  - ./turvis/ks.yaml
+  - ./turvis/ks-storage-mail.yaml
   - ./umami/ks.yaml
   - ./vikunja/ks.yaml
   - ./watchstate/ks.yaml

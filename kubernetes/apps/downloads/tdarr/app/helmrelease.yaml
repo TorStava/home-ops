@@ -28,7 +28,7 @@ spec:
           app:
             image:
               repository: haveagitgat/tdarr
-              tag: 3.07.00@sha256:ce61af20247825024b790d879ad305411c7e07092e88b4cdf5c686e8dafcf8c0
+              tag: 3.10.00@sha256:98137b694eed678f14ebc5f1d594d87ff8086df5cbc04203a15a53d95fe518b7
             env:
               TZ: "${TIMEZONE}"
               PUID: "568"
@@ -74,7 +74,8 @@ spec:
           gethomepage.dev/name: Tdarr
           gethomepage.dev/group: Downloads
           gethomepage.dev/icon: tdarr.png
-          gethomepage.dev/app: tdarr
+          # Stopped on purpose (arr HEVC): external keeps the card without a pod status that would read as an error
+          gethomepage.dev/external: 'true'
         rules:
           - backendRefs:
               - name: "tdarr-app"

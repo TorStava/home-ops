@@ -30,7 +30,7 @@ spec:
           init-db:
             image:
               repository: ghcr.io/home-operations/postgres-init
-              tag: 18
+              tag: 19
             envFrom:
               - secretRef:
                   name: *app
@@ -43,7 +43,7 @@ spec:
               - exporter
             image:
               repository: penpotapp/frontend
-              tag: 2.19.1@sha256:b5b363a4bd38bf2aa781c6255e5208b4b305fa3f12fae1170abeb705ce510032
+              tag: 2.19.5@sha256:5b7ad570f137162b0c4cae300e42a376c15e05cb6ec89404f67e43a0996d0107
             env:
               PENPOT_PUBLIC_URI: https://penpot.${SECRET_DOMAIN}
               PENPOT_BACKEND_URI: http://penpot-backend.self-hosted.svc.cluster.local:6060
@@ -54,9 +54,13 @@ spec:
           backend:
             image:
               repository: penpotapp/backend
-              tag: 2.19.1@sha256:bc26c263b33f107a63868ed298bebd9089f252c3799872c31ec1266fef321d29
+              tag: 2.19.5@sha256:6bb018a295812ed1a7f0b996079187a72c314feeab1aa7ea65b5b0dc35aad341
             env:
               PENPOT_PUBLIC_URI: https://penpot.${SECRET_DOMAIN}
+              # Since 2.19.3 the backend refuses outgoing requests to private
+              # addresses, and Authentik resolves to one inside the cluster, which
+              # silently turned OIDC login off.
+              PENPOT_SSRF_ALLOWED_HOSTS: auth.${SECRET_DOMAIN}
               PENPOT_DATABASE_URI: postgresql://postgres-cluster-rw.database.svc.cluster.local/{{ .PENPOT_POSTGRES_DBNAME }}
               PENPOT_REDIS_URI: redis://dragonfly-cluster.database.svc.cluster.local:6379
               PENPOT_ASSETS_STORAGE_BACKEND: assets-fs
@@ -68,7 +72,7 @@ spec:
           exporter:
             image:
               repository: penpotapp/exporter
-              tag: 2.19.1@sha256:bb25e0ee63ec37228848c714c7b60998d9c9d07f998ab7aebe2e3281d39b2962
+              tag: 2.19.5@sha256:30eb19b6d86daa9f36fbfcbf3284835ae9da9cbe03ca2eab472bd1b8a6054e95
             env:
               PENPOT_PUBLIC_URI: https://penpot.${SECRET_DOMAIN}
               PENPOT_REDIS_URI: redis://dragonfly-cluster.database.svc.cluster.local:6379
@@ -106,7 +110,7 @@ spec:
         annotations:
           gethomepage.dev/enabled: "true"
           gethomepage.dev/name: Penpot
-          gethomepage.dev/group: Design
+          gethomepage.dev/group: Tools
           gethomepage.dev/icon: penpot.png
           gethomepage.dev/app: penpot
         rules:

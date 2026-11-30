@@ -30,6 +30,10 @@ spec:
               tag: v4.0.8@sha256:5e00373854247750cc3e4479b492ae09293ff5e06ed10177f226634d97888679
             env:
               CACHE_DIR: /cache
+              # NFS squashes root, so cwa-init's recursive chown of /calibre-library fails on every file
+              # and outlasts the startup probe. Upstream README, "Deploying on Network Shares":
+              # skips the chown, disables SQLite WAL, polls instead of inotify.
+              NETWORK_SHARE_MODE: "true"
               PUID: 568
               PGID: 1234
               TZ: ${TIMEZONE}

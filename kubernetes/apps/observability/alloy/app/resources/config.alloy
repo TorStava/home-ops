@@ -7,9 +7,81 @@ discovery.kubernetes "pods" {
   role = "pod"
 }
 
+// Stream labels for pod logs: namespace, pod, container and app. Nothing per-request
+// (no uid, no ip), so the number of streams stays one per container.
+discovery.relabel "pods" {
+  targets = discovery.kubernetes.pods.targets
+
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    target_label  = "namespace"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_name"]
+    target_label  = "pod"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "container"
+  }
+
+  // app: app.kubernetes.io/name, else the app label, else app.kubernetes.io/instance.
+  // Each rule only overwrites when its label is set, so the last match wins: weakest first.
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_instance"]
+    regex         = "(.+)"
+    target_label  = "app"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app"]
+    regex         = "(.+)"
+    target_label  = "app"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+    regex         = "(.+)"
+    target_label  = "app"
+  }
+}
+
 loki.source.kubernetes "pods" {
-  targets    = discovery.kubernetes.pods.targets
+  targets    = discovery.relabel.pods.output
+  forward_to = [loki.process.pods.receiver]
+}
+
+// authentik writes its event log as JSON, and a login_failed event holds the username that was typed
+// (context.username) and the account it matched (user.username, user.email). Mask those three values in
+// that event only, before the line reaches Loki. stage.replace swaps just the first capture group, so the
+// keys and the rest of the line stay. Other apps and other authentik events are not touched.
+loki.process "pods" {
   forward_to = [loki.write.default.receiver]
+
+  stage.match {
+    selector = `{app="authentik"} |= "login_failed"`
+
+    stage.replace {
+      expression = `"(?:username|email)": "((?:[^"\\]|\\.)*)"`
+      replace    = "<masked>"
+    }
+  }
+
+  // The access log of the direct gateway (Cilium Envoy, kubernetes/apps/kube-system/cilium/gateway/direct-class.yaml)
+  // goes to the stdout of the shared cilium-envoy pod as one JSON line per request, with "gateway":"kube-system/direct".
+  // Give those lines a stream label of their own: Loki's retention rule for client addresses (30 days) selects on it,
+  // and the alert rule queries it. The value is fixed, so the number of streams stays one.
+  stage.match {
+    selector = `{namespace="kube-system", app="cilium-envoy"} |= "\"gateway\":\"kube-system/direct\""`
+
+    stage.static_labels {
+      values = {
+        log_stream = "direct-gateway-access",
+      }
+    }
+  }
 }
 
 otelcol.receiver.tcplog "talos" {

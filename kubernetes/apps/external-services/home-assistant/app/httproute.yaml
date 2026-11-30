@@ -6,6 +6,7 @@ metadata:
   annotations:
     gethomepage.dev/enabled: 'true'
     gethomepage.dev/group: Home
+    gethomepage.dev/external: 'true'
     gethomepage.dev/name: Home Assistant
     gethomepage.dev/icon: home-assistant.svg
     gethomepage.dev/href: https://${APP}.${SECRET_DOMAIN}

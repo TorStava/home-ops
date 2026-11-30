@@ -5,18 +5,14 @@ metadata:
   name: ${APP}
   annotations:
     gethomepage.dev/enabled: 'true'
-    gethomepage.dev/group: Infrastructure
+    gethomepage.dev/group: Ops
+    gethomepage.dev/external: 'true'
     gethomepage.dev/name: Truenas
     gethomepage.dev/icon: truenas.svg
     gethomepage.dev/href: https://${APP}.${SECRET_DOMAIN}
     gethomepage.dev/ping: &ip http://${NAS_IP}
     gethomepage.dev/siteMonitor: *ip
-    gethomepage.dev/widget.type: truenas
-    gethomepage.dev/widget.url: https://${NAS_IP}
-    gethomepage.dev/widget.version: '2'
-    gethomepage.dev/widget.enablePools: 'true'
-    gethomepage.dev/widget.key: '{{HOMEPAGE_VAR_TRUENAS_TOKEN}}'
-    gethomepage.dev/widget.nasType: "scale"
+    # The widget is off: TrueNAS rejects the API key (logged every refresh). Pool use is on the Status row.
 spec:
   hostnames:
     - ${APP}.${SECRET_DOMAIN}

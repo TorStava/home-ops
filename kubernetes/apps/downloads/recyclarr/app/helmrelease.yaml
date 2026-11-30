@@ -21,33 +21,54 @@ spec:
   values:
     controllers:
       recyclarr:
-        type: cronjob
-        cronjob:
-          schedule: '@daily'
-          timeZone: ${TIMEZONE}
-          backoffLimit: 0
-          concurrencyPolicy: Forbid
-          successfulJobsHistory: 1
-          failedJobsHistory: 1
-          ttlSecondsAfterFinished: 86400
+        replicas: 1
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: 'true'
         containers:
           app:
             image:
               repository: ghcr.io/recyclarr/recyclarr
-              tag: 8.8.1@sha256:3e9c41b9ec29bbf65fe846864058730d321a21f7695d8c0d9437b73e34d50ad9
+              tag: 9.0.0@sha256:4973d11b18b5ef09fb226f4161eecb16434ff7e6b43c56d50fceb52fb22c66c7
+            env:
+              TZ: ${TIMEZONE}
+              RECYCLARR_STATE_DIR: /state
+              RECYCLARR_DATA_DIR: /data
             envFrom:
               - secretRef:
                   name: recyclarr-secret
-            args: ['sync']
+              - secretRef:
+                  name: recyclarr-api-key
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: { path: /livez, port: 7983 }
+                  periodSeconds: 10
+                  failureThreshold: 30
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: { path: /livez, port: 7983 }
+                  periodSeconds: 30
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet: { path: /readyz, port: 7983 }
+                  periodSeconds: 30
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
               capabilities: { drop: ['ALL'] }
             resources:
               requests:
-                cpu: 10m
-        pod:
-          restartPolicy: Never
+                cpu: 50m
+                memory: 256Mi
+              limits:
+                memory: 512Mi
     defaultPodOptions:
       securityContext:
         runAsNonRoot: true
@@ -55,9 +76,31 @@ spec:
         runAsGroup: 568
         fsGroup: 568
         fsGroupChangePolicy: OnRootMismatch
+    service:
+      app:
+        controller: recyclarr
+        ports:
+          http:
+            port: 7982
+          management:
+            port: 7983
+    serviceMonitor:
+      app:
+        serviceName: recyclarr
+        endpoints:
+          - port: management
+            path: /metrics
+            interval: 1m
     persistence:
-      config:
+      # v8 state lives in state/ on this claim; the v9 server moves it up to the state dir root.
+      state:
         existingClaim: recyclarr
+        globalMounts:
+          - path: /state
+      config:
+        type: emptyDir
+        globalMounts:
+          - path: /config
       config-file:
         type: configMap
         name: recyclarr-configmap
@@ -65,12 +108,25 @@ spec:
           - path: /config/recyclarr.yml
             subPath: recyclarr.yml
             readOnly: true
+          - path: /config/settings.yml
+            subPath: settings.yml
+            readOnly: true
+          - path: /config/custom-formats/radarr/not-mkv.json
+            subPath: radarr-not-mkv.json
+            readOnly: true
+          - path: /config/custom-formats/sonarr/not-mkv.json
+            subPath: sonarr-not-mkv.json
+            readOnly: true
+          - path: /config/custom-formats/radarr/hevc-webrip.json
+            subPath: radarr-hevc-webrip.json
+            readOnly: true
+          - path: /config/custom-formats/sonarr/hevc-webrip.json
+            subPath: sonarr-hevc-webrip.json
+            readOnly: true
       tmpfs:
         type: emptyDir
         globalMounts:
-          - path: /config/logs
-            subPath: logs
-          - path: /config/repositories
-            subPath: repos
+          - path: /data
+            subPath: data
           - path: /tmp
             subPath: tmp

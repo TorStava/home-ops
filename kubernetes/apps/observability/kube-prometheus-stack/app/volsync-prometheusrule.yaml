@@ -1,0 +1,50 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: volsync-rules
+spec:
+  groups:
+    - name: volsync.rules
+      rules:
+        # volsync_volume_out_of_sync stays 0 while a mover retries and fails, so it is not used.
+        # A failed mover pod is named volsync-src-<ReplicationSource>-<5 chars>. Each retry is a new
+        # pod, so the series has one-sample gaps; the 5m subquery bridges them so `for` does not reset.
+        - alert: VolSyncMoverFailing
+          expr: |
+            max by (namespace, name) (volsync_replicationsource_mover_result{result="Failed"} == 1)
+            or
+            max by (namespace, name) (
+              max_over_time(
+                label_replace(
+                  kube_pod_status_phase{pod=~"volsync-src-.+",phase="Failed"} == 1,
+                  "name", "$1", "pod", "volsync-src-(.+)-[a-z0-9]{5}"
+                )[5m:1m]
+              )
+            )
+          for: 30m
+          annotations:
+            summary: A VolSync backup keeps failing
+            description: >-
+              The VolSync mover of this ReplicationSource has been failing for 30 minutes, so no
+              backup is completing. Read the logs of the volsync-src pod. If restic says the
+              repository is already locked (a stale lock, for example after a node reboot killed
+              the mover), set spec.restic.unlock on the ReplicationSource to a new string; the next
+              sync removes the lock.
+          labels:
+            severity: warning
+
+        - alert: VolSyncBackupStale
+          expr: |
+            (time() - volsync_replicationsource_last_sync_timestamp_seconds > 26 * 3600)
+            and on (namespace, name)
+            volsync_replicationsource_trigger_info{schedule!=""}
+          for: 15m
+          annotations:
+            summary: A VolSync backup has not completed for over 26 hours
+            description: >-
+              This scheduled ReplicationSource has not finished a backup in over 26 hours. Check
+              the ReplicationSource status and the volsync-src pod, and the VolSync controller.
+          labels:
+            severity: critical

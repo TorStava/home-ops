@@ -54,7 +54,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Home Automation
+          gethomepage.dev/group: Home
           gethomepage.dev/name: Node-RED
           gethomepage.dev/icon: node-red.svg
           gethomepage.dev/app: node-red

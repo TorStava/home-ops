@@ -1,0 +1,11 @@
+---
+# One app, one route: the internet path to Immich that skips Cloudflare (docs/immich-direct.md). The gateway direct
+# takes routes from this namespace only, so keep anything else out of it.
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: immich-direct
+components:
+  - ../../components/common
+resources:
+  - ./photos-direct/ks.yaml

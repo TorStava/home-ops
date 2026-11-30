@@ -40,7 +40,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Media
+          gethomepage.dev/group: Tools
           gethomepage.dev/name: Excalidraw
           gethomepage.dev/icon: excalidraw.png
           gethomepage.dev/app: excalidraw
