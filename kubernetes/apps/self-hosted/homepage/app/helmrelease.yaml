@@ -35,7 +35,7 @@ spec:
               tag: v2.7.0@sha256:19c5c09184458a41b7b5915e71463a39f36cd33540f41bdbed008791b8182d5f
             env:
               HOMEPAGE_ALLOWED_HOSTS: '${SECRET_DOMAIN:=test},{{ .Release.Name }}.${SECRET_DOMAIN}'
-              LOG_LEVEL: debug
+              LOG_LEVEL: info
             envFrom:
               - secretRef:
                   name: homepage-secret
@@ -100,14 +100,6 @@ spec:
               verbs:
                 - get
                 - list
-            - apiGroups:
-                - metrics.k8s.io
-              resources:
-                - nodes
-                - pods
-              verbs:
-                - get
-                - list
       bindings:
         homepage:
           type: ClusterRoleBinding
@@ -137,6 +129,8 @@ spec:
         globalMounts:
           - subPath: bookmarks.yaml
             path: /app/config/bookmarks.yaml
+          - subPath: custom.css
+            path: /app/config/custom.css
           - subPath: docker.yaml
             path: /app/config/docker.yaml
           - subPath: kubernetes.yaml

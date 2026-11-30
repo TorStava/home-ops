@@ -6,6 +6,7 @@ resources:
   - ./externalsecret.yaml
   - ./pvc.yaml
   - ./httproute.yaml
+  - ./referencegrant.yaml
   - ./helmrelease.yaml
   # - ./volsync.yaml
   - ./loadbalancer.yaml

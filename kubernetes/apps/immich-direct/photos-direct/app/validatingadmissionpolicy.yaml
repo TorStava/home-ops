@@ -1,0 +1,51 @@
+---
+# The DDNS job's Role allows patch on the one DNSEndpoint, but patch alone would let its token change that object
+# into any record (another name, more endpoints, proxied on), and cloudflare-dns publishes whatever the object holds
+# in every zone it manages. This policy holds the job to the one change it exists for: the target of the one A
+# record, set to one IPv4 address. Everything else in the object must stay as it was. Only the job's own
+# ServiceAccount is checked; Flux only ever creates the object (dnsendpoint.yaml, IfNotPresent).
+# yaml-language-server: $schema=https://kubernetesjsonschema.dev/master/validatingadmissionpolicy-admissionregistration-v1.json
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: photos-direct-ddns
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["externaldns.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["dnsendpoints"]
+  matchConditions:
+    - name: ddns-job-only
+      expression: request.userInfo.username == 'system:serviceaccount:immich-direct:photos-direct-ddns'
+  validations:
+    - expression: request.operation == 'UPDATE' && request.namespace == 'immich-direct' && object.metadata.name == 'photos-direct'
+      message: the DDNS job may only update the DNSEndpoint photos-direct
+    - expression: >-
+        size(oldObject.spec.endpoints) == 1 && size(object.spec.endpoints) == 1 &&
+        object.spec.endpoints[0].?dnsName == oldObject.spec.endpoints[0].?dnsName &&
+        object.spec.endpoints[0].?recordType == optional.of('A') &&
+        oldObject.spec.endpoints[0].?recordType == optional.of('A') &&
+        object.spec.endpoints[0].?recordTTL == oldObject.spec.endpoints[0].?recordTTL &&
+        object.spec.endpoints[0].?setIdentifier == oldObject.spec.endpoints[0].?setIdentifier &&
+        object.spec.endpoints[0].?labels == oldObject.spec.endpoints[0].?labels &&
+        object.spec.endpoints[0].?providerSpecific == oldObject.spec.endpoints[0].?providerSpecific &&
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?annotations == oldObject.metadata.?annotations &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+        object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences
+      message: the DDNS job may change only the target of the one A record
+    - expression: >-
+        size(object.spec.endpoints[0].targets) == 1 &&
+        object.spec.endpoints[0].targets[0].matches('^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$')
+      message: the target must be one IPv4 address
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: photos-direct-ddns
+spec:
+  policyName: photos-direct-ddns
+  validationActions: ["Deny"]

@@ -29,12 +29,26 @@ spec:
           init-db:
             image:
               repository: ghcr.io/home-operations/postgres-init
-              tag: 18
+              tag: 19
             envFrom:
               - secretRef:
                   name: *app
               - secretRef:
                   name: paperless-initdb
+          init-tessdata:
+            # Bake the Norwegian OCR data in before the app starts. Letting the
+            # app install it (PAPERLESS_OCR_LANGUAGES) races its own startup
+            # checks and crash-loops the pod.
+            image:
+              repository: ghcr.io/paperless-ngx/paperless-ngx
+              tag: 3.4.1
+            command:
+              - /bin/sh
+              - -ec
+              - |
+                apt-get update
+                apt-get install -y --no-install-recommends tesseract-ocr-nor
+                cp /usr/share/tesseract-ocr/5/tessdata/nor.traineddata /tessdata/nor.traineddata
         containers:
           app:
             image:
@@ -60,7 +74,7 @@ spec:
               PAPERLESS_CONSUMER_RECURSIVE: 'true'
               PAPERLESS_CONSUMER_SUBDIRS_AS_TAGS: 'true'
               # Configure OCR
-              PAPERLESS_OCR_LANGUAGES: eng nor
+              # nor.traineddata comes from the init-tessdata init container
               PAPERLESS_OCR_LANGUAGE: eng+nor
               # Configure redis integration
               PAPERLESS_REDIS: redis://dragonfly-cluster.database.svc.cluster.local:6379
@@ -111,7 +125,7 @@ spec:
           tika:
             image:
               repository: docker.io/apache/tika
-              tag: 3.3.3.0@sha256:326b238b37904c94ff61fed87afe0af72e6a29fa715933b10af97b7d56f1d4cb
+              tag: 3.4.0.0@sha256:9f3e5bb9da4229a971a4839416b3204499f20668ee834fa741a6a7504bbea7bf
             ports:
               - containerPort: 9998
             resources:
@@ -140,6 +154,17 @@ spec:
             app:
               - path: /data/nas
 
+      tessdata:
+        type: emptyDir
+        advancedMounts:
+          paperless:
+            init-tessdata:
+              - path: /tessdata
+            app:
+              - path: /usr/share/tesseract-ocr/5/tessdata/nor.traineddata
+                subPath: nor.traineddata
+                readOnly: true
+
     route:
       app:
         hostnames:
@@ -152,7 +177,7 @@ spec:
           - backendRefs: [{}]
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Documents
           gethomepage.dev/name: Paperless
           gethomepage.dev/icon: paperless-ngx.png
           gethomepage.dev/widget.type: paperlessngx

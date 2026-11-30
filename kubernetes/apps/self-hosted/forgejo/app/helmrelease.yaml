@@ -30,7 +30,7 @@ spec:
                 path: /spec/template/spec/initContainers/0
                 value:
                   name: init-db
-                  image: ghcr.io/home-operations/postgres-init:18
+                  image: ghcr.io/home-operations/postgres-init:19
                   envFrom:
                     - secretRef:
                         name: forgejo-db
@@ -63,7 +63,7 @@ spec:
           sectionName: https
       annotations:
         gethomepage.dev/enabled: "true"
-        gethomepage.dev/group: Home
+        gethomepage.dev/group: Ops
         gethomepage.dev/name: Forgejo
         gethomepage.dev/icon: forgejo.svg
         gethomepage.dev/app: *app
@@ -81,7 +81,7 @@ spec:
           iconUrl: https://auth.${SECRET_DOMAIN}/static/dist/assets/icons/icon.svg
           scopes: openid email profile
           groupClaimName: groups
-          adminGroup: authentik Admins
+          adminGroup: Operators
       metrics:
         enabled: true
         serviceMonitor:

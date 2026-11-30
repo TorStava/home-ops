@@ -1,0 +1,42 @@
+---
+# Loki has no auth (single tenant) and the compactor's delete API is on, so whoever can reach port 3100 can
+# read, hide and delete logs. This keeps ordinary pods out: only Alloy (push), Grafana (query) and Prometheus
+# (scrape) may reach 3100, and Loki's own pods (Loki and its two memcached caches, which this policy selects
+# too: an open cache lets any pod poison the results cache) reach each other. Prometheus also scrapes the
+# caches' memcached exporters on 9150. Not covered, because Cilium lets host traffic in: the node, hostNetwork
+# pods, and a person with services/proxy or pods/portforward rights (`kubectl port-forward` is the way to run
+# the delete API or push a test line). Egress is left open (ruler to Alertmanager).
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/networking.k8s.io/networkpolicy_v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: loki
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+      app.kubernetes.io/instance: loki
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [alloy, grafana, prometheus]
+      ports:
+        - port: 3100
+          protocol: TCP
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+              app.kubernetes.io/instance: loki
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 9150
+          protocol: TCP

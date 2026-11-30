@@ -37,7 +37,7 @@ spec:
               sectionName: https
           annotations:
             gethomepage.dev/enabled: 'true'
-            gethomepage.dev/group: Observability
+            gethomepage.dev/group: Ops
             gethomepage.dev/name: Alertmanager
             gethomepage.dev/icon: alertmanager.svg
             gethomepage.dev/pod-selector: app.kubernetes.io/name=alertmanager
@@ -72,7 +72,7 @@ spec:
               sectionName: https
           annotations:
             gethomepage.dev/enabled: 'true'
-            gethomepage.dev/group: Observability
+            gethomepage.dev/group: Ops
             gethomepage.dev/name: Prometheus
             gethomepage.dev/icon: prometheus.svg
             gethomepage.dev/pod-selector: operator.prometheus.io/name=kube-prometheus-stack
@@ -123,6 +123,50 @@ spec:
         - pods=[*]
         - deployments=[*]
         - persistentvolumeclaims=[*]
+      rbac:
+        extraRules:
+          - apiGroups: ["volsync.backube"]
+            resources: ["replicationsources"]
+            verbs: ["list", "watch"]
+      customResourceState:
+        enabled: true
+        config:
+          kind: CustomResourceStateMetrics
+          spec:
+            resources:
+              - groupVersionKind:
+                  group: volsync.backube
+                  version: v1alpha1
+                  kind: ReplicationSource
+                metricNamePrefix: volsync_replicationsource
+                labelsFromPath:
+                  name: [metadata, name]
+                  namespace: [metadata, namespace]
+                metrics:
+                  # The schedule, so alerts can tell scheduled sources from manual ones.
+                  - name: trigger_info
+                    help: ReplicationSource trigger schedule
+                    each:
+                      type: Info
+                      info:
+                        path: [spec, trigger]
+                        labelsFromPath:
+                          schedule: [schedule]
+                  # status.lastSyncTime (RFC 3339) as a unix timestamp.
+                  - name: last_sync_timestamp_seconds
+                    help: Unix time of the last successful sync
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, lastSyncTime]
+                  - name: mover_result
+                    help: Result of the latest mover run
+                    each:
+                      type: StateSet
+                      stateSet:
+                        labelName: result
+                        path: [status, latestMoverStatus, result]
+                        list: [Successful, Failed]
       prometheus:
         monitor:
           enabled: true
@@ -143,7 +187,7 @@ spec:
               - alert: DockerhubRateLimitRisk
                 annotations:
                   summary: Kubernetes cluster Dockerhub rate limit risk
-                expr: count (count by (image) (time() - container_last_seen{image=~"(docker.io).*",container!=""} < 30)) > 25
+                expr: count (count by (image) (time() - container_last_seen{image=~"docker\\.io/.*",container!=""} < 30)) > 50
                 labels:
                   severity: critical
       oom-rules:
@@ -243,7 +287,28 @@ spec:
               - alert: RedfishSystemHealthDegraded
                 annotations:
                   summary: iLO system health degraded on {{ $labels.instance }} (state={{ $value }})
-                expr: redfish_system_health_state > 1
+                # Not alerted while the only known cause is the PSU left unplugged on
+                # purpose (single-PSU by choice, Tor, 28 Nov 2026; see
+                # RedfishPowerSupplyUnhealthy). The rollup must be Warning (2) and no other
+                # Redfish component may be unhealthy, else this fires as before.
+                expr: |
+                  redfish_system_health_state > 1
+                  unless on (server) (
+                    (
+                      redfish_chassis_power_powersupply_state{server=~"odin|mimir", power_supply_id="1"} == 8
+                      and on (server) redfish_system_health_state == 2
+                    )
+                    unless on (server) (
+                      (redfish_chassis_power_powersupply_health{power_supply_id!="1"} > 1)
+                      or (redfish_chassis_fan_health > 1)
+                      or (redfish_system_memory_health_state > 1)
+                      or (redfish_system_processor_health_state > 1)
+                      or (redfish_system_storage_drive_health_state > 1)
+                      or (redfish_system_ethernet_interface_health_state > 1)
+                      or (redfish_manager_health_state > 1)
+                      or (redfish_chassis_temperature_celsius > 85)
+                    )
+                  )
                 for: 2m
                 labels:
                   severity: critical
@@ -257,7 +322,13 @@ spec:
               - alert: RedfishPowerSupplyUnhealthy
                 annotations:
                   summary: iLO PSU {{ $labels.power_supply_id }} (0-based; 1 = PSU 2) health degraded on {{ $labels.server }} ({{ $labels.instance }})
-                expr: redfish_chassis_power_powersupply_health > 1
+                # PSU 2 (id 1) on odin and mimir is unplugged on purpose: single-PSU by
+                # choice, Tor, 28 Nov 2026. Skipped only while it reads absent/unpowered
+                # (state 8); PSU 1 (id 0) and any other PSU fault still alert.
+                expr: |
+                  redfish_chassis_power_powersupply_health > 1
+                  unless on (server, power_supply_id)
+                  redfish_chassis_power_powersupply_state{server=~"odin|mimir", power_supply_id="1"} == 8
                 for: 2m
                 labels:
                   severity: critical

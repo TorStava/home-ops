@@ -1,0 +1,44 @@
+---
+# The one gateway that the internet reaches without Cloudflare: the router forwards WAN TCP 443 here, and only here.
+# It serves one name (the listener hostname, so another SNI gets no certificate and another Host gets 404) and takes
+# routes from one namespace (immich-direct), whose only route is photos-direct -> immich-server. No port 80 listener:
+# the forward is 443 only. Why it exists and how to turn it off: docs/immich-direct.md.
+# Writes an access log (client address, method, path without query, status): docs/immich-direct.md.
+# Never attach anything else here, and never forward WAN to the external gateway: that one routes by Host header to
+# every external app.
+# yaml-language-server: $schema=https://github.com/datreeio/CRDs-catalog/raw/refs/heads/main/gateway.networking.k8s.io/gateway_v1.json
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: direct
+  annotations:
+    # Pi-hole only (cloudflare-dns reads routes of the external gateway alone): photos-direct is a CNAME to this name
+    # at home. The public record is the DNSEndpoint in immich-direct.
+    external-dns.alpha.kubernetes.io/target: "direct.${SECRET_DOMAIN}"
+spec:
+  # Own class: the access log is set per class (direct-class.yaml). The other gateways stay on "cilium".
+  gatewayClassName: cilium-direct
+  addresses:
+    - type: IPAddress
+      value: "192.168.1.7"
+  infrastructure:
+    annotations:
+      external-dns.alpha.kubernetes.io/hostname: "direct.${SECRET_DOMAIN}"
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: "photos-direct.${SECRET_DOMAIN}"
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: immich-direct
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: ${SECRET_DOMAIN/./-}-production-tls

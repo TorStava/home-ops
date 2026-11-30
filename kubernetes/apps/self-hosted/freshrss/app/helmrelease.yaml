@@ -26,7 +26,7 @@ spec:
           init-db:
             image:
               repository: ghcr.io/home-operations/postgres-init
-              tag: 18
+              tag: 19
             env:
               INIT_POSTGRES_DBNAME: *app
               INIT_POSTGRES_HOST: postgres-cluster-rw.database.svc.cluster.local
@@ -38,7 +38,7 @@ spec:
           main:
             image:
               repository: freshrss/freshrss
-              tag: 1.30.4  # Debian variant: bundles mod_auth_openidc (alpine does not)
+              tag: 1.31.0  # Debian variant: bundles mod_auth_openidc (alpine does not)
             env:
               CRON_MIN: "*"
               TZ: ${TIMEZONE}
@@ -84,7 +84,7 @@ spec:
           app:
             image:
               repository: docker.io/heussd/fivefilters-full-text-rss
-              tag: 3.8.1@sha256:bab6a06570233df8bff0e7ef0b32646c7b9de0185f48ffb6b037da3749d1cbab
+              tag: 3.8.1@sha256:91d0cea2546cc227680be09f388728ac7fef7ee076f1fb3cca755c478dd252f8
             env:
               FTR_ADMIN_PASSWORD:
                 valueFrom:
@@ -129,7 +129,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Documents
           gethomepage.dev/name: FreshRSS
           gethomepage.dev/description: Personal news reader
           gethomepage.dev/icon: freshrss.svg
@@ -146,12 +146,6 @@ spec:
           - name: internal
             namespace: kube-system
             sectionName: https
-        annotations:
-          gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
-          gethomepage.dev/name: Full-Text RSS
-          gethomepage.dev/description: FiveFilters Full-Text RSS extracts full article content and converts summary feeds into full-text feeds.
-          gethomepage.dev/icon: mdi-rss
         rules:
           - backendRefs:
               - identifier: fivefilters
@@ -163,12 +157,6 @@ spec:
           - name: internal
             namespace: kube-system
             sectionName: https
-        annotations:
-          gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
-          gethomepage.dev/name: mkfd
-          gethomepage.dev/description: Self-hosted feed generation toolkit
-          gethomepage.dev/icon: mdi-rss-box
         rules:
           - backendRefs:
               - identifier: mkfd

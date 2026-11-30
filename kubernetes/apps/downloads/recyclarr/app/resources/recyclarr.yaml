@@ -10,11 +10,71 @@ sonarr:
     quality_definition:
       type: series
     quality_profiles:
+      # Frozen: existing series stay here, no upgrades.
       - trash_id: 9d142234e45d6143785ac55f5a9e8dc9  # WEB-1080p (Alternative)
+        name: WEB-1080p (Alternative)
+        upgrade:
+          allowed: false
         reset_unmatched_scores:
           enabled: true
+      # New downloads: same guide profile, HEVC preferred, MKV preferred.
+      - trash_id: 9d142234e45d6143785ac55f5a9e8dc9  # WEB-1080p (Alternative)
+        name: HD HEVC
+        upgrade:
+          allowed: true
+        reset_unmatched_scores:
+          enabled: true
+    custom_formats:
+      - trash_ids:
+          - 47435ece6b99a0b477caf360e79ba0bb  # x265 (HD)
+        assign_scores_to:
+          - name: HD HEVC
+            score: 2000
+      - trash_ids:
+          - b3477471b4ca7d819c2f9fea2c353f90  # Not MKV (local)
+        assign_scores_to:
+          - name: HD HEVC
+            score: -1000
+      # HEVC guards: a release with no group, or a WEBRip re-encode, is not the HEVC we want.
+      - trash_ids:
+          - 82d40da2bc6923f41e14394075dd4b03  # No-RlsGroup
+          - b17c55d9dcd5662c2c6454f3c55073e0  # HEVC WEBRip (local)
+        assign_scores_to:
+          - name: HD HEVC
+            score: -1500
     custom_format_groups:
       add:
+        - trash_id: d920fd959d220306888f40b6f38e1578  # [Optional] Season Packs
+    media_naming:
+      series: plex-tvdb
+      season: default
+      episodes:
+        rename: true
+        standard: default
+        daily: default
+        anime: default
+
+  sonarr-4k:
+    base_url: http://sonarr-4k.downloads.svc.cluster.local
+    api_key: !env_var SONARR_4K_API_KEY
+    delete_old_custom_formats: true
+    media_management:
+      propers_and_repacks: do_not_prefer
+    quality_definition:
+      type: series
+    quality_profiles:
+      - trash_id: d1498e7d189fbe6c7110ceaabb7473e6  # WEB-2160p
+        reset_unmatched_scores:
+          enabled: true
+    custom_formats:
+      - trash_ids:
+          - b3477471b4ca7d819c2f9fea2c353f90  # Not MKV (local)
+        assign_scores_to:
+          - name: WEB-2160p
+            score: -1000
+    custom_format_groups:
+      add:
+        - trash_id: e0b2774083df4265f25c9e5bc6c80940  # [HDR Formats] DV Boost
         - trash_id: d920fd959d220306888f40b6f38e1578  # [Optional] Season Packs
     media_naming:
       series: plex-tvdb
@@ -35,9 +95,45 @@ radarr:
     quality_definition:
       type: movie
     quality_profiles:
+      # Frozen: existing movies stay here, no upgrades.
       - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
+        name: HD Bluray + WEB
+        upgrade:
+          allowed: false
         reset_unmatched_scores:
           enabled: true
+      # New downloads: same guide profile, HEVC preferred, MKV preferred.
+      - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
+        name: HD HEVC
+        # One 1080p group so the format score decides between Bluray and WEB
+        # (as TRaSH's German HD Bluray + WEB "Merged QPs" and SQP-1 do).
+        upgrade:
+          allowed: true
+          until_quality: Bluray + WEB 1080p
+        qualities:  # highest first
+          - name: Bluray + WEB 1080p
+            qualities: [Bluray-1080p, WEBDL-1080p, WEBRip-1080p]
+          - name: Bluray-720p
+        reset_unmatched_scores:
+          enabled: true
+    custom_formats:
+      - trash_ids:
+          - dc98083864ea246d05a42df0d05f81cc  # x265 (HD)
+        assign_scores_to:
+          - name: HD HEVC
+            score: 2000
+      - trash_ids:
+          - b3477471b4ca7d819c2f9fea2c353f90  # Not MKV (local)
+        assign_scores_to:
+          - name: HD HEVC
+            score: -1000
+      # HEVC guards: a release with no group, or a WEBRip re-encode, is not the HEVC we want.
+      - trash_ids:
+          - ae9b7c9ebde1f3bd336a8cbd1ec4c5e5  # No-RlsGroup
+          - 9870bcc50beb64b1c9f96a90f317f665  # HEVC WEBRip (local)
+        assign_scores_to:
+          - name: HD HEVC
+            score: -1500
     media_naming:
       folder: default
       movie:
@@ -56,6 +152,12 @@ radarr:
       - trash_id: fd161a61e3ab826d3a22d53f935696dd  # Remux + WEB 2160p
         reset_unmatched_scores:
           enabled: true
+    custom_formats:
+      - trash_ids:
+          - b3477471b4ca7d819c2f9fea2c353f90  # Not MKV (local)
+        assign_scores_to:
+          - name: Remux + WEB 2160p
+            score: -1000
     media_naming:
       folder: default
       movie:

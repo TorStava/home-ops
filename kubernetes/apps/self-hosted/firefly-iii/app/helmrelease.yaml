@@ -30,7 +30,7 @@ spec:
           init-db:
             image:
               repository: ghcr.io/home-operations/postgres-init
-              tag: 18
+              tag: 19
             envFrom:
               - secretRef:
                   name: *app
@@ -101,7 +101,7 @@ spec:
         annotations:
           gethomepage.dev/enabled: "true"
           gethomepage.dev/name: Firefly III
-          gethomepage.dev/group: Finance
+          gethomepage.dev/group: Documents
           gethomepage.dev/icon: firefly-iii.png
           gethomepage.dev/app: firefly-iii
         rules:

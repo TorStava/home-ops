@@ -30,7 +30,7 @@ spec:
           init-db:
             image:
               repository: ghcr.io/home-operations/postgres-init
-              tag: 18
+              tag: 19
             envFrom:
               - secretRef:
                   name: *app
@@ -94,7 +94,7 @@ spec:
             sectionName: https
         annotations:
           gethomepage.dev/enabled: "true"
-          gethomepage.dev/group: Home
+          gethomepage.dev/group: Documents
           gethomepage.dev/name: AFFiNE
           gethomepage.dev/icon: affine.png
           gethomepage.dev/app: *app

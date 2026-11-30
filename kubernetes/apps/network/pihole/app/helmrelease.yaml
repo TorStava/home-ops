@@ -110,7 +110,7 @@ spec:
           exporter: &exporter
             image:
               repository: ekofr/pihole-exporter
-              tag: v1.3.1
+              tag: v1.4.0
             env: &exporterEnv
               PIHOLE_HOSTNAME:
                 valueFrom:
@@ -191,7 +191,7 @@ spec:
               absoluteTimeout: 35m
         annotations:
           gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Infrastructure
+          gethomepage.dev/group: Ops
           gethomepage.dev/name: Pi-Hole
           gethomepage.dev/icon: pi-hole.svg
 
