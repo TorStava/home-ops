@@ -163,6 +163,7 @@ Content-Type: text/html; charset=utf-8
 The client:
 
 - refuses a push URL that is not `https://`;
+- refuses to send an empty or cut-off page, since a `PUT` with the right token replaces the page whatever the body;
 - never prints the token;
 - runs this upload separately from its Nextcloud upload, so one failing does not stop the other.
 
