@@ -8,7 +8,7 @@ paths:
 # Cluster lessons
 
 - Flux substitution: a `${VAR}` inside a `configMapGenerator` file is replaced like any other manifest text when the Kustomization has `postBuild.substituteFrom`; `$VAR` is left alone. A script or config that needs a literal `${VAR}` gets the generatorOptions annotation `kustomize.toolkit.fluxcd.io/substitute: disabled`. Check the rendered output, not the file on disk.
-- `flux build kustomization … --dry-run` does not resolve `substituteFrom` from a Secret or ConfigMap (the reference stays literal). To exercise substitution, put non-secret fixture values in `postBuild.substitute`, as the CI fixture does for `cluster-secrets`; the render then differs from the live one only in those values.
+- `flux build kustomization … --dry-run` does not resolve `substituteFrom` from a Secret or ConfigMap (the reference stays literal). Two ways to exercise substitution: for flux-local, reproduce the CI fixture (a placeholder `cluster-secrets` Secret manifest under `kubernetes/components/common/`, listed in that component's `resources`, in each checkout you render, never committed); for `flux build`, put non-secret values inline in `postBuild.substitute` of a scratch copy. Either way the render differs from the live one only in those values.
 - Green flux-local does not check CRD field types. A substituted `'100'` becomes a number, so a string field needs `'"100"'`. Render, then `kubectl apply --dry-run=server` the object.
 - `flux build kustomization` needs `--namespace <ns>` when the Kustomization is not in `flux-system` or the file holds several.
 - When faking domains for a dry run, give each variable its own value, or the Gateway fails on duplicate listeners.
