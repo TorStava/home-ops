@@ -31,7 +31,7 @@ group are refused everywhere.
 |---|---|---|
 | Guests | Occasional or limited users | Immich |
 | Household | Household adults | Paperless, Tandoor, Vikunja, Karakeep, Linkwarden, FreshRSS, Komga, Penpot, Outline, Actual Budget |
-| Operators | Whoever runs the cluster | pgAdmin, Node-RED, Forgejo, gods-eye, Grafana |
+| Operators | Whoever runs the cluster | pgAdmin, Node-RED, Forgejo, gods-eye, Grafana, Fleet Status |
 
 Apps that map groups to in-app roles (Forgejo, Grafana) check only for `Operators`. The `groups`
 claim lists direct memberships, not inherited parent groups.

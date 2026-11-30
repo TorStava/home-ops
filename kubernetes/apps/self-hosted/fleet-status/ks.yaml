@@ -1,0 +1,33 @@
+---
+# yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+# The workstation's fleet status page behind Authentik, with a LAN-only upload endpoint: docs/fleet-status-page.md
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app fleet-status
+  namespace: &namespace self-hosted
+spec:
+  targetNamespace: *namespace
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  components:
+    # Ends on the Authentik login page: proves tunnel, route and outpost, not the pod.
+    # app/gatus.yaml checks the pod.
+    - ../../../../components/gatus/external
+  dependsOn:
+    - name: authentik
+      namespace: security
+  interval: 1h
+  retryInterval: 2m
+  timeout: 5m
+  path: ./kubernetes/apps/self-hosted/fleet-status/app
+  postBuild:
+    substitute:
+      APP: *app
+      GATUS_SUBDOMAIN: fleet
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
