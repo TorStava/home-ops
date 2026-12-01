@@ -485,6 +485,9 @@ Assistant respectively. Flux Operator applies baseline warn and audit labels to
 `flux-system`. Enforcement there could block a replacement source-controller Pod
 and stop reconciliation because that deployment uses `Recreate`.
 `kube-system` and `openebs-system` use privileged warnings and audit settings.
+`database` keeps baseline warnings and audit annotations during the ownership
+handoff. Enable enforcement after the pgAdmin Flux inventory no longer lists
+the Namespace.
 
 Before enabling enforcement in another namespace, check its existing Pods with
 `kubectl label --dry-run=server --overwrite ns <namespace> pod-security.kubernetes.io/enforce=baseline`.
