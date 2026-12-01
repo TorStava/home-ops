@@ -46,3 +46,12 @@ spec:
     namespace: flux-system
   timeout: 5m
   wait: false
+  patches:
+    - # Manage enforcement here so child Kustomizations only inherit warn and audit from common.
+      target:
+        kind: Namespace
+        name: (cert-manager|default|network)
+      patch: |-
+        - op: add
+          path: /metadata/labels/pod-security.kubernetes.io~1enforce
+          value: baseline

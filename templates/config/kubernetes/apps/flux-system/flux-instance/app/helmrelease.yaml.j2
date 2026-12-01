@@ -53,7 +53,10 @@ spec:
               name: flux-system
             patch: |
               - op: add
-                path: /metadata/labels/pod-security.kubernetes.io~1enforce
+                path: /metadata/labels/pod-security.kubernetes.io~1warn
+                value: baseline
+              - op: add
+                path: /metadata/labels/pod-security.kubernetes.io~1audit
                 value: baseline
           - # Increase the number of workers
             patch: |
