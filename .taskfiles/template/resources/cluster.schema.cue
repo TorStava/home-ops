@@ -26,6 +26,9 @@ import (
 	cilium_bgp_router_asn?: string & !=""
 	cilium_bgp_node_asn?: string & !=""
 	cilium_loadbalancer_mode?: *"dsr" | "snat"
+	cilium_lb_ipam_blocks?: [#LBIPAMBlock, ...#LBIPAMBlock]
 }
+
+#LBIPAMBlock: close({cidr: net.IPCIDR}) | close({start: net.IPv4, stop: net.IPv4})
 
 #Config
