@@ -24,10 +24,10 @@ secret.yaml
 *-wg.conf
 .ijfw/
 # Local-only notes and agent files (public repo: keep these out)
-/.claude/
+/.claude/*
+!/.claude/rules/
 /ijfw/
 /AGENTS.md
-/CLAUDE.md
 /NOTES.md
 /docs/*
 !/docs/adr/

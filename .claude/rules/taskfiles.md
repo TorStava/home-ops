@@ -1,0 +1,15 @@
+---
+paths:
+  - "Taskfile.yaml"
+  - ".taskfiles/**"
+  - "scripts/**"
+  - ".mise.toml"
+---
+
+# Taskfile and script lessons
+
+- Task's shell is not bash. `test "x" -ge 0` is true for a non-number: use a `case` pattern. One failed `x="$(cmd)"` ends the whole block.
+- Run a whole task with stub `kubectl` and `flux` first on `PATH` to reach the failure paths.
+- `.mise.toml` sets `KUBECONFIG` to the repo's `kubeconfig` (an absolute path from `config_root`) for every command run through mise. To use another cluster, pass `--kubeconfig <file>` or export `KUBECONFIG` after mise has loaded its environment.
+- Validate every option right after parsing, before any side effect.
+- Pause a KEDA-scaled workload with the annotation, not `scale 0`; check VolSync's snapshot count before you trust "Successful".

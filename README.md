@@ -117,6 +117,22 @@ There are **5 stages** outlined below for completing this project, make sure you
 
 2. Fill out `cluster.yaml` and `nodes.yaml` configuration files using the comments in those file as a guide.
 
+   Set `cilium_lb_ipam_blocks` in `cluster.yaml` to the addresses reserved for Kubernetes LoadBalancers. Each block accepts a CIDR or an inclusive `start` and `stop` pair. Include the configured Gateway and DNS LoadBalancer addresses, and keep DHCP and device addresses outside the blocks. If you omit the setting, the template uses `node_cidr`.
+
+   Use these blocks to reproduce the Home Ops pool:
+
+   ```yaml
+   cilium_lb_ipam_blocks:
+     - start: "192.168.1.2"
+       stop: "192.168.1.3"
+     # Talos sends logs to Alloy on the node IP. Keep this until the log endpoint moves.
+     - cidr: "192.168.1.5/32"
+     - start: "192.168.1.7"
+       stop: "192.168.1.19"
+     - start: "192.168.1.240"
+       stop: "192.168.1.254"
+   ```
+
 3. Template out the kubernetes and talos configuration files, if any issues come up be sure to read the error and adjust your config files accordingly.
 
     ```sh
