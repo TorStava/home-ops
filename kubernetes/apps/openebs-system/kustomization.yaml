@@ -19,3 +19,8 @@ patches:
         labels:
           pod-security.kubernetes.io/warn: privileged
           pod-security.kubernetes.io/audit: privileged
+  - target:
+      kind: Namespace
+    patch: |-
+      - op: remove
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce

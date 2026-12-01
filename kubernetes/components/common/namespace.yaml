@@ -4,8 +4,8 @@ kind: Namespace
 metadata:
   name: not-used
   labels:
-    # Pod Security Admission, step 1: warn and audit only, nothing is refused.
-    # Namespaces that need more override these in their own kustomization.yaml.
+    # Namespaces with baseline exceptions remove enforce in their kustomization.yaml.
+    pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/warn: baseline
     pod-security.kubernetes.io/audit: baseline
   annotations:

@@ -23,3 +23,10 @@ resources:
   - ./tautulli/ks.yaml
   - ./tdarr/ks.yaml
   - ./tubearchivist/ks.yaml
+patches:
+  # qBittorrent's Gluetun sidecar needs NET_ADMIN and /dev/net/tun.
+  - target:
+      kind: Namespace
+    patch: |-
+      - op: remove
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce

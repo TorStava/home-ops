@@ -17,6 +17,8 @@ spec:
     remediation:
       retries: 3
   values:
+    secretsNamespaceLabels:
+      pod-security.kubernetes.io/enforce: baseline
     autoDirectNodeRoutes: true
     bpf:
       masquerade: true

@@ -52,3 +52,10 @@ resources:
   - ./umami/ks.yaml
   - ./vikunja/ks.yaml
   - ./watchstate/ks.yaml
+patches:
+  # Music Assistant needs hostNetwork for mDNS and device discovery.
+  - target:
+      kind: Namespace
+    patch: |-
+      - op: remove
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce

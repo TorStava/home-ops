@@ -15,3 +15,10 @@ resources:
   - ./loki/ks.yaml
   - ./redfish-exporter/ks.yaml
   - ./vm-monitoring/ks.yaml
+patches:
+  # Node Exporter needs host namespaces, hostPath and hostPort.
+  - target:
+      kind: Namespace
+    patch: |-
+      - op: remove
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce

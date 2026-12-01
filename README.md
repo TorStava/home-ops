@@ -453,3 +453,21 @@ If this repo is too hot to handle or too cold to hold check out these following 
 ## 🤝 Thanks
 
 Big shout out to all the contributors, sponsors and everyone else who has helped on this project.
+
+## Pod Security Admission
+
+The common namespace component enables baseline enforcement, warnings, and audit
+annotations. Kubernetes rejects new Pods that violate baseline in enforcing
+namespaces. The API-managed `kube-node-lease` and `kube-public` namespaces get
+their enforcement label from `builtin-namespaces.yaml`, `flux-system` from Flux
+Operator, and `cilium-secrets` from the Cilium chart.
+
+`downloads`, `observability`, and `self-hosted` keep baseline warnings and audit
+annotations while they host qBittorrent with Gluetun, Node Exporter, and Music
+Assistant respectively. `kube-system` and `openebs-system` use privileged warnings
+and audit settings and omit enforcement.
+
+Before enabling enforcement in another namespace, check its existing Pods with
+`kubectl label --dry-run=server --overwrite ns <namespace> pod-security.kubernetes.io/enforce=baseline`.
+Review any warnings and the Pod templates for workloads that run on a schedule
+before changing the manifests.
