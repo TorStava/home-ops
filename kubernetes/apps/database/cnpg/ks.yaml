@@ -195,6 +195,16 @@ spec:
       APP: *app
       VOLSYNC_CAPACITY: 2Gi
       GATUS_SUBDOMAIN: pgadmin
+  patches:
+    - # cluster-apps owns the Namespace and its Pod Security Admission labels.
+      target:
+        kind: Namespace
+      patch: |-
+        $patch: delete
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: not-used
   components:
     - ../../../../components/common
     - ../../../../components/volsync

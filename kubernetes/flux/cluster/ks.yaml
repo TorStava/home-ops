@@ -37,3 +37,12 @@ spec:
       target:
         group: kustomize.toolkit.fluxcd.io
         kind: Kustomization
+    - # Manage enforcement here so child Kustomizations only inherit warn and audit from common.
+      # Add database after pgAdmin drops the Namespace from its Flux inventory.
+      target:
+        kind: Namespace
+        name: (cert-manager|default|external-secrets|external-services|home-automation|immich-direct|network|security|volsync-system)
+      patch: |-
+        - op: add
+          path: /metadata/labels/pod-security.kubernetes.io~1enforce
+          value: baseline

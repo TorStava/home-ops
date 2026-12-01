@@ -47,6 +47,17 @@ spec:
           app.kubernetes.io/name: flux
       kustomize:
         patches:
+          - # Flux Operator owns this namespace and applies its labels.
+            target:
+              kind: Namespace
+              name: flux-system
+            patch: |
+              - op: add
+                path: /metadata/labels/pod-security.kubernetes.io~1warn
+                value: baseline
+              - op: add
+                path: /metadata/labels/pod-security.kubernetes.io~1audit
+                value: baseline
           - # Increase the number of workers
             patch: |
               - op: add
