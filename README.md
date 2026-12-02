@@ -472,19 +472,21 @@ Big shout out to all the contributors, sponsors and everyone else who has helped
 
 ## Pod Security Admission
 
-The common namespace component sets baseline warnings and audit annotations.
+The common namespace component sets baseline warn and audit labels.
 The `cluster-apps` Kustomization enables baseline enforcement for eligible app
 namespaces, where Kubernetes rejects new Pods that violate baseline.
 `builtin-namespaces.yaml` sets enforcement for the API-managed
 `kube-node-lease` and `kube-public` namespaces. The Cilium chart sets it for
 `cilium-secrets`.
 
-`downloads`, `observability`, and `self-hosted` use baseline warnings and audit
-annotations while they host qBittorrent with Gluetun, Node Exporter, and Music
-Assistant respectively. Flux Operator applies baseline warn and audit labels to
+`downloads` and `self-hosted` use baseline warn and audit labels while they host
+qBittorrent with Gluetun and Music Assistant respectively. `observability` uses
+the same labels pending the [Node Exporter cutover check](docs/node-exporter.md).
+Flux Operator applies baseline warn and audit labels to
 `flux-system`. Enforcement there could block a replacement source-controller Pod
 and stop reconciliation because that deployment uses `Recreate`.
 `kube-system` and `openebs-system` use privileged warnings and audit settings.
+`node-exporter` sets enforce, warn and audit to privileged for host metrics.
 
 | Namespace | Baseline enforcement |
 | --- | --- |
