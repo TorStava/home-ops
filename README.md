@@ -490,7 +490,7 @@ and stop reconciliation because that deployment uses `Recreate`.
 | Namespace | Baseline enforcement |
 | --- | --- |
 | `database` | Yes |
-| `observability` | Yes |
+| `observability` | Not yet. Enforcement follows once the blackbox-exporter, kube-prometheus-stack and redfish-exporter Flux inventories no longer list the Namespace. |
 
 Before enabling enforcement in another namespace, check its existing Pods with
 `kubectl label --dry-run=server --overwrite ns <namespace> pod-security.kubernetes.io/enforce=baseline`.
