@@ -17,7 +17,7 @@ Pod releases the port. Expect a scrape gap during the handoff.
 1. Wait for the stack upgrade and standalone HelmRelease to become ready. Confirm
    the old DaemonSet and Pods are gone and the new DaemonSet is ready.
 2. In Prometheus **Status → Targets**, find exactly one active target with
-   `job="node-exporter"`. Check that its scrape pool is
+   `job="node-exporter"` across all scrape pools. Check that its scrape pool is
    `serviceMonitor/node-exporter/node-exporter/0`, its `pod` is the ready
    replacement, its health is **UP**, and its last successful scrape is newer
    than the handoff. Confirm `instance` still identifies the node address on port
@@ -40,7 +40,8 @@ To roll back after baseline enforcement, remove `observability` from that patch
 first and confirm the live enforce label is absent. Then revert the cutover to
 restore the stack subchart and prune the standalone release. The namespace can
 remain empty because the common component disables namespace pruning. Check
-for exactly one active Node Exporter target in the restored
-`serviceMonitor/observability/node-exporter/0` pool. Verify the target belongs
-to the restored Pod, is **UP** and has scraped successfully since rollback.
+for exactly one active target with `job="node-exporter"` across all scrape
+pools. Verify its scrape pool is `serviceMonitor/observability/node-exporter/0`,
+it belongs to the restored Pod, it is **UP** and it has scraped successfully
+since rollback.
 Use the restored Pod label for the same metric spot checks.
