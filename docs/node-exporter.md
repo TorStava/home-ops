@@ -16,12 +16,16 @@ Pod releases the port. Expect a scrape gap during the handoff.
 
 1. Wait for the stack upgrade and standalone HelmRelease to become ready. Confirm
    the old DaemonSet and Pods are gone and the new DaemonSet is ready.
-2. In Prometheus, check that `up{job="node-exporter"}` returns one healthy target
-   and that `instance` still identifies the node address on port 9100. Check
-   `kubernetes_node`, `node_cpu_seconds_total`, `node_memory_MemAvailable_bytes`
-   and `node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var"}`.
-   The ServiceMonitor keeps the historical `namespace="observability"` target
-   label. The discovered `pod` label changes when the Pod is replaced.
+2. In Prometheus **Status → Targets**, find exactly one active target with
+   `job="node-exporter"`. Check that its scrape pool is
+   `serviceMonitor/node-exporter/node-exporter/0`, its `pod` is the ready
+   replacement, its health is **UP**, and its last successful scrape is newer
+   than the handoff. Confirm `instance` still identifies the node address on port
+   9100 and `kubernetes_node` identifies the node. The ServiceMonitor keeps the
+   historical `namespace="observability"` target label.
+   Use `{job="node-exporter",pod="<replacement-pod>"}` to spot-check
+   `node_cpu_seconds_total`, `node_memory_MemAvailable_bytes` and
+   `node_filesystem_avail_bytes` (with `mountpoint="/var"`).
 3. Run the live admission check with the cluster kubeconfig:
 
    ```sh
@@ -36,4 +40,7 @@ To roll back after baseline enforcement, remove `observability` from that patch
 first and confirm the live enforce label is absent. Then revert the cutover to
 restore the stack subchart and prune the standalone release. The namespace can
 remain empty because the common component disables namespace pruning. Check
-`up{job="node-exporter"}` again after reconciliation.
+for exactly one active Node Exporter target in the restored
+`serviceMonitor/observability/node-exporter/0` pool. Verify the target belongs
+to the restored Pod, is **UP** and has scraped successfully since rollback.
+Use the restored Pod label for the same metric spot checks.
