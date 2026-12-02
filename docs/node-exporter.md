@@ -45,9 +45,12 @@ Pod releases the port. Expect a scrape gap during the handoff.
    kubectl label --dry-run=server ns observability pod-security.kubernetes.io/enforce=baseline --overwrite
    ```
 
-   If any Pods warn, report them and leave enforcement unchanged. With a clean
-   result, add `observability` to the baseline namespace patch in
-   `kubernetes/flux/cluster/ks.yaml` in a follow-up PR.
+   A clean result confirms the existing Pods pass baseline admission. The
+   `cluster-apps` Kustomization owns the Namespace and its Pod Security Admission
+   labels. Before enabling baseline enforcement, verify that the
+   `blackbox-exporter`, `kube-prometheus-stack` and `redfish-exporter` Flux
+   inventories no longer list the `observability` Namespace. Then add
+   `observability` to the baseline namespace patch in a follow-up PR.
 
 To roll back after baseline enforcement, remove `observability` from that patch
 first and confirm the live enforce label is absent. Then revert the cutover to
