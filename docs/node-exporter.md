@@ -47,10 +47,13 @@ Pod releases the port. Expect a scrape gap during the handoff.
 
    A clean result confirms the existing Pods pass baseline admission. The
    `cluster-apps` Kustomization owns the Namespace and its Pod Security Admission
-   labels. Before enabling baseline enforcement, verify that the
-   `blackbox-exporter`, `kube-prometheus-stack` and `redfish-exporter` Flux
-   inventories no longer list the `observability` Namespace. Then add
-   `observability` to the baseline namespace patch in a follow-up PR.
+   labels. The `blackbox-exporter`, `kube-prometheus-stack` and
+   `redfish-exporter` Flux inventories have dropped the Namespace.
+
+| Namespace | Baseline enforcement |
+| --- | --- |
+| `observability` | Yes |
+| `flux-system`, `downloads`, `self-hosted` | Warn and audit only |
 
 To roll back after baseline enforcement, remove `observability` from that patch
 first and confirm the live enforce label is absent. Then revert the cutover to
