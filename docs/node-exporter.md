@@ -16,14 +16,27 @@ Pod releases the port. Expect a scrape gap during the handoff.
 
 1. Wait for the stack upgrade and standalone HelmRelease to become ready. Confirm
    the old DaemonSet and Pods are gone and the new DaemonSet is ready.
-2. In Prometheus **Status → Targets**, find exactly one active target with
-   `job="node-exporter"` across all scrape pools. Check that its scrape pool is
-   `serviceMonitor/node-exporter/node-exporter/0`, its `pod` is the ready
-   replacement, its health is **UP**, and its last successful scrape is newer
-   than the handoff. Confirm `instance` still identifies the node address on port
-   9100 and `kubernetes_node` identifies the node. The ServiceMonitor keeps the
-   historical `namespace="observability"` target label.
-   Use `{job="node-exporter",pod="<replacement-pod>"}` to spot-check
+2. Query all active Prometheus targets with the cluster kubeconfig. Leave the
+   scrape pool unfiltered so the count includes every active target, even if its
+   health is down.
+
+   ```sh
+   kubectl get --raw '/api/v1/namespaces/observability/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1/targets?state=active' |
+     jq -e '
+       select(.status == "success")
+       | [.data.activeTargets[] | select(.labels.job == "node-exporter")]
+       | select(length == 1)
+       | .[0] | {scrapePool, health, lastScrape, lastError, labels}
+     '
+   ```
+
+   Require one result. Check that `scrapePool` is
+   `serviceMonitor/node-exporter/node-exporter/0`, `labels.pod` is the ready
+   replacement, `health` is `up`, `lastError` is empty, and the absolute
+   `lastScrape` timestamp is after the handoff. Confirm `instance` still
+   identifies the node address on port 9100 and `kubernetes_node` identifies the
+   node. The ServiceMonitor keeps the historical `namespace="observability"`
+   target label. Use `{job="node-exporter",pod="<replacement-pod>"}` to spot-check
    `node_cpu_seconds_total`, `node_memory_MemAvailable_bytes` and
    `node_filesystem_avail_bytes` (with `mountpoint="/var"`).
 3. Run the live admission check with the cluster kubeconfig:
@@ -39,9 +52,9 @@ Pod releases the port. Expect a scrape gap during the handoff.
 To roll back after baseline enforcement, remove `observability` from that patch
 first and confirm the live enforce label is absent. Then revert the cutover to
 restore the stack subchart and prune the standalone release. The namespace can
-remain empty because the common component disables namespace pruning. Check
-for exactly one active target with `job="node-exporter"` across all scrape
-pools. Verify its scrape pool is `serviceMonitor/observability/node-exporter/0`,
-it belongs to the restored Pod, it is **UP** and it has scraped successfully
-since rollback.
-Use the restored Pod label for the same metric spot checks.
+remain empty because the common component disables namespace pruning. Repeat
+the unfiltered active-target API check in step 2. Require one result, with
+`scrapePool` equal to `serviceMonitor/observability/node-exporter/0`,
+`labels.pod` equal to the ready restored Pod, `health` equal to `up`, and
+`lastError` empty. Verify the absolute `lastScrape` timestamp is after rollback
+and use the restored Pod label for the same metric spot checks.
