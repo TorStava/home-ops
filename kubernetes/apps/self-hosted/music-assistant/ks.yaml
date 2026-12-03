@@ -16,6 +16,15 @@ spec:
       namespace: volsync-system
   interval: 1h
   path: ./kubernetes/apps/self-hosted/music-assistant/app
+  patches:
+    # Preserve rollback state when the window PR removes this Kustomization.
+    - target:
+        kind: (PersistentVolumeClaim|ReplicationSource|ReplicationDestination|ExternalSecret)
+      patch: |-
+        - op: add
+          path: /metadata/annotations
+          value:
+            kustomize.toolkit.fluxcd.io/prune: disabled
   postBuild:
     substitute:
       APP: *app
