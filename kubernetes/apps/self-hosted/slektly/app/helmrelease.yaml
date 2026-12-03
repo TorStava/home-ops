@@ -25,7 +25,7 @@ spec:
           app:
             image:
               repository: ghcr.io/torstava/slektly
-              tag: sha-875f401@sha256:136cb02b7f8a4fc1e614df6d67d9bef43cd5a6f789a8fe8643ca3620f7061101
+              tag: sha-ca87683@sha256:2a85e0d59937211e8425ad5eecd7942a1dde92f3ad1ae521c7ff89f6886a097c
             # No GEDCOM_PATH and nothing mounted: /__slektly/startup.ged answers 204 (slektly#67, decision 5).
             env:
               # Believe Cloudflare's CF-Connecting-IP for the rate limit: every request comes through
@@ -68,7 +68,7 @@ spec:
           api:
             image:
               repository: ghcr.io/torstava/slektly-api
-              tag: sha-875f401@sha256:40aceba4aecc2ec956973dc998732ba0d84a0e63f9a0d834f6d5c26df3e06a1c
+              tag: sha-ca87683@sha256:77524e5caf28a9f7a7ec824973a6aaa9f03fd082ae8ba6e6ce6766715dc49ce7
             env:
               # Scaleway Transactional Email (slektly#154); Personvern names it since slektly#171.
               # The secret below carries the key; set fake to stop delivery without stopping the form.
