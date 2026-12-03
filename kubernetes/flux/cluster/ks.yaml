@@ -45,3 +45,15 @@ spec:
         - op: add
           path: /metadata/labels/pod-security.kubernetes.io~1enforce
           value: baseline
+    - # Require the verified address before Flux can apply the replacement app.
+      target:
+        group: kustomize.toolkit.fluxcd.io
+        kind: Kustomization
+        name: music-assistant
+        namespace: music-assistant
+      patch: |-
+        - op: add
+          path: /spec/postBuild/substituteFrom/-
+          value:
+            kind: ConfigMap
+            name: music-assistant-cutover
