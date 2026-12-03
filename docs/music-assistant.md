@@ -46,6 +46,7 @@ new=music-assistant
 dest=replicationdestination/$app-dst
 source=replicationsource/$app-local
 selector=app.kubernetes.io/instance=$app
+active_phases=status.phase!=Succeeded,status.phase!=Failed
 flux reconcile kustomization cluster-apps -n flux-system --with-source
 flux reconcile kustomization "$app" -n "$old"
 
@@ -85,8 +86,8 @@ flux suspend kustomization "$app" -n "$old"
 flux suspend helmrelease "$app" -n "$old"
 kubectl -n "$old" scale deployment "$app" --replicas=0
 start=$SECONDS
-kubectl -n "$old" wait --for=delete pod -l "$selector" --timeout=60s
-test -z "$(kubectl -n "$old" get pod -l "$selector" -o name)"
+kubectl -n "$old" wait --for=delete pod -l "$selector" --field-selector="$active_phases" --timeout=60s
+test -z "$(kubectl -n "$old" get pod -l "$selector" --field-selector="$active_phases" -o name)"
 stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 trigger=namespace-move-$(date -u +%s)
 kubectl -n "$old" patch "$source" --type=merge -p "{\"spec\":{\"trigger\":{\"manual\":\"$trigger\"}}}"
@@ -206,7 +207,7 @@ kubectl -n "$old" delete httproute/"$app" svc/"$app" --timeout=45s
 # Lead merges the second PR here.
 flux reconcile kustomization cluster-apps -n flux-system --with-source --timeout=90s
 kubectl -n "$old" wait --for=delete kustomization/"$app" helmrelease/"$app" --timeout=90s
-test -z "$(kubectl -n "$old" get pod -l "$selector" -o name)"
+test -z "$(kubectl -n "$old" get pod -l "$selector" --field-selector="$active_phases" -o name)"
 test -z "$(kubectl -n "$old" get svc/"$app" --ignore-not-found -o name)"
 test "$(kubectl -n "$old" get pvc "$app" -o jsonpath='{.status.phase}')" = Bound
 kubectl get svc -A -o json | jq -e --arg ip "$lb" '
