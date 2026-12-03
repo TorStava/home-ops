@@ -28,6 +28,13 @@ temporary/cache claims and VolumeSnapshot, the restored claim, and a
 read-only SQLite verification Pod. Namespace deletion removed the resources.
 The final check found zero associated PVs and VolumeSnapshotContents.
 
+A separate teardown exercise used a zero-replica Helm test release and a
+ClusterIP Service in a disposable namespace. With the activation ConfigMap
+absent, Helm uninstalled the release after the suspended Kustomization was
+deleted. The claim, paused VolSync sources, restore destination and
+ExternalSecrets survived the uninstall. Namespace deletion cleaned up the
+test resources.
+
 ## Before the window
 
 Run the command blocks in one Bash session from the cluster checkout with
@@ -56,8 +63,10 @@ kubectl get ns "$new" -o json | jq -e '
     and $m.annotations["volsync.backube/privileged-movers"] == "true"
 '
 test "$(kubectl -n "$new" get kustomization "$app" -o jsonpath='{.spec.suspend}')" = true
-test -z "$(kubectl -n "$new" get cm music-assistant-cutover --ignore-not-found -o name)"
-test -z "$(kubectl -n "$new" get hr,svc,httproute,replicationsource,pvc -o name)"
+gate=$(kubectl -n "$new" get cm music-assistant-cutover --ignore-not-found -o name)
+test -z "$gate"
+staged=$(kubectl -n "$new" get hr,svc,httproute,replicationsource,pvc -o name)
+test -z "$staged"
 # Flux's IfNotPresent policy preserves the existing destination spec.
 kubectl -n "$old" annotate "$dest" kustomize.toolkit.fluxcd.io/prune=disabled --overwrite
 kubectl -n "$old" get pvc,replicationsource,replicationdestination,externalsecret -o json |
@@ -87,7 +96,8 @@ flux suspend helmrelease "$app" -n "$old"
 kubectl -n "$old" scale deployment "$app" --replicas=0
 start=$SECONDS
 kubectl -n "$old" wait --for=delete pod -l "$selector" --field-selector="$active_phases" --timeout=60s
-test -z "$(kubectl -n "$old" get pod -l "$selector" --field-selector="$active_phases" -o name)"
+old_pods=$(kubectl -n "$old" get pod -l "$selector" --field-selector="$active_phases" -o name)
+test -z "$old_pods"
 stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 trigger=namespace-move-$(date -u +%s)
 kubectl -n "$old" patch "$source" --type=merge -p "{\"spec\":{\"trigger\":{\"manual\":\"$trigger\"}}}"
@@ -198,18 +208,38 @@ test "$((SECONDS - start))" -lt 300
 
 Within the window, delete the old route and Service while their reconcilers
 are suspended. The lead merges the separate window PR at this point. Wait
-for the old GitOps objects to be removed and verify the retained claim.
-Then publish the address to the new Kustomization. Keep the address in the
+for the old Kustomization to be removed. A suspended Kustomization skips
+pruning and a suspended HelmRelease skips uninstall, so explicitly uninstall
+the Helm release before deleting the HelmRelease object. The PVC and VolSync
+objects belong to the old Kustomization inventory, outside the Helm release.
+Verify that they remain before publishing the address to the new Kustomization. Keep the address in the
 cluster and out of Git and PR text.
 
 ```bash
 kubectl -n "$old" delete httproute/"$app" svc/"$app" --timeout=45s
 # Lead merges the second PR here.
 flux reconcile kustomization cluster-apps -n flux-system --with-source --timeout=90s
-kubectl -n "$old" wait --for=delete kustomization/"$app" helmrelease/"$app" --timeout=90s
-test -z "$(kubectl -n "$old" get pod -l "$selector" --field-selector="$active_phases" -o name)"
-test -z "$(kubectl -n "$old" get svc/"$app" --ignore-not-found -o name)"
-test "$(kubectl -n "$old" get pvc "$app" -o jsonpath='{.status.phase}')" = Bound
+kubectl -n "$old" wait --for=delete kustomization/"$app" --timeout=90s
+gate=$(kubectl -n "$new" get cm music-assistant-cutover --ignore-not-found -o name)
+test -z "$gate"
+old_release=$(kubectl -n "$old" get helmrelease "$app" -o json)
+test "$(jq -er '.spec.suspend' <<< "$old_release")" = true
+release=$(jq -er '.status.history[] | select(.status == "deployed") | .name' <<< "$old_release")
+storage=$(jq -er '.status.storageNamespace | select(length > 0)' <<< "$old_release")
+helm uninstall "$release" -n "$storage" --wait --timeout=60s
+kubectl -n "$old" delete helmrelease/"$app" ciliumnetworkpolicy/"$app-allow" --timeout=45s
+old_pods=$(kubectl -n "$old" get pod -l "$selector" --field-selector="$active_phases" -o name)
+test -z "$old_pods"
+old_objects=$(kubectl -n "$old" get deployment/"$app" svc/"$app" httproute/"$app" --ignore-not-found -o name)
+test -z "$old_objects"
+claim_phase=$(kubectl -n "$old" get pvc "$app" -o jsonpath='{.status.phase}')
+test "$claim_phase" = Bound
+kubectl -n "$old" get "$dest" "replicationsource/$app-local" "replicationsource/$app-remote" \
+  "externalsecret/$app-volsync-local" "externalsecret/$app-volsync-remote" -o name
+for repo in local remote; do
+  paused=$(kubectl -n "$old" get replicationsource/"$app-$repo" -o jsonpath='{.spec.paused}')
+  test "$paused" = true
+done
 kubectl get svc -A -o json | jq -e --arg ip "$lb" '
   all(.items[]; all(.status.loadBalancer.ingress[]?; .ip != $ip))
 '
