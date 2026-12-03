@@ -136,8 +136,33 @@ the six download-client tests, an import, the Homepage widget, Gatus
 and successful backups in the new namespace.
 
 Before activation, keep the gate absent. If the window PR merged, revert it
-and reconcile the parent. Restore old Helm objects and remove any aliases
-before resuming the old Kustomization, HelmRelease and ScaledObject. Verify
-the old route, clients and backup writers. After activation, quiesce the
-new instance and its writers and preserve newer config with a verified
-backup before switching back. Keep both claims through recovery.
+and reconcile the parent. Remove any aliases before restoring the original
+Helm objects. Resume the old Kustomization and HelmRelease if they still
+exist and are suspended. After the old release and ScaledObject are back,
+clear the live pause, restart the Deployment and resume scheduled backups.
+
+```bash
+scaler=$(kubectl -n "$old" get scaledobject/"silent-$app" --ignore-not-found -o name)
+if [[ -n "$scaler" ]]; then
+  kubectl -n "$old" patch "$scaler" --type=merge \
+    -p '{"metadata":{"annotations":{"autoscaling.keda.sh/paused-replicas":null}}}'
+fi
+kubectl -n "$old" scale deploy/"$app" --replicas=1
+kubectl -n "$old" rollout status deploy/"$app" --timeout=120s
+test "$(kubectl -n "$old" get deploy "$app" -o jsonpath='{.status.readyReplicas}')" = 1
+kubectl -n "$old" patch "$src" --type=merge -p '{"spec":{"paused":false,"trigger":{"manual":null}}}'
+kubectl -n "$old" patch replicationsource/"$app-remote" --type=merge -p '{"spec":{"paused":false}}'
+```
+
+Verify the old route and clients and confirm both sources complete their
+next scheduled sync.
+
+After activation, keep the old Deployment stopped. Quiesce the replacement,
+take a final backup and pause its writers. Reverse-restore the latest
+post-shutdown snapshot into a separate rollback claim in `downloads`.
+Require a bound claim and a read-only check of the newer config and
+fast-resume state as the application UID/GID. Rehearse this reverse restore
+before the window. During rollback, switch the old release and both backup
+sources to the verified rollback claim before restarting the old app.
+Keep the original claim, replacement claim and rollback claim through
+recovery.
