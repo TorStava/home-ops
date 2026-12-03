@@ -26,8 +26,6 @@ spec:
     kind: GitRepository
     name: flux-system
     namespace: flux-system
-  # The window PR enables this only after the final restore.
-  suspend: true
   targetNamespace: *namespace
   timeout: 5m
   wait: false
