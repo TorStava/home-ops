@@ -4,6 +4,7 @@ Seerr automatically migrates the Jellyseerr configuration on first startup.
 The migration is one-way: retain a pre-migration snapshot and a recent
 successful VolSync backup. The `downloads/jellyseerr` PVC contains the
 configuration; the cache is on a separate PVC.
+The VolSync backup movers use UID/GID 1000, matching the Seerr image.
 
 ## Before merging the migration
 
