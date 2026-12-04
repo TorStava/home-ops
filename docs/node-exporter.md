@@ -53,7 +53,8 @@ Pod releases the port. Expect a scrape gap during the handoff.
 | Namespace | Baseline enforcement |
 | --- | --- |
 | `observability` | Yes |
-| `flux-system`, `downloads`, `self-hosted` | Warn and audit only |
+| `flux-system`, `downloads` | Warn and audit only |
+| `self-hosted` | Warn and audit only; enforcement follows the Namespace ownership handoff |
 
 To roll back after baseline enforcement, remove `observability` from that patch
 first and confirm the live enforce label is absent. Then revert the cutover to
