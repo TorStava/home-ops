@@ -24,11 +24,11 @@ spec:
         containers:
           app:
             image:
-              repository: ghcr.io/fallenbagel/jellyseerr
-              tag: 2.7.3@sha256:9cc9e9ee6cd5cf5a23feb45c37742ba34cfd6314d81d259cddb373a97ac92cdd
+              repository: ghcr.io/seerr-team/seerr
+              tag: v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
             env:
               LOG_LEVEL: 'info'
-              PORT: &port 80
+              PORT: &port 5055
             envFrom:
               - secretRef:
                   name: jellyseerr-secret
@@ -40,11 +40,10 @@ spec:
               requests:
                 cpu: 500m
     defaultPodOptions:
+      # The pod sandbox reaps orphaned processes; the Seerr image has no init.
+      shareProcessNamespace: true
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 568
-        runAsGroup: 568
-        fsGroup: 568
+        fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
     service:
       app:
@@ -67,7 +66,7 @@ spec:
           gethomepage.dev/icon: jellyseerr.svg
           gethomepage.dev/app: jellyseerr
           gethomepage.dev/widget.type: jellyseerr
-          gethomepage.dev/widget.url: http://jellyseerr.downloads.svc.cluster.local
+          gethomepage.dev/widget.url: http://jellyseerr.downloads.svc.cluster.local:5055
           gethomepage.dev/widget.key: '{{`{{HOMEPAGE_VAR_JELLYSEERR_TOKEN}}`}}'
     persistence:
       config:
