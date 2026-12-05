@@ -491,7 +491,7 @@ and stop reconciliation because that deployment uses `Recreate`.
 | --- | --- |
 | `database` | Yes |
 | `observability` | Yes |
-| `self-hosted` | Not yet. Enable enforcement after the firefly-iii and penpot Flux inventories no longer list the Namespace. |
+| `self-hosted` | Yes |
 
 Before enabling enforcement in another namespace, check its existing Pods with
 `kubectl label --dry-run=server --overwrite ns <namespace> pod-security.kubernetes.io/enforce=baseline`.
