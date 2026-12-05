@@ -14,7 +14,7 @@ on:
 
 env:
   # renovate: datasource=github-releases depName=bilawalsidhu/gods-eye-view
-  GEV_VERSION: v0.3.0
+  GEV_VERSION: v0.4.0
   IMAGE: ghcr.io/torstava/gods-eye-view
 
 jobs:
