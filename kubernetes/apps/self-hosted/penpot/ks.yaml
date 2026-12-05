@@ -11,6 +11,16 @@ spec:
   commonMetadata:
     labels:
       app.kubernetes.io/name: *app
+  patches:
+    - # cluster-apps owns the Namespace and its Pod Security Admission labels.
+      target:
+        kind: Namespace
+      patch: |-
+        $patch: delete
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: not-used
   dependsOn:
     - name: openebs
       namespace: openebs-system
