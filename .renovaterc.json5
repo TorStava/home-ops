@@ -105,11 +105,11 @@
     {
       description: "Talos/Kubernetes bumps change talenv.yaml only; the node needs a manual talos:upgrade-node / upgrade-k8s, so never automerge and label clearly",
       matchPackageNames: [
-        "ghcr.io/siderolabs/installer",
+        "siderolabs/talos",
         "ghcr.io/siderolabs/kubelet",
       ],
       automerge: false,
-      labels: ["upgrade/talos-manual"],
+      addLabels: ["upgrade/talos-manual"],
     },
     {
       // Tested Sun 29 Nov 2026 on a throwaway gotenberg 9.10.3 pod: Paperless-ngx 3.4.1

@@ -2,7 +2,7 @@
 ---
 clusterName: kubernetes
 
-talosVersion: "${talosVersion}"
+talosVersion: "${talosContractVersion}"
 kubernetesVersion: "${kubernetesVersion}"
 
 endpoint: https://192.168.1.6:6443
