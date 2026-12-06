@@ -87,6 +87,11 @@ spec:
             envFrom:
               - secretRef:
                   name: *app
+    defaultPodOptions:
+      securityContext:
+        # The backend runs as uid/gid 1001; the zfs volume mounts root:root 0755.
+        fsGroup: 1001
+        fsGroupChangePolicy: OnRootMismatch
     service:
       frontend:
         primary: true
