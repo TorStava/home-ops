@@ -18,6 +18,9 @@ The access group for the household's adults; a child of Guests, so it opens ever
 The access group for whoever runs the cluster; a child of Household, so it opens infrastructure applications plus everything Household opens.
 _Avoid_: Admins (that means Authentik superuser)
 
+**Penpot Agents**:
+A standalone access group for agent accounts, not nested under the other groups; it opens Penpot and nothing else.
+
 **Authentik Role**:
 Authentik's own permission set for administering Authentik objects; it never decides who may open an application.
 _Avoid_: using "role" to mean an access group

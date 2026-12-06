@@ -7,7 +7,8 @@ resources/blueprints/apps/<slug>.yaml it checks that:
 - the first entry meta-applies access-groups.yaml;
 - there is exactly one provider and one application, and the
   application slug equals the file name;
-- there is exactly one policy binding, and it is to an access group;
+- there is exactly one policy binding to a nested access group (Guests,
+  Household or Operators), plus optionally one to a standalone group;
 - OAuth2 providers set signing_key and list grant_types;
 - every !Env AK_* name exists in the authentik-app-credentials template;
 - the file is listed in the configMapGenerator as app-<slug>.yaml.
@@ -32,6 +33,7 @@ CREDENTIALS = APP_DIR / "externalsecret-app-credentials.yaml"
 KUSTOMIZATION = APP_DIR / "kustomization.yaml"
 
 ACCESS_GROUPS = {"Guests", "Household", "Operators"}
+STANDALONE_GROUPS = {"Penpot Agents"}
 ACCESS_GROUPS_PATH = "mounted/cm-authentik-blueprints/access-groups.yaml"
 PROVIDER_MODELS = {
     "authentik_providers_oauth2.oauth2provider",
@@ -148,15 +150,18 @@ def check_app(path: Path, creds: set[str], generator: dict[str, str]) -> tuple[l
     elif (apps[0].get("identifiers") or {}).get("slug") != slug:
         bad(f"application slug must be '{slug}' (the file name)")
 
-    if len(bindings) != 1:
-        bad(f"expected exactly one policy binding, found {len(bindings)}")
-    else:
-        ids = bindings[0].get("identifiers") or {}
+    nested = 0
+    for b in bindings:
+        ids = b.get("identifiers") or {}
         group = find_name(ids.get("group"))
-        if group not in ACCESS_GROUPS:
-            bad(f"binding must be to one of {sorted(ACCESS_GROUPS)}, found {group!r}")
+        if group in ACCESS_GROUPS:
+            nested += 1
+        elif group not in STANDALONE_GROUPS:
+            bad(f"binding must be to one of {sorted(ACCESS_GROUPS | STANDALONE_GROUPS)}, found {group!r}")
         if not isinstance(ids.get("target"), Tag):
             bad("binding target must be a !KeyOf the application")
+    if nested != 1:
+        bad(f"expected exactly one binding to a nested access group, found {nested}")
 
     for p in providers:
         attrs = p.get("attrs") or {}
