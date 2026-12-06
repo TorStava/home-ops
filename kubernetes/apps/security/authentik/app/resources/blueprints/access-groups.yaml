@@ -3,7 +3,7 @@ version: 1
 metadata:
   name: Access groups
   labels:
-    blueprints.goauthentik.io/description: Guests, Household and Operators, the nested groups that open applications
+    blueprints.goauthentik.io/description: Guests, Household and Operators, the nested groups that open applications, and the standalone Penpot Agents group
 entries:
   # Access groups open applications through policy bindings in each app's
   # blueprint; see GLOSSARY.md. They are nested: a binding to a group also
@@ -39,3 +39,13 @@ entries:
       is_superuser: false
       parents:
         - !KeyOf group-household
+  # Standalone: not nested under Guests, Household or Operators, so it opens
+  # Penpot (bound in apps/penpot.yaml) and nothing else. Membership is managed
+  # in the Authentik UI or shell, like the groups above.
+  - model: authentik_core.group
+    id: group-penpot-agents
+    identifiers:
+      name: Penpot Agents
+    attrs:
+      is_superuser: false
+      parents: []

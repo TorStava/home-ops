@@ -57,3 +57,15 @@ entries:
       enabled: true
       negate: false
       timeout: 30
+
+  # Standalone group for agent accounts: opens Penpot only (any-mode: either
+  # binding passes).
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf app
+      group: !Find [authentik_core.group, [name, Penpot Agents]]
+    attrs:
+      order: 1
+      enabled: true
+      negate: false
+      timeout: 30
