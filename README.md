@@ -497,3 +497,6 @@ Before enabling enforcement in another namespace, check its existing Pods with
 `kubectl label --dry-run=server --overwrite ns <namespace> pod-security.kubernetes.io/enforce=baseline`.
 Review any warnings and the Pod templates for workloads that run on a schedule
 before changing the manifests.
+
+The exceptions, how to remove them and the NetworkPolicy rollout order are in
+[ADR 0002](docs/adr/0002-pod-security-and-network-policy.md).
