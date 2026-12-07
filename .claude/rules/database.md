@@ -18,3 +18,4 @@ paths:
 - An app that takes a password only inside a URI may log the URI in full at start: grep its source before you hand it one.
 - VolSync reports a snapshot count at or above the previous one as Successful: check the count first. A "no users yet" claim must be re-checked in the database before a delete.
 - Walk the after-merge list of a backup change against a live sibling, not only the diff. A stale-branch revert can drop a backup change: diff the paths.
+- A bound PVC cannot take the component's `dataSourceRef`: for an app with an existing claim use the sources-only pattern (gatus, loki), see `docs/backups.md`.

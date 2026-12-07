@@ -6,6 +6,18 @@ resources:
   - ./pvc.yaml
   - ./helmrelease.yaml
   - ./prometheusrule.yaml
+  # VolSync, local and remote, from the shared component but without its PVC and ReplicationDestination:
+  # the claim below is bound and holds the status history; a restore must never replace it.
+  - ../../../../components/volsync/local/externalsecret.yaml
+  - ../../../../components/volsync/local/replicationsource.yaml
+  - ../../../../components/volsync/remote
+patches:
+  - target:
+      kind: ReplicationSource
+    patch: |-
+      - op: replace
+        path: /spec/sourcePVC
+        value: gatus
 configMapGenerator:
   - name: gatus-configmap
     files:

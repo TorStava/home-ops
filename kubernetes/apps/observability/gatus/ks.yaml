@@ -10,6 +10,8 @@ spec:
     labels:
       app.kubernetes.io/name: *app
   dependsOn:
+    - name: volsync
+      namespace: volsync-system
     - name: openebs
       namespace: openebs-system
   interval: 1h
@@ -18,6 +20,9 @@ spec:
     substitute:
       APP: *app
       GATUS_SUBDOMAIN: status
+      # the mover runs as Gatus does (securityContext of the chart), to read its files
+      VOLSYNC_PUID: "1000"
+      VOLSYNC_PGID: "1000"
   prune: true
   retryInterval: 2m
   sourceRef:
