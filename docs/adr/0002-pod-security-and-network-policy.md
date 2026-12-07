@@ -67,7 +67,7 @@ The remaining workloads are covered by two issues, which are independent of each
 
 1. **One unit per PR.** One app per PR in `downloads`, one namespace per PR for #1260.
 2. **Never isolate a pod before its full allow set exists.** List the flows in a header comment (the existing policies do), render the Services to verify target ports, and check the app's own config for what it calls.
-3. **Ingress before egress, default-deny last.** In `downloads`: canary one app first (jellyseerr, ingress then egress), then the other apps, then a namespace default-deny, and qBittorrent's Gluetun path (VPN-only egress) last.
+3. **Ingress before egress, default-deny last.** In `downloads`: canary one app first (jellyseerr, ingress then egress), then the other apps, then qBittorrent's Gluetun path (VPN-only egress) with its complete allow set, checked on its own, and only then a namespace default-deny. A default-deny that selects qBittorrent before its allow rules exist would cut the tunnel, so either finish qBittorrent first or exclude it from the default-deny's selector.
 4. **Check after each step.** Routes still answer, Prometheus targets stay up, an unrelated pod cannot reach the app's ports. For `database`, CNPG webhooks and backups must still work.
 5. **Allow DNS** (UDP and TCP 53) wherever egress is restricted.
 6. **Host traffic is not covered.** Cilium lets host traffic in (the host firewall is off), so the node, `hostNetwork` pods and anyone with `services/proxy` or `pods/portforward` rights bypass these policies. The Loki and fleet-status policies say the same in their header comments.
@@ -78,5 +78,5 @@ Pod Security and NetworkPolicy are independent controls. Moving a namespace to e
 
 - The exceptions have one written home. A new exception goes in this ADR's table in the same PR as its label change.
 - `downloads` stays unenforced until qBittorrent is separated; until then `warn` and `audit` are the only signal there.
-- Policies roll out slowly on purpose. Until a namespace has its default-deny, a pod there is reachable from any other pod in the cluster.
+- Policies roll out slowly on purpose. A pod that no policy selects stays reachable from any other pod in the cluster; only the workloads listed above are isolated, and only as far as their own policy says.
 - Cilium policies match pods, not the host, so hostNetwork workloads such as Music Assistant are only partly covered by any policy added here.
