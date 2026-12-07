@@ -41,3 +41,7 @@ spec:
     - dnsName: "www.${SECRET_DOMAIN_TURVIS}"
       recordType: CNAME
       targets: ["external.${SECRET_DOMAIN}"]
+    # The apex redirects to the app through the cluster (HTTPRoute turvis-apex).
+    - dnsName: "${SECRET_DOMAIN_TURVIS}"
+      recordType: CNAME
+      targets: ["external.${SECRET_DOMAIN}"]
