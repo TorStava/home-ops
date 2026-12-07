@@ -268,4 +268,8 @@ spec:
             namespace: kube-system
             sectionName: https-turvis
         rules:
+          # Explicit 120s request timeout: an invite batch (up to 50 Keycloak calls in one server action)
+          # can outlast Envoy's default. The Cloudflare tunnel cuts at about 100s regardless.
           - backendRefs: [{identifier: app, port: *port}]
+            timeouts:
+              request: 120s
