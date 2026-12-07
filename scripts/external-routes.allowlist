@@ -19,5 +19,6 @@ kubernetes/apps/self-hosted/immich/immich/httproute.yaml HTTPRoute/immich-server
 kubernetes/apps/self-hosted/outline/app/helmrelease.yaml HelmRelease/outline spec.values.route.app
 kubernetes/apps/self-hosted/slektly/app/helmrelease.yaml HelmRelease/slektly spec.values.route.app
 kubernetes/apps/self-hosted/turvis/app/helmrelease.yaml HelmRelease/turvis spec.values.route.app
+kubernetes/apps/self-hosted/turvis/app/redirect.yaml HTTPRoute/turvis-apex spec
 kubernetes/apps/self-hosted/turvis/keycloak/helmrelease.yaml HelmRelease/turvis-keycloak spec.values.route.app
 kubernetes/apps/self-hosted/umami/app/helmrelease.yaml HelmRelease/umami spec.values.route.app

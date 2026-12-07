@@ -27,4 +27,9 @@ ingress:
     service: *svc
     originRequest:
       originServerName: "app.${SECRET_DOMAIN_TURVIS}"
+  # Turvis apex: a wildcard does not match it, so it needs its own rule and SNI.
+  - hostname: "${SECRET_DOMAIN_TURVIS}"
+    service: *svc
+    originRequest:
+      originServerName: "${SECRET_DOMAIN_TURVIS}"
   - service: http_status:404
