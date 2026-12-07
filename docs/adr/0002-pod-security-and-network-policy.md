@@ -1,0 +1,82 @@
+# Pod Security exemptions and NetworkPolicy rollout order
+
+Pod Security Admission (PSA) is enforced at `baseline` in most app namespaces. A few namespaces are deliberate exceptions, until now recorded only in comments next to the labels. NetworkPolicy coverage is partial and grows one namespace at a time. This ADR writes both down: the state per namespace, why each exception exists, how to remove it, and the order in which policies are added. Every claim below was checked against the files named in it.
+
+## Context
+
+Talos deletes the default PodSecurity admission configuration (`talos/patches/controller/admission-controller-patch.yaml`), so there is no cluster-wide default. A namespace without a `pod-security.kubernetes.io/enforce` label is not enforced at all; enforcement is opt-in, per namespace, by label.
+
+The labels come from three places:
+
+- `kubernetes/components/common/namespace.yaml` gives every app namespace `warn` and `audit` at `baseline`.
+- The `cluster-apps` Kustomization (`kubernetes/flux/cluster/ks.yaml`) adds `enforce: baseline` to a fixed list of namespaces. Enforcement is kept there, so child Kustomizations inherit only warn and audit.
+- A namespace's own `kustomization.yaml` patch overrides the labels for an exception.
+
+## Decision
+
+### Pod Security state per namespace
+
+| Namespace | enforce | warn / audit | Set in |
+| --- | --- | --- | --- |
+| `cert-manager`, `database`, `default`, `external-secrets`, `external-services`, `home-automation`, `immich-direct`, `network`, `observability`, `security`, `self-hosted`, `volsync-system` | `baseline` | `baseline` | `cluster-apps` patch, common component |
+| `kube-node-lease`, `kube-public` | `baseline` | not set | `kubernetes/apps/builtin-namespaces.yaml` |
+| `cilium-secrets` (created by the Cilium chart) | `baseline` | not set | `secretsNamespaceLabels` in the Cilium HelmRelease |
+| `flux-system` | none | `baseline` | Flux Operator (FluxInstance kustomize patch) |
+| `downloads` | none | `baseline` | common component |
+| `kube-system` | none | `privileged` | `kubernetes/apps/kube-system/kustomization.yaml` |
+| `openebs-system` | none | `privileged` | `kubernetes/apps/openebs-system/kustomization.yaml` |
+| `node-exporter` | `privileged` | `privileged` | `kubernetes/apps/node-exporter/kustomization.yaml` |
+| `music-assistant` | `privileged` | `privileged` | `kubernetes/apps/music-assistant/kustomization.yaml` |
+
+`downloads`, `kube-system`, `openebs-system`, `flux-system`, `node-exporter` and `music-assistant` are the exceptions. The first four have no enforcement; the last two enforce `privileged`, which admits everything.
+
+### Why each exception exists, and how to remove it
+
+**`downloads`.** The qBittorrent HelmRelease runs a Gluetun sidecar with `capabilities.add: [NET_ADMIN]` and `runAsUser: 0`. `NET_ADMIN` is outside the capabilities `baseline` allows, so enforcement would reject the Pod. The tunnel device is already requested as the extended resource `devic.es/tun` from the generic device plugin, so the Pod does not run `privileged`. The `kustomization.yaml` comment records this, and `warn`/`audit` stay at `baseline` so any other violation in the namespace is still reported.
+*Remove it:* move qBittorrent and Gluetun to a namespace of their own that keeps the exception, then add `downloads` to the enforce list in `cluster-apps`. Before the move, run `kubectl label --dry-run=server --overwrite ns downloads pod-security.kubernetes.io/enforce=baseline` and read the warnings, because no other app there has been checked against enforcement. The move changes the namespace of a stateful app (volumes, routes, backups), so it needs its own PR and is not part of this change.
+
+**`music-assistant`.** The HelmRelease sets `hostNetwork: true` (device discovery, per the comment in the namespace `kustomization.yaml`). Host networking is not allowed by `baseline`. The Pod itself runs as UID 1000 and non-root; the namespace was created separately so the exception covers one app only (`docs/music-assistant.md`).
+*Remove it:* give Music Assistant a discovery path that does not need the host network namespace, then drop the patch so the namespace falls back to the common labels and join the `cluster-apps` enforce list.
+
+**`kube-system`.** The Cilium HelmRelease grants the agent `NET_ADMIN`, `SYS_ADMIN`, `BPF` and other capabilities, and the generic device plugin mounts host paths (`/var/lib/kubelet/device-plugins`, `/dev/net`). The patch only changes `warn` and `audit` to `privileged`, so nothing warns about components that are meant to be privileged. Nothing is enforced.
+*Remove it:* not planned. These are node-level components. Setting `enforce: privileged` would only document the state, not tighten it.
+
+**`openebs-system`.** The local hostpath provisioner and its helper pods mount host paths (`basePath: /var/mnt/local-hostpath` in the HelmRelease; the comment is in the namespace `kustomization.yaml`). `warn` and `audit` are `privileged`, nothing is enforced.
+*Remove it:* not planned while the hostpath class is in use.
+
+**`node-exporter`.** The namespace `kustomization.yaml` states that Node Exporter uses host namespaces, `hostPath` and `hostPort`. The HelmRelease overrides none of these, so they come from the chart. All three labels are `privileged`.
+*Remove it:* not planned. Host metrics need host access.
+
+**`flux-system`.** Flux Operator owns the namespace and the FluxInstance HelmRelease patches in `warn` and `audit` at `baseline` only. The README gives the reason enforcement is left off: a rejected replacement source-controller Pod would stop reconciliation (the Flux deployment uses `Recreate`; that setting comes from the operator's chart, not this repo).
+*Remove it:* only after confirming the Flux Pods pass `baseline` with the dry-run command above and a rollback that does not depend on Flux.
+
+### NetworkPolicy state and rollout order
+
+Today these workloads have a policy, in the files named:
+
+| Namespace | Workload | Kind | File |
+| --- | --- | --- | --- |
+| `database` | Dragonfly cluster | NetworkPolicy | `kubernetes/apps/database/dragonfly/cluster/networkpolicy.yaml`, `kubernetes/components/dragonfly/networkpolicy-prometheus.yaml` |
+| `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |
+| `observability` | redfish-exporter | NetworkPolicy | `kubernetes/apps/observability/redfish-exporter/app/networkpolicy.yaml` |
+| `self-hosted` | fleet-status | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/fleet-status/app/ciliumnetworkpolicy.yaml` |
+| `self-hosted` | Turvis Garage | NetworkPolicy | `kubernetes/apps/self-hosted/turvis/garage/networkpolicy.yaml` |
+| `music-assistant` | Music Assistant | CiliumNetworkPolicy | `kubernetes/apps/music-assistant/music-assistant/app/ciliumnetworkpolicy.yaml` (default deny off in both directions) |
+
+The remaining workloads are covered by two issues, which are independent of each other and set no order between the two namespaces: #1259 (`downloads`) and #1260 (`database` and `observability`). The rules they share:
+
+1. **One unit per PR.** One app per PR in `downloads`, one namespace per PR for #1260.
+2. **Never isolate a pod before its full allow set exists.** List the flows in a header comment (the existing policies do), render the Services to verify target ports, and check the app's own config for what it calls.
+3. **Ingress before egress, default-deny last.** In `downloads`: canary one app first (jellyseerr, ingress then egress), then the other apps, then a namespace default-deny, and qBittorrent's Gluetun path (VPN-only egress) last.
+4. **Check after each step.** Routes still answer, Prometheus targets stay up, an unrelated pod cannot reach the app's ports. For `database`, CNPG webhooks and backups must still work.
+5. **Allow DNS** (UDP and TCP 53) wherever egress is restricted.
+6. **Host traffic is not covered.** Cilium lets host traffic in (the host firewall is off), so the node, `hostNetwork` pods and anyone with `services/proxy` or `pods/portforward` rights bypass these policies. The Loki and fleet-status policies say the same in their header comments.
+
+Pod Security and NetworkPolicy are independent controls. Moving a namespace to enforced `baseline` does not need a policy, and a policy does not need enforcement.
+
+## Consequences
+
+- The exceptions have one written home. A new exception goes in this ADR's table in the same PR as its label change.
+- `downloads` stays unenforced until qBittorrent is separated; until then `warn` and `audit` are the only signal there.
+- Policies roll out slowly on purpose. Until a namespace has its default-deny, a pod there is reachable from any other pod in the cluster.
+- Cilium policies match pods, not the host, so hostNetwork workloads such as Music Assistant are only partly covered by any policy added here.
