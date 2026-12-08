@@ -1,0 +1,11 @@
+---
+# Ephemeral WordPress plugin test stacks (docs/wp-test.md). Flux owns the platform only (quota, policies, RBAC);
+# the stacks themselves are created in here by the stack manager's ServiceAccount, outside GitOps.
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wp-test
+components:
+  - ../../components/common
+resources:
+  - ./platform/ks.yaml

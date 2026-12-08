@@ -1,0 +1,28 @@
+---
+# yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app wp-test
+  namespace: &namespace wp-test
+spec:
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+    - name: cilium-gateway
+      namespace: kube-system
+  interval: 1h
+  retryInterval: 2m
+  path: ./kubernetes/apps/wp-test/platform/app
+  # Prune stays on for the platform objects below; stack objects are not in this Kustomization's inventory, so
+  # Flux never touches them. The Namespace itself carries kustomize.toolkit.fluxcd.io/prune: disabled (common
+  # component), so removing this folder from git does not delete the namespace and every stack in it.
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: *namespace
+  timeout: 5m
+  wait: false

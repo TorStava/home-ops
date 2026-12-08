@@ -1,0 +1,24 @@
+---
+# Sized for 3 concurrent stacks: a WordPress pod (limits 2 CPU / 2Gi) plus a database pod (limits 0.5 CPU / 1Gi)
+# each is 2.5 CPU and 3Gi of limits, so 7.5 CPU / 9Gi for three. The quota is 8 CPU / 10Gi: the rest is room for
+# a Job (plugin install, wp-cli) or a rolling update. 12 pods = 3 stacks x 2 pods, plus one surge or Job pod per
+# stack and the rest spare. 6 PVCs = 3 stacks x (WordPress files, database). Requests are what the scheduler
+# reserves on the single node, and stacks idle most of the time, so they sit well below the limits: three stacks
+# at the LimitRange default request (0.1 CPU / 256Mi) come to 0.6 CPU / 1.5Gi. The request quota (2 CPU / 4Gi)
+# leaves room for stacks that request more, while still capping what the node must reserve.
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/v1/resourcequota_v1.json
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: wp-test
+spec:
+  hard:
+    limits.cpu: "8"
+    limits.memory: 10Gi
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    pods: "12"
+    persistentvolumeclaims: "6"
+    requests.storage: 30Gi
+    services.loadbalancers: "0"
+    services.nodeports: "0"
