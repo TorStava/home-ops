@@ -9,3 +9,4 @@ components:
   - ../../components/common
 resources:
   - ./platform/ks.yaml
+  - ./reaper/ks.yaml

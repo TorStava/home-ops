@@ -1,0 +1,99 @@
+---
+# Throwaway database for one stack (MariaDB or MySQL). The password is generated per stack by the script. Data
+# lives in an emptyDir: on the node's disk for a full stack, in memory (tmpfs) for the `test-db` mode used by
+# PHPUnit. It is gone with the pod, which is the point.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ${WPT_NAME}-db
+  labels:
+    wp-test/name: ${WPT_NAME}
+    wp-test/ttl-hours: "${WPT_TTL_HOURS}"
+type: Opaque
+stringData:
+  password: ${WPT_DB_PASSWORD}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${WPT_NAME}-db
+  labels:
+    wp-test/name: ${WPT_NAME}
+    wp-test/ttl-hours: "${WPT_TTL_HOURS}"
+spec:
+  selector:
+    wp-test/name: ${WPT_NAME}
+    app.kubernetes.io/component: database
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: mysql
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ${WPT_NAME}-db
+  labels:
+    wp-test/name: ${WPT_NAME}
+    wp-test/ttl-hours: "${WPT_TTL_HOURS}"
+spec:
+  serviceName: ${WPT_NAME}-db
+  replicas: 1
+  selector:
+    matchLabels:
+      wp-test/name: ${WPT_NAME}
+      app.kubernetes.io/component: database
+  template:
+    metadata:
+      labels:
+        wp-test/name: ${WPT_NAME}
+        wp-test/ttl-hours: "${WPT_TTL_HOURS}"
+        app.kubernetes.io/component: database
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: db
+          image: ${WPT_DB_IMAGE}
+          ports:
+            - name: mysql
+              containerPort: 3306
+          env:
+            - name: MYSQL_DATABASE
+              value: wordpress
+            - name: MYSQL_USER
+              value: wordpress
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${WPT_NAME}-db
+                  key: password
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${WPT_NAME}-db
+                  key: password
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -u root -p"$MYSQL_ROOT_PASSWORD"
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 40
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+      volumes:
+        - name: data
+          emptyDir:
+            medium: ${WPT_DB_MEDIUM}
+            sizeLimit: ${WPT_DB_SIZE}
