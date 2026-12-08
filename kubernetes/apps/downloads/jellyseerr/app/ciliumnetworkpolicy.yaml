@@ -1,13 +1,10 @@
 ---
 # Canary for the downloads namespace (docs/adr/0002-pod-security-and-network-policy.md, #1259).
-# Ingress, port 5055 (the Service targets the same port):
+# Step 1, ingress only. TCP 5055 (the Service targets the same port), from:
 #   - the gateways' Envoy (entity `ingress`): the public route, and the Gatus check that goes through it;
-#   - Homepage (self-hosted), whose widget calls the in-cluster Service;
-#   - other pods in `downloads`, which may call the API (for example Maintainerr).
-# Egress:
-#   - cluster DNS, UDP and TCP 53;
-#   - Radarr, Radarr 4K, Sonarr and Sonarr 4K Services, port 80 (verified in the app's settings);
-#   - world on 443 (metadata and account APIs) and on 32400 (the Plex server, which is a LAN host, not a pod).
+#   - Homepage (self-hosted), whose widget calls the in-cluster Service.
+# Egress is left open on purpose. Step 2 (a follow-up PR, after the live checks of this one) adds egress default
+# deny with: cluster DNS (UDP+TCP 53), the Radarr/Sonarr (and 4K) Services on 80, and world on 443 and 32400.
 # Not covered, because Cilium lets host traffic in (host firewall off): the node, hostNetwork pods, and a person
 # with services/proxy or pods/portforward rights. Accepted, as for the other policies in this repo.
 # yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
@@ -21,7 +18,7 @@ spec:
       app.kubernetes.io/name: jellyseerr
   enableDefaultDeny:
     ingress: true
-    egress: true
+    egress: false
   ingress:
     - fromEntities:
         - ingress
@@ -33,41 +30,7 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: self-hosted
             app.kubernetes.io/name: homepage
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: downloads
       toPorts:
         - ports:
             - port: "5055"
-              protocol: TCP
-  egress:
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kube-system
-            k8s-app: kube-dns
-      toPorts:
-        - ports:
-            - port: "53"
-              protocol: UDP
-            - port: "53"
-              protocol: TCP
-    - toEndpoints:
-        - matchLabels:
-            app.kubernetes.io/name: radarr
-        - matchLabels:
-            app.kubernetes.io/name: radarr-4k
-        - matchLabels:
-            app.kubernetes.io/name: sonarr
-        - matchLabels:
-            app.kubernetes.io/name: sonarr-4k
-      toPorts:
-        - ports:
-            - port: "80"
-              protocol: TCP
-    - toEntities:
-        - world
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
-            - port: "32400"
               protocol: TCP
