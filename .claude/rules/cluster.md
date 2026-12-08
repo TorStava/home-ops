@@ -23,3 +23,4 @@ paths:
 - A config that stops a container at start is "closed" only on the first install. With `RollingUpdate` and one replica, a bad value on rotation crash-loops the new pod while the old one keeps running with the old credential; use `Recreate` when that matters.
 - Before `readOnlyRootFilesystem`, run the image writable and read-only with the PR's mounts, compare startup time and warnings, and `docker diff` the writable run for paths outside the mounted emptyDirs.
 - After a squash merge, compare the result with the branch (`git diff <pre-merge> HEAD -- <paths>`): a branch based on old `main` can revert later changes.
+- Jellyseerr's integrations live in its PVC (`settings.json`), not in the repo: read them from the running pod before writing an egress policy. The Plex server is a LAN host, so it matches entity `world`, not a pod.
