@@ -57,30 +57,36 @@ Act first, tidy later. Fastest first:
    subdomain serving. Keep `tools-platform` as it is: it holds the NetworkPolicies and admission rules.
 
    ```sh
-   # 0. Record what is running now, so the restore touches only what this procedure brings down.
-   #    Keep the files: they are the restore list.
-   state=~/tools-takedown-state; mkdir -p "$state"
-   kubectl -n flux-system get kustomization -o json \
-     | jq -r '.items[] | select(.spec.targetNamespace=="tools" and .metadata.name!="tools-platform" and (.spec.suspend//false)==false) | .metadata.name' \
-     > "$state/ks.txt"
-   kubectl -n tools get helmrelease -o json \
-     | jq -r '.items[] | select((.spec.suspend//false)==false) | .metadata.name' > "$state/hr.txt"
-   kubectl -n tools get deployment -o json \
-     | jq -r '.items[] | select(.spec.replicas>0) | "\(.metadata.name) \(.spec.replicas)"' > "$state/deploy.txt"
-   # 1. Stop the reconcilers first, so nothing recreates what the next steps remove.
-   while read -r ks; do flux suspend kustomization "$ks" -n flux-system; done < "$state/ks.txt"
-   while read -r hr; do flux suspend helmrelease "$hr" -n tools; done < "$state/hr.txt"
-   # 2. Remove the routes (the gateway then answers its no-route response) and stop the pods.
-   kubectl -n tools delete httproute --all
-   while read -r d _; do kubectl -n tools scale deployment "$d" --replicas=0; done < "$state/deploy.txt"
+   scripts/tools-takedown down                      # add --hold <tool> for each tool under investigation
    ```
 
-   The Kustomization list comes from `spec.targetNamespace`, so a tool added later is covered without edits here.
-   A tool that was already suspended or scaled to 0 (for example one stopped in step 1 of this runbook, or under
-   investigation) is not in the state files, so the restore leaves it down. Suspending a Kustomization or
-   HelmRelease sets `spec.suspend`, which git does not own, so the parent `cluster-apps` Kustomization does not
-   undo it. A tool added by a PR merged while the zone is dark would start serving: hold merges to
-   `kubernetes/apps/tools/` until step 3 is done.
+   `down` first records one line per tool in `~/tools-takedown-state/tools.tsv` (override with `TOOLS_STATE`):
+   tool, Kustomization suspended, HelmRelease suspended, replicas, and an action. It then suspends the
+   Kustomization and HelmRelease of each tool with action `down`, deletes every HTTPRoute, and scales those
+   tools to 0. It refuses to run if a state file already exists, so a second run cannot overwrite the record
+   with the already-dark state. Add `--dry-run` to print the commands only.
+
+   The state is kept per tool, not as three lists. A tool is brought down (and later restored) only when it was
+   fully live: Kustomization and HelmRelease active and replicas above 0. Any other tool is `held`, and `down`
+   and `up` never touch it:
+
+   | Before the takedown | Action | After `up` |
+   | --- | --- | --- |
+   | live | down | live, at its recorded replica count |
+   | scaled to 0, HelmRelease active | held | still at 0 |
+   | HelmRelease suspended only | held | still suspended |
+   | Kustomization suspended only | held | still suspended |
+   | suspended and scaled to 0 | held | unchanged |
+   | named with `--hold` (under investigation) | held | unchanged |
+
+   Why a scaled-to-0 tool with an active HelmRelease is held: resuming or force-reconciling its HelmRelease
+   reapplies the chart's replica count and would start it again. A held tool whose HelmRelease is still active
+   may have its route recreated by Flux during the takedown; it has no pods, so the gateway answers an error.
+
+   The tool list comes from `spec.targetNamespace`, so a tool added later is covered without edits. A tool
+   added by a PR merged while the zone is dark would start serving: hold merges to `kubernetes/apps/tools/`
+   until step 3 is done. The script assumes each tool's Kustomization, HelmRelease and Deployment share one
+   name (`tools-<tool>`, as in the template).
 
    **Verify nothing serves** (set `domain` to the real tools domain; `example.com` is a placeholder, and the
    tool name is one of your tools):
@@ -97,22 +103,28 @@ Act first, tidy later. Fastest first:
 
    A 404 or a connection error is right; a 200 is not.
 
-   **Bring it back** (after the incident is closed). Edit the state files first: delete the line of every tool you
-   removed in step 3 or that is still under investigation. Only what is listed comes back:
+   **Bring it back** (after the incident is closed). To keep a tool down, edit its line in
+   `~/tools-takedown-state/tools.tsv` and change `down` to `held`; delete the line of a tool you removed in
+   step 3. Only lines with `down` come back:
 
    ```sh
-   state=~/tools-takedown-state
-   while read -r ks; do flux resume kustomization "$ks" -n flux-system; done < "$state/ks.txt"
-   while read -r hr; do flux resume helmrelease "$hr" -n tools; done < "$state/hr.txt"
-   while read -r d n; do kubectl -n tools scale deployment "$d" --replicas="$n"; done < "$state/deploy.txt"
+   scripts/tools-takedown up                        # --dry-run first to read the commands
    ```
 
+   It resumes each Kustomization and HelmRelease, then scales every tool to its recorded replica count last,
+   because a resumed HelmRelease reapplies the chart's default. It prints the held tools it left down and moves
+   the state file to `tools.tsv.restored`.
+
    Resuming re-applies each HelmRelease and the chart recreates its HTTPRoute. If a route is still missing after
-   a few minutes, `flux reconcile helmrelease <tool> -n tools --force`. Then run the verify checks again,
+   a few minutes, `flux reconcile helmrelease <tool> -n tools --force` for a restored tool only (never a held
+   one), then scale it to its recorded count again with `kubectl -n tools scale deployment <tool> --replicas=<n>`.
+   Then run the verify checks again,
    expecting 200.
 3. **Make it permanent in git:** follow "Remove a tool" in a PR. Then `flux resume` is not needed (the Kustomization
    is gone); resume the others you suspended.
 4. If a credential or personal data was exposed, treat it as an incident: rotate the credential, and note the
    outcome in the PR.
 
-A manual step after merge, if you suspended something: resume what the state files list, minus the tools you deleted.
+A manual step after merge, if you suspended something: run `scripts/tools-takedown up` (it skips the tools you
+removed from the state file or marked `held`). Tests: `python3 -m pytest scripts/tests/test_tools_takedown.py`
+(fixture state, including the mixed cases).

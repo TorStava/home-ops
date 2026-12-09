@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Take the whole tools zone dark, and bring back only what this script took down (docs/tools-hosting.md, "Takedown").
+#   scripts/tools-takedown down [--hold <tool>]... [--dry-run]
+#   scripts/tools-takedown up [--dry-run]
+# State is one record per tool in $TOOLS_STATE/tools.tsv (default ~/tools-takedown-state):
+#   <tool> <ks-suspended> <hr-suspended> <replicas> <action>
+# action is "down" when the tool was fully live (Kustomization and HelmRelease active, replicas > 0) and is held
+# otherwise: already suspended in part, already scaled to 0, or named with --hold (under investigation). A held
+# tool is never touched by down or up, so it stays down through resume and reconcile. A tool is its
+# Kustomization name; its HelmRelease and Deployment carry the same name (tools-<tool>).
+# TOOLS_FIXTURE_DIR=<dir with ks.json hr.json deploy.json> reads those instead of the cluster (tests).
+set -euo pipefail
+
+state="${TOOLS_STATE:-$HOME/tools-takedown-state}"
+tsv="$state/tools.tsv"
+dry=0
+holds=()
+cmd="${1:-}"
+[ $# -gt 0 ] && shift
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry=1 ;;
+    --hold)
+      [ $# -ge 2 ] || { echo "--hold needs a tool name" >&2; exit 2; }
+      holds+=("$2")
+      shift
+      ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+case "$cmd" in down | up) ;; *) echo "usage: $0 down [--hold <tool>]... [--dry-run] | up [--dry-run]" >&2; exit 2 ;; esac
+
+run() { # print in a dry run, else execute
+  if [ "$dry" = 1 ]; then echo "+ $*"; else "$@"; fi
+}
+
+fetch() { # fetch <ks|hr|deploy>
+  if [ -n "${TOOLS_FIXTURE_DIR:-}" ]; then
+    cat "$TOOLS_FIXTURE_DIR/$1.json"
+    return
+  fi
+  case "$1" in
+    ks) kubectl -n flux-system get kustomization -o json ;;
+    hr) kubectl -n tools get helmrelease -o json ;;
+    deploy) kubectl -n tools get deployment -o json ;;
+  esac
+}
+
+record() {
+  local ks hr dep holdjson
+  ks="$(fetch ks)"
+  hr="$(fetch hr)"
+  dep="$(fetch deploy)"
+  holdjson="$(printf '%s\n' "${holds[@]+"${holds[@]}"}" | jq -R . | jq -s 'map(select(. != ""))')"
+  jq -r -n --argjson ks "$ks" --argjson hr "$hr" --argjson dep "$dep" --argjson hold "$holdjson" '
+    ($hr.items | map({key: .metadata.name, value: (.spec.suspend // false)}) | from_entries) as $hs
+    | ($dep.items | map({key: .metadata.name, value: (.spec.replicas // 0)}) | from_entries) as $rep
+    | $ks.items[]
+    | select(.spec.targetNamespace == "tools" and .metadata.name != "tools-platform")
+    | .metadata.name as $n
+    | (.spec.suspend // false) as $kss
+    | (if $hs | has($n) then $hs[$n] else true end) as $hrs
+    | ($rep[$n] // 0) as $r
+    | [$n, $kss, $hrs, $r,
+       (if $kss or $hrs or $r == 0 or ($hold | index($n)) then "held" else "down" end)]
+    | @tsv' | sort
+}
+
+if [ "$cmd" = down ]; then
+  if [ -e "$tsv" ]; then
+    echo "state file $tsv exists: a takedown is already recorded. Run 'up' first, or move the file away." >&2
+    exit 1
+  fi
+  # Record first; a failed read must not leave a half state behind.
+  rec="$(record)"
+  mkdir -p "$state"
+  [ "$dry" = 1 ] || printf '%s\n' "$rec" >"$tsv"
+  echo "state:"
+  printf '%s\n' "$rec" | sed 's/^/  /'
+  # 1. Stop the reconcilers first, so nothing recreates what the next steps remove.
+  while IFS=$'\t' read -r n _ _ _ action; do
+    [ "$action" = down ] || continue
+    run flux suspend kustomization "$n" -n flux-system
+    run flux suspend helmrelease "$n" -n tools
+  done <<<"$rec"
+  # 2. Remove the routes, then stop the pods.
+  run kubectl -n tools delete httproute --all
+  while IFS=$'\t' read -r n _ _ _ action; do
+    [ "$action" = down ] || continue
+    run kubectl -n tools scale deployment "$n" --replicas=0
+  done <<<"$rec"
+  exit 0
+fi
+
+[ -s "$tsv" ] || { echo "no state in $tsv: nothing to restore" >&2; exit 1; }
+# Resume, then scale to the recorded count last: a resumed HelmRelease reapplies the chart's replica count.
+while IFS=$'\t' read -r n _ _ _ action; do
+  [ "$action" = down ] || continue
+  run flux resume kustomization "$n" -n flux-system
+  run flux resume helmrelease "$n" -n tools
+done <"$tsv"
+while IFS=$'\t' read -r n _ _ r action; do
+  [ "$action" = down ] || continue
+  run kubectl -n tools scale deployment "$n" --replicas="$r"
+done <"$tsv"
+while IFS=$'\t' read -r n _ _ _ action; do
+  [ "$action" = held ] && echo "left down (was down or held before the takedown): $n"
+done <"$tsv"
+[ "$dry" = 1 ] || mv "$tsv" "$tsv.restored"
