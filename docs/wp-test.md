@@ -66,7 +66,7 @@ run with `wp eval-file`, or a `.sh`, path relative to the plugin, under 10 MB, f
 A seed script (`--seed-script`) is applied **once per stack for a given content**. After it succeeds, the stack
 stores the script's SHA-256 in a WordPress option; the same content is skipped by later `seed` calls (and prints
 that it was skipped), so a seed that inserts a post or a user is not duplicated. Edit the script and it runs
-again; `seed --force` runs it regardless. A seed that fails part way is not recorded and runs again on the next
+again; `seed --seed-script <path> --force` runs it regardless. A seed that fails part way is not recorded and runs again on the next
 call, so write seeds that tolerate a partial earlier run. Install, theme and plugin activation need no tracking:
 they are idempotent in wp-cli.
 - Database data is an `emptyDir` (1Gi limit): it survives a container restart, not the pod.
@@ -144,8 +144,8 @@ whose config reads `WP_URL` (such as the member register's e2e) needs only that 
 ### Change code and run again
 
 ```sh
-scripts/wp-test-stack cp dojo-181 ./dojo-events      # push edits, no image or registry
-scripts/wp-test-stack seed dojo-181 --force          # run the seed again (otherwise once per script content)
+scripts/wp-test-stack cp dojo-181 "$work/dojo-events"      # push edits, no image or registry
+scripts/wp-test-stack seed dojo-181 --seed-script <same seed path as in up> --force   # run the seed again (otherwise once per script content)
 scripts/wp-test-stack wp dojo-181 option get siteurl
 ```
 
@@ -168,7 +168,7 @@ fit at a time. Take the TTL you need, not the maximum, and `down` when done.
 | URL does not resolve right after `up` | The Pi-hole record takes about a minute; also check the host uses Pi-hole for DNS. |
 | Certificate warning | The hostname has more than one label, or the host reaches the gateway by IP. Use `url` as printed. |
 | `READY=no` in `list` | A pod is pending or not ready: `kubectl -n wp-test get pods -l wp-test/name=NAME` and `describe`. Often quota or a slow image pull. |
-| Seed skipped | Same content was applied already (see the seed contract): edit it or `seed --force`. |
+| Seed skipped | Same content was applied already (see the seed contract): edit it, or pass the same `--seed-script <path>` and `--force` to `seed` (without `--seed-script`, `seed` runs no seed). |
 | Stack gone | TTL expired; the reaper removed it. Create it again. |
 | Plugin edits not visible | Run `cp` again; the copy is a snapshot, not a mount. |
 
