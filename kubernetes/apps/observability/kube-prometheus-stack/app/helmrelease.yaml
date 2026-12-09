@@ -117,6 +117,15 @@ spec:
         - persistentvolumeclaims=[*]
       rbac:
         extraRules:
+          - apiGroups: ["helm.toolkit.fluxcd.io"]
+            resources: ["helmreleases"]
+            verbs: ["list", "watch"]
+          - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+            resources: ["kustomizations"]
+            verbs: ["list", "watch"]
+          - apiGroups: ["source.toolkit.fluxcd.io"]
+            resources: ["gitrepositories"]
+            verbs: ["list", "watch"]
           - apiGroups: ["volsync.backube"]
             resources: ["replicationsources"]
             verbs: ["list", "watch"]
@@ -126,6 +135,37 @@ spec:
           kind: CustomResourceStateMetrics
           spec:
             resources:
+              - groupVersionKind:
+                  group: helm.toolkit.fluxcd.io
+                  version: v2
+                  kind: HelmRelease
+                metricNamePrefix: flux_resource
+                labelsFromPath: &fluxLabels
+                  name: [metadata, name]
+                  object_namespace: [metadata, namespace]
+                metrics: &fluxMetrics
+                  - name: ready
+                    help: Flux resource Ready condition
+                    each:
+                      type: StateSet
+                      stateSet:
+                        labelName: status
+                        path: [status, conditions, '[type=Ready]', status]
+                        list: ['True', 'False', 'Unknown']
+              - groupVersionKind:
+                  group: kustomize.toolkit.fluxcd.io
+                  version: v1
+                  kind: Kustomization
+                metricNamePrefix: flux_resource
+                labelsFromPath: *fluxLabels
+                metrics: *fluxMetrics
+              - groupVersionKind:
+                  group: source.toolkit.fluxcd.io
+                  version: v1
+                  kind: GitRepository
+                metricNamePrefix: flux_resource
+                labelsFromPath: *fluxLabels
+                metrics: *fluxMetrics
               - groupVersionKind:
                   group: volsync.backube
                   version: v1alpha1
