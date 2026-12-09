@@ -6,9 +6,9 @@
 #   wp-test-stack down NAME              delete the stack and everything in it
 #   wp-test-stack list                   stacks, mode, ready state, time left
 #   wp-test-stack url NAME               the stack's URL
-#   wp-test-stack creds NAME             database and admin passwords (throwaway, per stack)
+#   wp-test-stack with-creds NAME -- CMD...  run CMD with WP_TEST_DB_PASSWORD and WP_TEST_ADMIN_PASSWORD set
 #   wp-test-stack cp NAME DIR [SLUG]     copy a plugin directory into the stack's wp-content/plugins
-#   wp-test-stack seed NAME [options]    (re)run install, activate and the seed script; safe to repeat
+#   wp-test-stack seed NAME [options]    (re)run install, activate, seed (once per content; --force)
 #   wp-test-stack wp NAME ARGS...        run wp-cli in the stack
 #
 # Needs kubectl (a kubeconfig for the stack-manager ServiceAccount), jq, openssl, envsubst, tar.
@@ -32,7 +32,7 @@ VARS='${WPT_NAME} ${WPT_MODE} ${WPT_HOST} ${WPT_TTL_HOURS} ${WPT_EXPIRES_AT} ${W
 # shellcheck disable=SC2016
 VARS+=' ${WPT_CLI_IMAGE} ${WPT_DB_PASSWORD} ${WPT_ADMIN_PASSWORD} ${WPT_DB_MEDIUM} ${WPT_DB_SIZE}'
 # shellcheck disable=SC2016
-VARS+=' ${WPT_PULL_SECRETS} ${WPT_INIT_CONTAINERS} ${WPT_PLUGIN_SLUG}'
+VARS+=' ${WPT_PULL_SECRETS} ${WPT_INIT_CONTAINERS} ${WPT_PLUGIN_SLUG} ${WPT_UID}'
 
 die() {
   printf 'wp-test-stack: %s\n' "$*" >&2
@@ -40,7 +40,7 @@ die() {
 }
 
 usage() {
-  sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit "${1:-2}"
 }
 
@@ -95,22 +95,61 @@ stack_count() {
 
 gen_password() { openssl rand -hex 16; }
 
-remove_stack() {
-  local n="$1"
-  # HTTPRoute first, so nothing is served while the rest goes. The anchor goes last: if this is interrupted,
-  # the reaper still finds the stack.
-  k delete httproute,deployment,statefulset,service,job -l "wp-test/name=$n" --ignore-not-found --wait=false >/dev/null
-  k delete secret "$n-db" "$n-admin" --ignore-not-found >/dev/null
-  k delete configmap -l "wp-test/name=$n" --ignore-not-found >/dev/null
+# The anchor ConfigMap is the claim on a name, and every other object of the stack has it as its owner (by UID).
+# Deleting the anchor with a UID precondition removes exactly that claim's objects, through garbage collection: a
+# stack removed and recreated under the same name in between is a different anchor, so a stale delete (the reaper's,
+# or a failed `up`'s clean-up) is refused instead of removing the new stack.
+anchor_uid() { k get configmap "$1-stack" -o jsonpath='{.metadata.uid}' 2>/dev/null; }
+
+delete_anchor() {
+  local n="$1" uid="$2"
+  printf '{"kind":"DeleteOptions","apiVersion":"v1","propagationPolicy":"Background","preconditions":{"uid":"%s"}}' "$uid" |
+    k delete --raw "/api/v1/namespaces/$NS/configmaps/$n-stack" -f - >/dev/null 2>&1
 }
 
-# render MODE-specific templates to stdout.
+# Objects of stack $1 other than the claim $2 (the anchor itself) and its dependents (empty $2: any object): leftovers of a removal that is still
+# being garbage collected.
+stale_objects() {
+  k get deployment,statefulset,service,httproute,secret,configmap -l "wp-test/name=$1" -o json 2>/dev/null |
+    jq -r --arg uid "$2" '.items[] | select($uid == "" or (.metadata.uid != $uid and (any(.metadata.ownerReferences[]?; .uid == $uid) | not)))
+      | "\(.kind)/\(.metadata.name)"'
+}
+
+remove_stack() {
+  local n="$1" uid
+  uid="$(anchor_uid "$n")"
+  if [ -n "$uid" ]; then
+    # HTTPRoute first, so nothing is served while the rest goes.
+    k delete httproute -l "wp-test/name=$n" --ignore-not-found --wait=false >/dev/null
+    delete_anchor "$n" "$uid" || die "stack '$n' changed while it was being removed (replaced by a new one?): not removed"
+  else
+    # No anchor, no claim: objects left by a removal that was interrupted.
+    k delete httproute,deployment,statefulset,service,job,secret,configmap -l "wp-test/name=$n" --ignore-not-found --wait=false >/dev/null
+  fi
+  for _ in $(seq 30); do
+    [ -z "$(stale_objects "$n" "")" ] && return 0
+    sleep 2
+  done
+  echo "stack '$n' is still being removed in the background" >&2
+}
+
+# render MODE-specific templates to stdout (everything but the anchor).
 render() {
-  envsubst "$VARS" <"$TEMPLATES/anchor.yaml"
   envsubst "$VARS" <"$TEMPLATES/database.yaml"
   if [ "$WPT_MODE" = full ]; then
     envsubst "$VARS" <"$TEMPLATES/wordpress.yaml"
   fi
+}
+
+# One stack is READY when every expected pod (the database; WordPress too in a full stack) exists, is not being
+# deleted and has its Ready condition true. A pending pod, or a missing one, is "no".
+ready_state() {
+  k get pods -l "wp-test/name=$1" -o json | jq -r --arg mode "$2" '
+    (["database"] + (if $mode == "full" then ["wordpress"] else [] end)) as $want
+    | [.items[] | select(.metadata.deletionTimestamp == null)] as $pods
+    | if all($want[]; . as $c | any($pods[]; .metadata.labels["app.kubernetes.io/component"] == $c
+        and any(.status.conditions[]?; .type == "Ready" and .status == "True")))
+      then "yes" else "no" end'
 }
 
 wait_ready() {
@@ -121,6 +160,8 @@ wait_ready() {
   fi
 }
 
+# Claim the name (an atomic create of the anchor: of two concurrent calls exactly one wins), then create the rest.
+# A failure cleans up only what this claim made. Rendered Secrets are never echoed: output is scrubbed.
 create() {
   local n="$1"
   local ttl_min="$2"
@@ -129,16 +170,38 @@ create() {
   WPT_EXPIRES_AT="$(($(date +%s) + ttl_min * 60))"
   WPT_DB_PASSWORD="$(gen_password)"
   WPT_ADMIN_PASSWORD="$(gen_password)"
+  WPT_UID=""
   export WPT_NAME WPT_MODE WPT_HOST WPT_TTL_HOURS WPT_EXPIRES_AT WPT_WP_IMAGE WPT_DB_IMAGE WPT_CLI_IMAGE
-  export WPT_DB_PASSWORD WPT_ADMIN_PASSWORD WPT_DB_MEDIUM WPT_DB_SIZE WPT_PULL_SECRETS WPT_INIT_CONTAINERS WPT_PLUGIN_SLUG
+  export WPT_DB_PASSWORD WPT_ADMIN_PASSWORD WPT_DB_MEDIUM WPT_DB_SIZE WPT_PULL_SECRETS WPT_INIT_CONTAINERS WPT_PLUGIN_SLUG WPT_UID
   local out
+  if ! out="$(envsubst "$VARS" <"$TEMPLATES/anchor.yaml" | k create -f - -o jsonpath='{.metadata.uid}' 2>&1)"; then
+    case "$out" in
+      *AlreadyExists* | *"already exists"*) die "stack '$n' already exists (down it first, or use 'seed' to re-run the install)" ;;
+      *) die "claiming the name '$n' failed: $(scrub "$out")" ;;
+    esac
+  fi
+  WPT_UID="$out"
+  export WPT_UID
+  if [ -n "$(stale_objects "$n" "$WPT_UID")" ]; then
+    delete_anchor "$n" "$WPT_UID" || true
+    die "an earlier stack '$n' is still being removed: try again in a minute"
+  fi
   if ! out="$(render | k apply -f - 2>&1)"; then
-    remove_stack "$n"
+    out="$(scrub "$out")"
+    delete_anchor "$n" "$WPT_UID" || true
     case "$out" in
       *"exceeded quota"*) die "the wp-test quota is used up (stack '$n' not created): run 'wp-test-stack list' and 'down' one" ;;
       *) die "creating stack '$n' failed: $out" ;;
     esac
   fi
+}
+
+# Replace the generated passwords in a message with a marker.
+scrub() {
+  local m="$1"
+  [ -z "${WPT_DB_PASSWORD:-}" ] || m="${m//"$WPT_DB_PASSWORD"/<redacted>}"
+  [ -z "${WPT_ADMIN_PASSWORD:-}" ] || m="${m//"$WPT_ADMIN_PASSWORD"/<redacted>}"
+  printf '%s' "$m"
 }
 
 cmd_up() {
@@ -193,6 +256,7 @@ cmd_up() {
   need
 
   exists "$name" && die "stack '$name' already exists (down it first, or use 'seed' to re-run the install)"
+  # (create() claims the name atomically; this early check only saves work.)
   if [ "$(stack_count)" -ge "$MAX_STACKS" ]; then
     die "$MAX_STACKS stacks already exist, the most the wp-test quota holds (stack '$name' not created): run 'wp-test-stack list' and 'down' one"
   fi
@@ -212,7 +276,7 @@ cmd_up() {
     WPT_DB_MEDIUM=Memory
     WPT_DB_SIZE=256Mi
   else
-    WPT_HOST="$name.$(domain)"
+    WPT_HOST="wp-$name.$(domain)"
   fi
   if [ -n "$pull_secret" ]; then
     WPT_PULL_SECRETS="$(jq -cn --arg n "$pull_secret" '[{name: $n}]')"
@@ -236,18 +300,19 @@ cmd_up() {
 
   if [ "$mode" = test-db ]; then
     echo "database ready, in memory. Reach it with a port-forward (docs/wp-test.md):"
-    echo "  kubectl -n $NS port-forward svc/$name-db 3306:3306   (database and user: wordpress; password: wp-test-stack creds $name)"
+    echo "  kubectl -n $NS port-forward svc/$name-db 3306:3306   (database and user: wordpress)"
+    echo "  password, without printing it: wp-test-stack with-creds $name -- <command using \$WP_TEST_DB_PASSWORD>"
     return 0
   fi
   [ -z "$plugin" ] || cmd_cp "$name" "$plugin" "$slug"
   if [ "$do_seed" = 1 ]; then
-    seed_stack "$name" "$slug" "$theme" "$seed_script"
+    seed_stack "$name" "$slug" "$theme" "$seed_script" 0
   fi
-  echo "ready: https://$WPT_HOST (expires in $ttl; admin user 'admin', password: wp-test-stack creds $name)"
+  echo "ready: https://$WPT_HOST (expires in $ttl; admin user 'admin', password in \$WP_TEST_ADMIN_PASSWORD under: wp-test-stack with-creds $name -- CMD)"
 }
 
 seed_stack() {
-  local n="$1" slug="$2" theme="$3" seed_script="$4"
+  local n="$1" slug="$2" theme="$3" seed_script="$4" force="${5:-0}"
   local host
   host="$(anchor_field "$n" '.metadata.annotations["wp-test/host"]')"
   # wp-cli runs in the sidecar as the web user; the admin password stays in its environment, off the command line.
@@ -263,10 +328,27 @@ seed_stack() {
   [ -z "$theme" ] || cmd_wp "$n" theme activate "$theme"
   [ -z "$slug" ] || cmd_wp "$n" plugin activate "$slug"
   if [ -n "$seed_script" ]; then
-    case "$seed_script" in
-      *.php) cmd_wp "$n" eval-file "wp-content/plugins/$slug/$seed_script" ;;
-      *) k exec "deploy/$n-wordpress" -c wpcli -- sh "/var/www/html/wp-content/plugins/$slug/$seed_script" ;;
-    esac
+    # Seed contract: a seed script is applied once per stack for a given content. After it succeeds, the stack
+    # records its SHA-256 in a WordPress option; the same content is skipped on the next `seed` (so a seed that
+    # inserts a post or a user is not duplicated), changed content runs again, and --force runs it regardless.
+    # A seed that fails part way is not recorded: it runs again, so write seeds that tolerate a partial earlier run.
+    # shellcheck disable=SC2016  # the $-variables are for the shell inside the container
+    k exec "deploy/$n-wordpress" -c wpcli -- sh -c '
+      set -e
+      cd /var/www/html
+      f="$1"
+      [ -f "$f" ] || { echo "seed script $f not found in the stack (use --plugin or cp first)" >&2; exit 1; }
+      key="wp_test_seed_$(sha256sum "$f" | cut -d" " -f1)"
+      if [ "$2" != 1 ] && wp option get "$key" >/dev/null 2>&1; then
+        echo "seed already applied (same content): skipped. Change the script, or pass --force, to run it again."
+        exit 0
+      fi
+      case "$f" in
+        *.php) wp eval-file "$f" ;;
+        *) sh "$f" ;;
+      esac
+      wp option update "$key" 1 >/dev/null
+    ' sh "/var/www/html/wp-content/plugins/$slug/$seed_script" "$force"
   fi
 }
 
@@ -274,12 +356,13 @@ cmd_seed() {
   [ $# -ge 1 ] || usage
   local name="$1"
   shift
-  local slug="" theme="" seed_script=""
+  local slug="" theme="" seed_script="" force=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --slug) slug="${2:?--slug needs a value}"; shift 2 ;;
       --theme) theme="${2:?--theme needs a value}"; shift 2 ;;
       --seed-script) seed_script="${2:?--seed-script needs a path}"; shift 2 ;;
+      --force) force=1; shift ;;
       *) die "unknown option '$1' for seed" ;;
     esac
   done
@@ -292,7 +375,7 @@ cmd_seed() {
   [[ "$seed_script" == "" || "$seed_script" == *.php || "$seed_script" == *.sh ]] || die "--seed-script must end in .php or .sh"
   [ -z "$seed_script" ] || [[ "$seed_script" =~ ^[A-Za-z0-9._/-]+$ && "$seed_script" != *..* && "$seed_script" != /* ]] ||
     die "--seed-script must be a relative path inside the plugin"
-  seed_stack "$name" "$slug" "$theme" "$seed_script"
+  seed_stack "$name" "$slug" "$theme" "$seed_script" "$force"
 }
 
 cmd_cp() {
@@ -356,8 +439,7 @@ cmd_list() {
   printf 'NAME\tMODE\tTIME LEFT\tREADY\n'
   local name mode left ready
   while IFS=$'\t' read -r name mode left; do
-    ready="$(k get pods -l "wp-test/name=$name" -o json | jq -r '
-      [.items[] | all(.status.containerStatuses[]?; .ready)] | if length > 0 and all then "yes" else "no" end')"
+    ready="$(ready_state "$name" "$mode")"
     printf '%s\t%s\t%s\t%s\n' "$name" "$mode" "$left" "$ready"
   done <<<"$rows"
 }
@@ -372,14 +454,22 @@ cmd_url() {
   echo "https://$host"
 }
 
-cmd_creds() {
-  [ $# -eq 1 ] || usage
+# Passwords are never printed by this script. with-creds hands them to a command through its environment:
+#   wp-test-stack with-creds demo -- sh -c 'mysql -h 127.0.0.1 -uwordpress -p"$WP_TEST_DB_PASSWORD" wordpress'
+cmd_with_creds() {
+  [ $# -ge 2 ] || usage
+  local name="$1"
+  shift
+  [ "$1" != -- ] || shift
+  [ $# -ge 1 ] || usage
   need
-  require_stack "$1"
-  printf 'database (user and name: wordpress): %s\n' "$(k get secret "$1-db" -o jsonpath='{.data.password}' | base64 -d)"
-  if k get secret "$1-admin" >/dev/null 2>&1; then
-    printf 'wp-admin (user: admin): %s\n' "$(k get secret "$1-admin" -o jsonpath='{.data.password}' | base64 -d)"
+  require_stack "$name"
+  local db admin=""
+  db="$(k get secret "$name-db" -o jsonpath='{.data.password}' | base64 -d)"
+  if k get secret "$name-admin" >/dev/null 2>&1; then
+    admin="$(k get secret "$name-admin" -o jsonpath='{.data.password}' | base64 -d)"
   fi
+  WP_TEST_DB_PASSWORD="$db" WP_TEST_ADMIN_PASSWORD="$admin" exec "$@"
 }
 
 [ $# -ge 1 ] || usage
@@ -391,7 +481,7 @@ case "$cmd" in
   down) cmd_down "$@" ;;
   list) cmd_list ;;
   url) cmd_url "$@" ;;
-  creds) cmd_creds "$@" ;;
+  with-creds) cmd_with_creds "$@" ;;
   cp) cmd_cp "$@" ;;
   seed) cmd_seed "$@" ;;
   wp) [ $# -ge 2 ] || usage; cmd_wp "$@" ;;

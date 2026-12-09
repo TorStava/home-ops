@@ -6,6 +6,11 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: ${WPT_NAME}-db
+  ownerReferences:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: ${WPT_NAME}-stack
+      uid: ${WPT_UID}
   labels:
     wp-test/name: ${WPT_NAME}
     wp-test/ttl-hours: "${WPT_TTL_HOURS}"
@@ -17,6 +22,11 @@ apiVersion: v1
 kind: Service
 metadata:
   name: ${WPT_NAME}-db
+  ownerReferences:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: ${WPT_NAME}-stack
+      uid: ${WPT_UID}
   labels:
     wp-test/name: ${WPT_NAME}
     wp-test/ttl-hours: "${WPT_TTL_HOURS}"
@@ -33,6 +43,11 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: ${WPT_NAME}-db
+  ownerReferences:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: ${WPT_NAME}-stack
+      uid: ${WPT_UID}
   labels:
     wp-test/name: ${WPT_NAME}
     wp-test/ttl-hours: "${WPT_TTL_HOURS}"
