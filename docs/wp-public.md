@@ -36,18 +36,29 @@ domain filter lists the two names, not the zone, so it cannot touch the apex or 
 creates an apex or MX/SPF/DKIM record, and there is no bucket. Routes themselves are not in Git; the
 allowlist in `scripts/external-routes.allowlist` gets a line only if a route is ever committed.
 
-Before publishing any route, enforce and verify at the public edge a block on `/xmlrpc.php` and a per-IP limit
+Before publishing any route, enforce at the public edge a block on `/xmlrpc.php` and a per-IP limit
 of 10 requests per minute on `/wp-login.php` and `/wp-admin/*`, followed by a 10-minute block. `admin-ajax.php`
 and wp-cron are excluded. Cloudflare enforces them; the platform does not. `scripts/wp-public-edge` holds the
-rule definitions:
+rule definitions. The order matters: `apply` comes before the routes exist, `verify` only after, because it
+probes the live sites:
 
-    export WP_PUBLIC_HOSTS="wptest-a.<zone> wptest-b.<zone>"
+    export WP_PUBLIC_HOSTS="wptest-a.<zone> wptest-b.<zone>"   # exactly these two names, same zone
     scripts/wp-public-edge plan                    # print the two rules
     CLOUDFLARE_ZONE_ID=... CLOUDFLARE_API_TOKEN=... scripts/wp-public-edge apply
+    # publish the routes (tunnel entries, CNAMEs), wait until the sites answer
     scripts/wp-public-edge verify                  # blocks the caller's IP for 10 minutes
 
+`verify` first checks a baseline (`/wp-login.php` answers 200 and `admin-ajax.php` 200 or 400, both through
+Cloudflare), then shows `/xmlrpc.php` blocked (403), the login limit tripping (a Cloudflare 429 within 14
+requests) and `/wp-admin/` limited, and that `admin-ajax.php` still answers as in the baseline. A bare 403, a 404, a
+5xx or a 429 that did not come through Cloudflare counts as a failure, never as rate limiting. If `verify` fails,
+take the sites down (`scale ... --replicas=0` below) and remove the routes until it passes.
+`WP_PUBLIC_HOSTS` is required by every command; empty, missing, extra or mismatched names are refused.
+
 `apply` replaces only the two rules it owns (by `ref`) in the zone's custom-rules and rate-limit phases and keeps
-every other rule. The DNS token cannot edit WAF rules: use a token with Zone WAF edit, kept outside the repo.
+every other rule. It reads each phase first: only an HTTP 404 (no entrypoint yet) is treated as empty. Any other
+read failure, or a failed write, aborts with a message and, for a failed read, without sending the PUT that would
+replace the whole phase. The DNS token cannot edit WAF rules: use a token with Zone WAF edit, kept outside the repo.
 Rate limiting by period and block time depends on the Cloudflare plan: a 60 s period with a 600 s block needs a
 plan that allows it (the free plan allows 10 s only). The rule counts per IP and Cloudflare data centre
 (`ip.src`, `cf.colo.id`), the characteristic every paid plan allows. `apply` fails with an API error if the plan
@@ -67,4 +78,4 @@ external route allowlist and review before deployment.
 After merge, verify the Flux Kustomization is Ready and the namespace has baseline enforcement. From a
 labelled WordPress test pod, use `kubectl exec` to verify DNS and HTTPS to a public address succeed,
 while connections to the API Service, a service in another namespace and a private address time out.
-Verify database connectivity, route admission and the external route. Do not publish a route until `wp-public-edge verify` passes. Test from separate pods for ingress; host-originated checks do not prove isolation.
+Verify database connectivity, route admission and the external route. Run `wp-public-edge verify` once the routes are published; a failure means takedown until it passes. Test from separate pods for ingress; host-originated checks do not prove isolation.
