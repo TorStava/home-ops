@@ -49,49 +49,62 @@ Act first, tidy later. Fastest first:
 1. **Stop serving now, without waiting for a PR:** suspend and scale down by hand, which Flux will not undo while
    suspended:
    `flux suspend kustomization tools-<tool> -n flux-system` then
+   `flux suspend helmrelease <tool> -n tools` then
    `kubectl -n tools scale deployment <tool> --replicas=0`. The name then returns the gateway's error, not the tool.
+   Suspend the HelmRelease too: a tool left with a live HelmRelease could be revived by a later restore.
 2. **If the whole zone must go dark** (every tool, not only one), run this loop. Each tool has its own
    Kustomization, HelmRelease, Deployment and HTTPRoute, so suspending `tools-site` alone leaves every tool
    subdomain serving. Keep `tools-platform` as it is: it holds the NetworkPolicies and admission rules.
 
    ```sh
+   # 0. Record what is running now, so the restore touches only what this procedure brings down.
+   #    Keep the files: they are the restore list.
+   state=~/tools-takedown-state; mkdir -p "$state"
+   kubectl -n flux-system get kustomization -o json \
+     | jq -r '.items[] | select(.spec.targetNamespace=="tools" and .metadata.name!="tools-platform" and (.spec.suspend//false)==false) | .metadata.name' \
+     > "$state/ks.txt"
+   kubectl -n tools get helmrelease -o json \
+     | jq -r '.items[] | select((.spec.suspend//false)==false) | .metadata.name' > "$state/hr.txt"
+   kubectl -n tools get deployment -o json \
+     | jq -r '.items[] | select(.spec.replicas>0) | "\(.metadata.name) \(.spec.replicas)"' > "$state/deploy.txt"
    # 1. Stop the reconcilers first, so nothing recreates what the next steps remove.
-   for ks in $(kubectl -n flux-system get kustomization -o json \
-       | jq -r '.items[] | select(.spec.targetNamespace=="tools" and .metadata.name!="tools-platform") | .metadata.name'); do
-     flux suspend kustomization "$ks" -n flux-system
-   done
-   flux suspend helmrelease --all -n tools
+   while read -r ks; do flux suspend kustomization "$ks" -n flux-system; done < "$state/ks.txt"
+   while read -r hr; do flux suspend helmrelease "$hr" -n tools; done < "$state/hr.txt"
    # 2. Remove the routes (the gateway then answers its no-route response) and stop the pods.
    kubectl -n tools delete httproute --all
-   kubectl -n tools scale deployment --all --replicas=0
+   while read -r d _; do kubectl -n tools scale deployment "$d" --replicas=0; done < "$state/deploy.txt"
    ```
 
    The Kustomization list comes from `spec.targetNamespace`, so a tool added later is covered without edits here.
-   Suspending a Kustomization or HelmRelease sets `spec.suspend`, which git does not own, so the parent
-   `cluster-apps` Kustomization does not undo it. A tool added by a PR merged while the zone is dark would start
-   serving: hold merges to `kubernetes/apps/tools/` until step 3 is done.
+   A tool that was already suspended or scaled to 0 (for example one stopped in step 1 of this runbook, or under
+   investigation) is not in the state files, so the restore leaves it down. Suspending a Kustomization or
+   HelmRelease sets `spec.suspend`, which git does not own, so the parent `cluster-apps` Kustomization does not
+   undo it. A tool added by a PR merged while the zone is dark would start serving: hold merges to
+   `kubernetes/apps/tools/` until step 3 is done.
 
-   **Verify nothing serves:**
+   **Verify nothing serves** (set `domain` to the real tools domain; `example.com` is a placeholder, and the
+   tool name is one of your tools):
 
    ```sh
    kubectl -n tools get httproute                                  # No resources found
    kubectl -n tools get pods                                       # none Running
-   flux get kustomization -n flux-system | grep '^tools-'          # all SUSPENDED True except tools-platform
-   flux get helmrelease -n tools                                   # all SUSPENDED True
-   curl -sS -o /dev/null -w '%{http_code}\n' https://<tool>.example.com/   # the gateway error (404), not 200
+   flux get kustomization -n flux-system | grep '^tools-'          # SUSPENDED True for every tool you brought down
+   flux get helmrelease -n tools                                   # SUSPENDED True for every tool you brought down
+   domain=example.com; tool=mytool
+   curl -sS -o /dev/null -w '%{http_code}\n' "https://$domain/"          # landing page: the gateway error (404)
+   curl -sS -o /dev/null -w '%{http_code}\n' "https://$tool.$domain/"    # a tool: the gateway error (404)
    ```
 
-   Check the landing page and one tool this way. A 404 or a connection error is right; a 200 is not.
+   A 404 or a connection error is right; a 200 is not.
 
-   **Bring it back** (after the incident is closed; skip tools you removed in step 3):
+   **Bring it back** (after the incident is closed). Edit the state files first: delete the line of every tool you
+   removed in step 3 or that is still under investigation. Only what is listed comes back:
 
    ```sh
-   for ks in $(kubectl -n flux-system get kustomization -o json \
-       | jq -r '.items[] | select(.spec.targetNamespace=="tools" and .spec.suspend==true) | .metadata.name'); do
-     flux resume kustomization "$ks" -n flux-system
-   done
-   flux resume helmrelease --all -n tools
-   kubectl -n tools scale deployment --all --replicas=1   # every tool runs one replica
+   state=~/tools-takedown-state
+   while read -r ks; do flux resume kustomization "$ks" -n flux-system; done < "$state/ks.txt"
+   while read -r hr; do flux resume helmrelease "$hr" -n tools; done < "$state/hr.txt"
+   while read -r d n; do kubectl -n tools scale deployment "$d" --replicas="$n"; done < "$state/deploy.txt"
    ```
 
    Resuming re-applies each HelmRelease and the chart recreates its HTTPRoute. If a route is still missing after
@@ -102,4 +115,4 @@ Act first, tidy later. Fastest first:
 4. If a credential or personal data was exposed, treat it as an incident: rotate the credential, and note the
    outcome in the PR.
 
-A manual step after merge, if you suspended something: resume the Kustomizations you did not delete.
+A manual step after merge, if you suspended something: resume what the state files list, minus the tools you deleted.
