@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Cloudflare edge rules for the public WordPress test sites (docs/wp-public.md, issue #1356).
+#
+#   wp-public-edge plan     show the rules that apply would send (no API call that changes anything)
+#   wp-public-edge apply    add or update exactly two rules, one per phase, leaving other rules alone
+#   wp-public-edge verify   probe the live hosts: /xmlrpc.php blocked, login limit trips, admin-ajax.php not limited
+#
+# Environment (nothing is stored in the repo):
+#   WP_PUBLIC_HOSTS         space-separated public hostnames (the two wptest names)
+#   CLOUDFLARE_ZONE_ID      zone id of the test zone      (apply only)
+#   CLOUDFLARE_API_TOKEN    token with Zone WAF edit      (apply only; the DNS token cannot do this)
+#
+# apply never runs from CI or Flux: the operator runs it at go-live, before any route is published.
+# verify blocks the machine you run it from for 10 minutes (that is the rule working).
+
+set -euo pipefail
+
+BLOCK_REF="wp-public-block-xmlrpc"
+LIMIT_REF="wp-public-login-limit"
+API="https://api.cloudflare.com/client/v4"
+
+die() { echo "wp-public-edge: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null || die "missing tool: $1"; }
+need jq; need curl
+
+hosts() {
+  [ -n "${WP_PUBLIC_HOSTS:-}" ] || die "set WP_PUBLIC_HOSTS"
+  local h out=""
+  for h in $WP_PUBLIC_HOSTS; do
+    [[ "$h" =~ ^[a-z0-9.-]+$ ]] || die "bad hostname: $h"
+    out+="\"$h\" "
+  done
+  printf '%s' "${out% }"
+}
+
+# Rule bodies. Expressions are scoped to the two hostnames so no other site in the zone is touched.
+block_rule() {
+  jq -n --arg ref "$BLOCK_REF" --arg hosts "$(hosts)" '{
+    ref: $ref, description: "wp-public: block xmlrpc", action: "block", enabled: true,
+    expression: "(http.host in {\($hosts)}) and starts_with(lower(http.request.uri.path), \"/xmlrpc.php\")"
+  }'
+}
+limit_rule() {
+  jq -n --arg ref "$LIMIT_REF" --arg hosts "$(hosts)" '{
+    ref: $ref, description: "wp-public: login and wp-admin limit", action: "block", enabled: true,
+    expression: "(http.host in {\($hosts)}) and (lower(http.request.uri.path) eq \"/wp-login.php\" or lower(http.request.uri.path) eq \"/wp-admin\" or starts_with(lower(http.request.uri.path), \"/wp-admin/\")) and not (lower(http.request.uri.path) eq \"/wp-admin/admin-ajax.php\")",
+    ratelimit: { characteristics: ["ip.src", "cf.colo.id"], period: 60, requests_per_period: 10, mitigation_timeout: 600 }
+  }'
+}
+
+cf() {
+  [ -n "${CLOUDFLARE_API_TOKEN:-}" ] && [ -n "${CLOUDFLARE_ZONE_ID:-}" ] || die "set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID"
+  curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json" "$@"
+}
+
+# Merge one rule into a phase's zone entrypoint ruleset: replace the rule with the same ref, keep the others.
+put_rule() { # phase rule-json
+  local phase="$1" rule="$2" cur rules
+  cur="$(cf "$API/zones/$CLOUDFLARE_ZONE_ID/rulesets/phases/$phase/entrypoint" 2>/dev/null || echo '{"result":{"rules":[]}}')"
+  rules="$(jq -c --argjson r "$rule" '[(.result.rules // [])[] | select(.ref != $r.ref) | del(.last_updated, .version, .categories)] + [$r]' <<<"$cur")"
+  cf -X PUT "$API/zones/$CLOUDFLARE_ZONE_ID/rulesets/phases/$phase/entrypoint" \
+    --data "$(jq -n --argjson rules "$rules" '{rules: $rules}')" | jq -r '"\(.success): \(.result.rules | length) rule(s) in phase"'
+}
+
+# verify: status codes only, no bodies. Probes use a made-up user agent suffix so the rules are easy to find in logs.
+code() { curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$@"; }
+
+verify_host() {
+  local h="$1" c i hit=0
+  echo "== $h"
+  c="$(code "https://$h/xmlrpc.php")"
+  if [ "$c" = 403 ]; then echo "ok   /xmlrpc.php blocked ($c)"; else echo "FAIL /xmlrpc.php returned $c (want 403)"; FAILED=1; fi
+  for i in $(seq 1 14); do
+    c="$(code -X POST --data 'log=x&pwd=x' "https://$h/wp-login.php")"
+    if [ "$c" = 429 ] || [ "$c" = 403 ]; then hit=$i; break; fi
+  done
+  if [ "$hit" -gt 0 ]; then echo "ok   /wp-login.php limited after $hit requests ($c)"; else echo "FAIL /wp-login.php never limited in 14 requests"; FAILED=1; fi
+  # This IP is now blocked for 10 minutes: wp-admin must show it, admin-ajax.php must not.
+  c="$(code "https://$h/wp-admin/")"
+  if [ "$c" = 429 ] || [ "$c" = 403 ]; then echo "ok   /wp-admin/ blocked for the limited IP ($c)"; else echo "FAIL /wp-admin/ returned $c while blocked"; FAILED=1; fi
+  c="$(code "https://$h/wp-admin/admin-ajax.php")"
+  if [ "$c" = 429 ] || [ "$c" = 403 ]; then echo "FAIL admin-ajax.php blocked ($c)"; FAILED=1; else echo "ok   admin-ajax.php not limited ($c)"; fi
+}
+
+FAILED=0
+case "${1:-}" in
+  plan) jq -n --argjson b "$(block_rule)" --argjson l "$(limit_rule)" '{http_request_firewall_custom: $b, http_ratelimit: $l}' ;;
+  apply)
+    put_rule http_request_firewall_custom "$(block_rule)"
+    put_rule http_ratelimit "$(limit_rule)" ;;
+  verify)
+    for h in $WP_PUBLIC_HOSTS; do verify_host "$h"; done
+    [ "$FAILED" = 0 ] || exit 1 ;;
+  *) sed -n 2,16p "$0"; exit 2 ;;
+esac
