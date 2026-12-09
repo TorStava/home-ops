@@ -40,7 +40,7 @@ spec:
     - # Manage enforcement here so child Kustomizations only inherit warn and audit from common.
       target:
         kind: Namespace
-        name: (cert-manager|database|default|external-secrets|external-services|home-automation|immich-direct|network|observability|security|self-hosted|volsync-system|wp-test)
+        name: (cert-manager|database|default|external-secrets|external-services|home-automation|immich-direct|network|observability|security|self-hosted|volsync-system|wp-test|tools)
       patch: |-
         - op: add
           path: /metadata/labels/pod-security.kubernetes.io~1enforce
