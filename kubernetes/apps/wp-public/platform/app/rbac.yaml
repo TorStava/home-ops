@@ -4,16 +4,6 @@ metadata:
   name: stack-manager
 automountServiceAccountToken: false
 ---
-# Long-lived token for the ServiceAccount; the operator builds a kubeconfig from it (docs/wp-public.md).
-# The token controller fills in data; nothing secret is in git.
-apiVersion: v1
-kind: Secret
-metadata:
-  name: stack-manager-token
-  annotations:
-    kubernetes.io/service-account.name: stack-manager
-type: kubernetes.io/service-account-token
----
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/rbac.authorization.k8s.io/role_v1.json
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

@@ -9,9 +9,13 @@ remove the namespace and the two cluster-scoped admission policies and bindings 
 The quota permits 4 CPU and 8Gi of container limits, eight pods, six PVCs and 40Gi of storage.
 Containers receive default requests and limits. LoadBalancer and NodePort Services are forbidden.
 The platform stays in `flux-system`, so the shared cluster secret is not copied into the namespace.
-The operator's Role follows `wp-test`; see [its operator instructions](wp-test.md#using-the-stack-manager)
-using namespace `wp-public`. The operator can read all Secrets in this namespace and exec and
-port-forward into its pods. Do not put shared credentials here.
+The operator's Role follows `wp-test`. Issue a short-lived token with `kubectl -n wp-public create token
+stack-manager --duration=1h` and use it in the kubeconfig described in the
+[wp-test operator instructions](wp-test.md#using-the-stack-manager), setting `ns=wp-public` and replacing
+the token assignment with `token=$(kubectl -n "$ns" create token stack-manager --duration=1h)`; renew it
+when it expires. Replace the CA assignment with `ca=$(kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')`. The cluster-admin kubeconfig must contain embedded CA data. Keep the token
+private. No long-lived token Secret is created. The operator can read all Secrets in this namespace and exec
+and port-forward into its pods. Do not put shared credentials here.
 
 Workloads label WordPress pods `app.kubernetes.io/component: wordpress` and database pods
 `app.kubernetes.io/component: database`. DNS is allowed; WordPress can reach database pods on TCP
@@ -25,7 +29,7 @@ from targeting these services. Host traffic, port-forward and service proxy bypa
 
 The default and operator ServiceAccounts disable automatic token mounting, and admission rejects pod
 requests to enable automount or project a token. Operators must not copy credentials into workload
-Secrets or mount the operator token explicitly. Routes to the external gateway also need the repository's
+Secrets or mount operator tokens explicitly. Routes to the external gateway also need the repository's
 external route allowlist and review before deployment.
 
 After merge, verify the Flux Kustomization is Ready and the namespace has baseline enforcement. From a
