@@ -61,7 +61,12 @@ Act first, tidy later. Fastest first:
    ```
 
    `down` first records one line per tool in `~/tools-takedown-state/tools.tsv` (override with `TOOLS_STATE`):
-   tool, Kustomization suspended, HelmRelease suspended, replicas, and an action. It then stops **every** tool,
+   Kustomization, HelmRelease, Deployment, Kustomization suspended, HelmRelease suspended, replicas, and an action.
+   The three names are read from the cluster, never assumed equal (the template names the Kustomization
+   `tools-<tool>` but the HelmRelease and Deployment `<tool>`): a HelmRelease belongs to the Kustomization in its
+   `kustomize.toolkit.fluxcd.io/name` label, a Deployment to the HelmRelease in its `helm.toolkit.fluxcd.io/name`
+   label. A tool with more than one of either makes the script stop before it changes anything. `--hold` takes any
+   of a tool's three names and rejects a name that matches no tool. It then stops **every** tool,
    held or not: it suspends each Kustomization and HelmRelease that is still active, deletes every HTTPRoute, and
    scales every Deployment to 0 (after the suspensions, whatever replicas the snapshot recorded: a tool recorded
    at 0 with an active HelmRelease may have been reconciled back up in between). A tool left with an active reconciler could have its route
@@ -85,8 +90,7 @@ Act first, tidy later. Fastest first:
 
    The tool list comes from `spec.targetNamespace`, so a tool added later is covered without edits. A tool
    added by a PR merged while the zone is dark would start serving: hold merges to `kubernetes/apps/tools/`
-   until step 3 is done. The script assumes each tool's Kustomization, HelmRelease and Deployment share one
-   name (`tools-<tool>`, as in the template).
+   until step 3 is done.
 
    **Verify nothing serves** (set `domain` to the real tools domain; `example.com` is a placeholder, and the
    tool name is one of your tools):
@@ -130,4 +134,5 @@ Act first, tidy later. Fastest first:
 
 A manual step after merge, if you suspended something: run `scripts/tools-takedown up` (it skips the tools you
 removed from the state file or marked `held`). Tests: `python3 -m pytest scripts/tests/test_tools_takedown.py`
-(fixture state, including the mixed cases).
+(fixtures rendered from `kubernetes/apps/tools/_template`, including the mixed cases; they check the end state:
+routes gone, replicas 0, and only what was active before restored).
