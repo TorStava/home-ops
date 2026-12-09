@@ -118,27 +118,46 @@ wp-content` makes it). Fictional data only. The URL inside the fixture is replac
 Each source is an `https://` URL or a local file. A URL is fetched inside the cluster (the platform allows internet
 egress), so a 5 GB fixture does not pass through the operator's machine; a signed URL is kept in a short-lived
 Secret, not in the Job spec or the log. A local file is streamed into the Job with `kubectl exec`: fine for a plugin
-zip, slow for a large fixture. The steps, in order: scale WordPress to 0 and wait for its pods to go; start the Job
-(`kubernetes/templates-wp-public/reset-job.yaml`) that drops and recreates the database, wipes `wp-content`, restores
-both, runs `wp search-replace` to the site URL and installs and activates the plugin zip; scale WordPress back up.
-Each step logs its elapsed time.
+zip, slow for a large fixture. The steps, in order: take the per-site lock; scale WordPress to 0 and wait for its
+pods to go; start the Job (`kubernetes/templates-wp-public/reset-job.yaml`) that empties the database, wipes
+`wp-content`, restores both, runs `wp search-replace` to the site URL and installs and activates the plugin zip;
+scale WordPress back up and release the lock. Each step logs its elapsed time.
 
 - It touches only objects named after the site (`<site>-wordpress`, `<site>-db`, `<site>-html`, `<site>-reset`), so
   the other site keeps serving. Running it again is safe: it drops and wipes before it restores, and a second run
   while one is active is refused.
+- Pinned: the namespace is `wp-public` and the sites are `wptest-a` and `wptest-b`; no variable changes them. The
+  volume (default `<site>-html`, or `WP_PUBLIC_HTML_PVC`) must be named after the site and mounted by the site's own
+  Deployment, and the image must be a `wordpress:cli` one. The Job template repeats the pins inside the pod (namespace,
+  site name, volume prefix, database host), so rendering it by hand cannot point it at another site.
+- One reset per site: the script first creates the ConfigMap `<site>-reset-lock` (`kubectl create` fails if it exists).
+  Only the run that created it (checked by UID and owner id) writes the fixture Secret, scales, and deletes the Secret
+  and the lock at its end; a refused run touches nothing. A Job counts as running until it reports Complete or Failed,
+  so a Job whose pod has not started yet also blocks a new run. After a killed run (no clean exit) the lock stays: check
+  that no Job `<site>-reset` runs, then `kubectl -n wp-public delete configmap <site>-reset-lock`. For CI that renders
+  the template itself, create and delete that ConfigMap around the run.
+- The Job restores as the site's own `wordpress` database user (rights on database `wordpress` only, never root): it
+  drops that user's tables, not the database. A guard also stops the dump at the first statement that leaves the
+  database: `USE`, `CREATE/DROP/ALTER DATABASE`, `SCHEMA`, `USER`, `GRANT`/`REVOKE`, `SET GLOBAL`/`PASSWORD`, client
+  commands (`source`, `\!`), `LOAD`, `SHUTDOWN`, and any table written as `` `db`.`table` ``. Make the dump with
+  `mysqldump --no-tablespaces <database>` (not `--databases`), which has none of these. A value that spans lines and
+  starts a line like one of them is refused too.
+- Only the `wp-content/` subtree of the archive is extracted, into `wp-content/.wpr-stage`, and refused if it holds
+  anything outside `wp-content`, a symlink, hard link or special file. Then the old content is wiped and the staged
+  tree moved in. Ship an archive without links (`tar czf fixture.tgz wp-content`, as above).
 - A failed run leaves WordPress at 0 replicas, so a half-restored site never serves. Read the Job log the script
   prints, fix the cause and run the same command again.
 - The stack objects follow the `wp-test` naming (Deployment `<site>-wordpress`, StatefulSet `<site>-db`, Secret
-  `<site>-db` with key `password` used for the `wordpress` user and root, the site's core files and `wp-config.php` on
+  `<site>-db` with key `password` used for the `wordpress` user (which owns database `wordpress`), the site's core files and `wp-config.php` on
   the volume `<site>-html`); `WP_PUBLIC_HTML_PVC` overrides the volume name. Only `wp-content` is replaced.
-- Other settings: `WP_PUBLIC_RESET_IMAGE`, `WP_PUBLIC_REPLICAS`, `WP_PUBLIC_RESET_TIMEOUT` (default 1800 s).
+- Other settings: `WP_PUBLIC_RESET_IMAGE`, `WP_PUBLIC_HTML_PVC`, `WP_PUBLIC_REPLICAS`, `WP_PUBLIC_RESET_TIMEOUT` (default 1800 s).
   `--print-job` shows the rendered Job without running it.
 - The time is bounded by the fixture download and the volume and database write speed. The five minute budget for a
   5 GB fixture needs roughly 20 MB/s end to end; it was not measured on the cluster, so time the first real reset and
   note the result here.
 
-For CI, either call the script, or scale the Deployment to 0 yourself and render the template as its header shows
-(`envsubst` with the `WPR_*` names, then `kubectl apply`), put the fixture URLs in the Secret `<site>-reset-fixture`
+For CI, either call the script, or take the lock and scale the Deployment to 0 yourself and render the template as its
+header shows (`envsubst` with the `WPR_*` names, then `kubectl apply`), put the fixture URLs in the Secret `<site>-reset-fixture`
 (keys `db`, `content`, `plugin`) and set the `WPR_*_SRC` values to `url`. The Job cannot scale: pods here may not
 mount a token.
 

@@ -3,28 +3,30 @@
 #
 #   wp-public-reset SITE --db SRC --content SRC [--plugin SRC] [--from-url URL] [--print-job]
 #
-#   SITE        wptest-a or wptest-b (WP_PUBLIC_SITES lists the allowed names)
+#   SITE        wptest-a or wptest-b (fixed: no other name is accepted)
 #   --db        database dump, .sql or .sql.gz: an https:// URL, or a local file streamed to the Job
 #   --content   archive (.tar.gz) with a top-level wp-content/ directory: an https:// URL or a local file
 #   --plugin    optional plugin zip to install and activate: an https:// URL or a local file
 #   --from-url  the site URL inside the fixture (default: read from the restored database)
 #   --print-job print the rendered Job (no secrets in it) and stop
 #
-# Steps: scale WordPress to 0, run a Job that drops and recreates the database, wipes wp-content, restores the
-# fixture, search-replaces to the site's URL and installs the plugin, then scale WordPress back up. Only objects
-# named after SITE are touched, so the other site is not. A failed run leaves WordPress scaled to 0 (a half-restored
-# site must not serve); running the command again is safe, every step starts from a clean state.
+# Steps: take the per-site lock (ConfigMap SITE-reset-lock, created atomically; a second run is refused), scale
+# WordPress to 0, run a Job that empties the database, wipes wp-content, restores the fixture, search-replaces to
+# the site's URL and installs the plugin, then scale WordPress back up and release the lock. Only objects named
+# after SITE in namespace wp-public are touched, so the other site is not. A failed run leaves WordPress scaled to 0
+# (a half-restored site must not serve); running the command again is safe, every step starts from a clean state.
 #
 # Environment: WP_PUBLIC_HOSTS (the two public names, as for wp-public-edge; the site's URL comes from it),
-#   WP_PUBLIC_NAMESPACE (wp-public), WP_PUBLIC_RESET_IMAGE (wp-cli image), WP_PUBLIC_REPLICAS (1),
-#   WP_PUBLIC_RESET_TIMEOUT (seconds, 1800). Needs kubectl with a stack-manager kubeconfig, jq and envsubst.
+#   WP_PUBLIC_RESET_IMAGE (a wordpress:cli image), WP_PUBLIC_REPLICAS (1), WP_PUBLIC_RESET_TIMEOUT (seconds, 1800),
+#   WP_PUBLIC_HTML_PVC (a volume named SITE-..., and mounted by the site's Deployment). The namespace is fixed. Needs kubectl with a stack-manager kubeconfig, jq and envsubst.
 # Fixture URLs may carry a signed token: past this script's own arguments they travel in a Secret (built on stdin,
 # values in jq's environment), never in another command line, the Job spec or the log.
 
 set -euo pipefail
 
-NS="${WP_PUBLIC_NAMESPACE:-wp-public}"
-SITES="${WP_PUBLIC_SITES:-wptest-a wptest-b}"
+# Pinned on purpose: no environment variable moves the reset to another namespace or site.
+readonly NS=wp-public
+readonly SITES="wptest-a wptest-b"
 IMAGE="${WP_PUBLIC_RESET_IMAGE:-wordpress:cli-php8.3}"
 REPLICAS="${WP_PUBLIC_REPLICAS:-1}"
 TIMEOUT="${WP_PUBLIC_RESET_TIMEOUT:-1800}"
@@ -73,7 +75,7 @@ case " $SITES " in *" $site "*) ;; *) die "unknown site '$site' (allowed: $SITES
 [ -n "$db" ] && [ -n "$content" ] || die "--db and --content are required"
 [[ "$REPLICAS" =~ ^[0-9]+$ ]] && [ "$REPLICAS" -ge 1 ] || die "WP_PUBLIC_REPLICAS must be a positive number"
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] && [ "$TIMEOUT" -ge 60 ] || die "WP_PUBLIC_RESET_TIMEOUT must be at least 60 seconds"
-[[ "$IMAGE" =~ ^[A-Za-z0-9._/:@-]+$ ]] || die "image names may not contain spaces or quotes"
+[[ "$IMAGE" =~ ^(docker\.io/library/)?wordpress:cli[A-Za-z0-9._-]*$ ]] || die "WP_PUBLIC_RESET_IMAGE must be a wordpress:cli image"
 [[ "$from_url" =~ ^(https?://[A-Za-z0-9._:/-]+)?$ ]] || die "--from-url '$from_url' is not a plain URL"
 db_kind="$(kind_of "$db")"
 content_kind="$(kind_of "$content")"
@@ -88,7 +90,9 @@ done
 [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || die "WP_PUBLIC_HOSTS must list '$site.<zone>' (as for wp-public-edge)"
 to_url="https://$host"
 
-export WPR_SITE="$site" WPR_IMAGE="$IMAGE" WPR_PVC="${WP_PUBLIC_HTML_PVC:-$site-html}"
+pvc="${WP_PUBLIC_HTML_PVC:-$site-html}"
+[[ "$pvc" =~ ^"$site"-[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "volume '$pvc' is not named after $site"
+export WPR_SITE="$site" WPR_IMAGE="$IMAGE" WPR_PVC="$pvc"
 export WPR_DB_SRC="$db_kind" WPR_CONTENT_SRC="$content_kind" WPR_PLUGIN_SRC="$plugin_kind"
 export WPR_FROM_URL="$from_url" WPR_TO_URL="$to_url" WPR_DEADLINE="$TIMEOUT"
 render() { envsubst "$VARS" <"$TEMPLATE"; }
@@ -100,22 +104,48 @@ fi
 
 job="$site-reset"
 secret="$site-reset-fixture"
+lock="$site-reset-lock"
 deploy="$site-wordpress"
 started=$(date +%s)
-secret_made=0
+run_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s-%s-%s' "$$" "$started" "$RANDOM")"
+lock_uid=""
 
+# owns_lock: true while the lock ConfigMap is the one this run created (same UID and owner id).
+owns_lock() {
+  [ -n "$lock_uid" ] || return 1
+  [ "$(k get configmap "$lock" -o json 2>/dev/null | jq -r --arg u "$lock_uid" --arg o "$run_id" \
+    'if .metadata.uid == $u and .data.owner == $o then "yes" else "no" end' 2>/dev/null)" = yes ]
+}
+
+# Release only what this run owns: the fixture Secret and the lock go while the lock is still ours.
 cleanup() {
-  [ "$secret_made" = 0 ] || k delete secret "$secret" --ignore-not-found >/dev/null 2>&1 || true
+  if owns_lock; then
+    k delete secret "$secret" --ignore-not-found >/dev/null 2>&1 || true
+    k delete configmap "$lock" --ignore-not-found >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT
 
 k get deployment "$deploy" >/dev/null 2>&1 || die "no deployment '$deploy' in namespace $NS"
 k get statefulset "$site-db" >/dev/null 2>&1 || die "no statefulset '$site-db' in namespace $NS"
 
-# One reset per site at a time; a finished Job is removed, a running one is refused.
+# The volume must be the one the site's own Deployment mounts.
+[ "$(k get deployment "$deploy" -o json | jq -r --arg c "$pvc" '[.spec.template.spec.volumes[]? | .persistentVolumeClaim.claimName? // empty] | index($c) != null')" = true ] \
+  || die "deployment '$deploy' does not mount volume '$pvc'"
+
+# One reset per site at a time: the claim is a ConfigMap created with `create`, which fails if it exists. Nothing
+# (Secret, scale, Job) is touched before the claim is ours.
+lock_json="$(jq -n --arg n "$lock" --arg o "$run_id" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n}, data: {owner: $o}}' \
+  | k create -f - -o json 2>/dev/null)" || {
+  die "a reset of $site holds the lock (configmap/$lock; kubectl -n $NS logs job/$job). If no reset is running, check the Job is gone, then delete the ConfigMap"
+}
+lock_uid="$(printf '%s' "$lock_json" | jq -r '.metadata.uid // empty')"
+[ -n "$lock_uid" ] || die "could not read the UID of configmap/$lock"
+
+# A Job is finished only when it says so (Complete or Failed); one that has not started a pod yet counts as running.
 if k get job "$job" >/dev/null 2>&1; then
-  if [ "$(k get job "$job" -o json | jq -r '(.status.active // 0) > 0')" = true ]; then
-    die "a reset of $site is already running (kubectl -n $NS logs job/$job)"
+  if [ "$(k get job "$job" -o json | jq -r '[.status.conditions[]? | select(.status == "True" and (.type == "Complete" or .type == "Failed"))] | length > 0')" != true ]; then
+    die "the Job $job of an earlier reset has not finished (kubectl -n $NS logs job/$job); wait for it or delete it"
   fi
   k delete job "$job" --wait=true >/dev/null
 fi
@@ -126,7 +156,6 @@ secret_json="$(SECRET_NAME="$secret" S_DB="$(url_of "$db_kind" "$db")" S_CONTENT
   S_PLUGIN="$(url_of "$plugin_kind" "$plugin")" jq -n '
   {apiVersion: "v1", kind: "Secret", metadata: {name: env.SECRET_NAME}, type: "Opaque",
    stringData: ({db: env.S_DB, content: env.S_CONTENT, plugin: env.S_PLUGIN} | with_entries(select(.value != "")))}')"
-secret_made=1
 printf '%s' "$secret_json" | k apply -f - >/dev/null
 unset secret_json
 

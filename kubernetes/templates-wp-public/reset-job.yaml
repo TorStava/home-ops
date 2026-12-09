@@ -5,15 +5,23 @@
 #   envsubst '${WPR_SITE} ${WPR_IMAGE} ${WPR_PVC} ${WPR_DB_SRC} ${WPR_CONTENT_SRC} ${WPR_PLUGIN_SRC} ${WPR_FROM_URL} ${WPR_TO_URL} ${WPR_DEADLINE}' \
 #     < reset-job.yaml | kubectl -n wp-public apply -f -
 #
-# The Job does only the in-pod part: drop and recreate the database, wipe wp-content, restore both from the
+# The Job does only the in-pod part: empty the site's database, wipe wp-content, restore both from the
 # fixture, search-replace to the site URL, install the plugin zip. Scaling WordPress to 0 before and back up after
 # is the caller's job (the pods may not mount a ServiceAccount token, so the Job cannot do it). Each *_SRC value is
 # `url` (the address is in the Secret <site>-reset-fixture, key db, content or plugin), `upload` (the caller streams
 # the file into the pod, see scripts/wp-public-reset) or empty (plugin only: skip). No Secret value is printed.
+#
+# Bounds that hold for direct use too: the Job is pinned to namespace wp-public, and the pod refuses to run unless
+# WPR_SITE is wptest-a or wptest-b, WPR_PVC starts with "<site>-", and the database host is "<site>-db". The dump
+# runs as the `wordpress` database user (rights on database wordpress only, never root), a guard drops any dump
+# that selects, drops or qualifies another database or touches accounts, and only the wp-content subtree of the
+# archive is extracted (into a staging folder, with links and special files refused). The caller must also hold the
+# per-site lock ConfigMap <site>-reset-lock (the script does) so two resets never overlap.
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: ${WPR_SITE}-reset
+  namespace: wp-public
   labels:
     wp-public/reset: ${WPR_SITE}
 spec:
@@ -47,9 +55,13 @@ spec:
             - { name: PLUGIN_SRC, value: "${WPR_PLUGIN_SRC}" }
             - { name: FROM_URL, value: "${WPR_FROM_URL}" }
             - { name: TO_URL, value: "${WPR_TO_URL}" }
+            - { name: SITE, value: "${WPR_SITE}" }
+            - { name: PVC, value: "${WPR_PVC}" }
+            - name: POD_NS
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
             - { name: DB_HOST, value: "${WPR_SITE}-db" }
-            # The database image sets the root password to the one Secret key; wp-config.php reads the
-            # WORDPRESS_DB_* variables, as in the stack's own pods.
+            # The mysql client runs as the site's own `wordpress` user (rights on database wordpress only), with
+            # the one password in the Secret; wp-config.php reads the WORDPRESS_DB_* variables, as in the stack's pods.
             - name: MYSQL_PWD
               valueFrom: { secretKeyRef: { name: "${WPR_SITE}-db", key: password } }
             - { name: WORDPRESS_DB_HOST, value: "${WPR_SITE}-db" }
@@ -74,33 +86,88 @@ spec:
             - -c
             - |
               set -eu
-              # The stack's database has no TLS and the image's client insists on it by default.
               # A failed download must fail the whole pipe, not just its last command.
               set -o pipefail
               t0=$(date +%s)
               step() { printf '[%ss] %s\n' "$(($(date +%s) - t0))" "$*"; }
+              # Pin the target before any side effect, whatever the caller rendered into this Job.
+              [ "$POD_NS" = wp-public ] || { echo "refusing: namespace is not wp-public" >&2; exit 1; }
+              case "$SITE" in wptest-a | wptest-b) ;; *) echo "refusing: unknown site '$SITE'" >&2; exit 1 ;; esac
+              case "$PVC" in "$SITE"-?*) ;; *) echo "refusing: volume '$PVC' does not belong to $SITE" >&2; exit 1 ;; esac
+              [ "$DB_HOST" = "$SITE-db" ] || { echo "refusing: database host is not $SITE-db" >&2; exit 1; }
+              # wpr:sql-guard begin
+              # sql_guard: the dump on stdin to stdout, or exit 1 at the first statement that leaves the target
+              # database: USE, database/schema/user/server statements, GRANT and friends, client commands, global
+              # settings, a name qualified with another database (`db`.`table`). Versioned comments (/*!50001 ... */)
+              # are unwrapped first. A multi-line string value that starts a line like one of these is refused too
+              # (fail closed). The mysql account is the second wall: it only has rights on database wordpress.
+              sql_guard() {
+                awk '
+                  function bad(why) { printf "sql guard: line %d: %s\n", NR, why > "/dev/stderr"; exit 1 }
+                  {
+                    l = $0
+                    sub(/^[ \t]+/, "", l)
+                    while (match(l, /^\/\*!?[0-9]*[ \t]*/) && substr(l, 1, 3) == "/*!") { l = substr(l, RLENGTH + 1); sub(/^[ \t]+/, "", l) }
+                    l = tolower(l)
+                    if (l ~ /^(\\|!|source[ \t]|system[ \t]|use[ \t]|connect[ \t])/) bad("client command or USE")
+                    if (l ~ /^(drop|create|alter)[ \t]+(or[ \t]+replace[ \t]+)?(database|schema|user|role|server|logfile|tablespace|event)/) bad("database or account statement")
+                    if (l ~ /^(grant|revoke|rename[ \t]+user|set[ \t]+(global|persist|persist_only|password|role|default)|install|uninstall|load[ \t]|shutdown|kill|flush|reset|change[ \t]|import[ \t]|do[ \t]|handler|prepare|execute|call|xa[ \t])/) bad("privileged statement")
+                    if (l ~ /^set[ \t]+@@(global|persist)/) bad("global setting")
+                    if (l ~ /^(insert|replace|lock[ \t]+tables|drop[ \t]+(table|view|trigger|index)|create[ \t]+(table|view|trigger|index|unique)|alter[ \t]+(table|view)|update|delete|truncate|rename[ \t]+table)/ || l ~ /[ \t]references[ \t]/) {
+                      pre = substr(l, 1, 300)
+                      sub(/[ \t]+(values|select|set|where)([ \t(].*)?$/, "", pre)
+                      sub(/[ \t]*\(.*$/, "", pre)
+                      if (l ~ /[ \t]references[ \t]+(`[^`]+`|[a-z0-9_$]+)[ \t]*\./) bad("name qualified with a database")
+                      if (pre ~ /(`[^`]+`|[a-z0-9_$]+)[ \t]*\.[ \t]*(`|[a-z_])/) bad("name qualified with a database")
+                    }
+                    print $0
+                  }'
+              }
+              # wpr:sql-guard end
+              # wpr:stage-check begin
+              # stage_check DIR: refuse a staged content tree with anything but plain files and directories, or one
+              # that holds the staging folder's own name.
+              stage_check() {
+                [ -d "$1/wp-content" ] || { echo "the content archive holds no wp-content/ directory" >&2; return 1; }
+                [ -z "$(find "$1" -mindepth 1 -maxdepth 1 ! -name wp-content | head -n 1)" ] || { echo "the content archive holds entries outside wp-content/" >&2; return 1; }
+                [ -z "$(find "$1" ! -type f ! -type d | head -n 1)" ] || { echo "the content archive holds links or special files" >&2; return 1; }
+                [ -z "$(find "$1" -type f -links +1 | head -n 1)" ] || { echo "the content archive holds hard links" >&2; return 1; }
+                [ -z "$(find "$1/wp-content" -mindepth 1 -maxdepth 1 -name '.wpr-stage*' | head -n 1)" ] || { echo "the content archive uses a reserved name" >&2; return 1; }
+              }
+              # wpr:stage-check end
               download() { if command -v curl >/dev/null 2>&1; then curl -fsS --retry 3 --retry-connrefused "$1"; else wget -qO- "$1"; fi; }
               # fetch SRC URL PIPE: the fixture on stdout, from its URL or from the pipe the caller fills.
               fetch() { if [ "$1" = url ]; then download "$2"; else cat "/scratch/$3"; fi; }
               [ -f /var/www/html/wp-config.php ] || { echo "no wp-config.php in the site volume: seed the stack first" >&2; exit 1; }
               [ -n "$DB_SRC" ] && [ -n "$CONTENT_SRC" ] || { echo "database and content fixtures are required" >&2; exit 1; }
               mkfifo /scratch/db /scratch/content
+              sql() { mysql --skip-ssl -h "$DB_HOST" -u"$WORDPRESS_DB_USER" "$@"; }
               step "waiting for the database"
               i=0
-              until mysqladmin --skip-ssl ping -h "$DB_HOST" -uroot --silent; do
+              until mysqladmin --skip-ssl ping -h "$DB_HOST" -u"$WORDPRESS_DB_USER" --silent; do
                 i=$((i + 1)); [ "$i" -lt 60 ] || { echo "database not reachable" >&2; exit 1; }
                 sleep 2
               done
-              step "dropping and recreating the database"
-              mysql --skip-ssl -h "$DB_HOST" -uroot -e "DROP DATABASE IF EXISTS wordpress; CREATE DATABASE wordpress; GRANT ALL ON wordpress.* TO 'wordpress'@'%';"
+              step "emptying the database"
+              tables="$(sql -N -B "$WORDPRESS_DB_NAME" -e 'SHOW TABLES')"
+              case "$tables" in *'`'*) echo "refusing: a table name holds a backtick" >&2; exit 1 ;; esac
+              if [ -n "$tables" ]; then
+                list="$(printf '%s\n' "$tables" | sed 's/.*/`&`/' | paste -sd, -)"
+                sql "$WORDPRESS_DB_NAME" -e "SET FOREIGN_KEY_CHECKS=0; DROP TABLE IF EXISTS $list"
+              fi
               step "restoring the database"
-              fetch "$DB_SRC" "${DB_URL:-}" db | gzip -dcf | mysql --skip-ssl -h "$DB_HOST" -uroot wordpress
-              step "wiping wp-content"
-              mkdir -p /var/www/html/wp-content
-              find /var/www/html/wp-content -mindepth 1 -delete
+              fetch "$DB_SRC" "${DB_URL:-}" db | gzip -dcf | sql_guard | sql "$WORDPRESS_DB_NAME"
               step "restoring wp-content"
-              fetch "$CONTENT_SRC" "${CONTENT_URL:-}" content | tar -xzf - -C /var/www/html
-              [ -d /var/www/html/wp-content ] || { echo "the content archive holds no wp-content/ directory" >&2; exit 1; }
+              stage=/var/www/html/wp-content/.wpr-stage
+              mkdir -p /var/www/html/wp-content
+              rm -rf "$stage"
+              mkdir "$stage"
+              # Only the wp-content subtree is extracted, into the staging folder, and checked before it is used.
+              fetch "$CONTENT_SRC" "${CONTENT_URL:-}" content | tar -xzf - -C "$stage" wp-content
+              stage_check "$stage"
+              find /var/www/html/wp-content -mindepth 1 -maxdepth 1 ! -name .wpr-stage -exec rm -rf {} +
+              find "$stage/wp-content" -mindepth 1 -maxdepth 1 -exec mv {} /var/www/html/wp-content/ \;
+              rm -rf "$stage"
               step "search-replace to the site URL"
               wpc() { wp --path=/var/www/html --skip-plugins --skip-themes "$@"; }
               from="${FROM_URL:-$(wpc option get siteurl)}"
