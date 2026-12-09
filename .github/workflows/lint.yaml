@@ -1,0 +1,33 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Lint
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '**.yaml'
+      - '**.yml'
+      - 'scripts/**'
+      - 'bootstrap/**'
+      - '.shellcheckrc'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install yamllint
+        run: pipx install yamllint==1.37.1
+      - name: Lint YAML
+        run: git ls-files -z '*.yaml' '*.yml' | xargs -0 -r yamllint -c .yamllint.yaml
+      - name: Lint shell scripts
+        run: git ls-files -z 'scripts/*.sh' 'bootstrap/*.sh' | xargs -0 -r shellcheck
