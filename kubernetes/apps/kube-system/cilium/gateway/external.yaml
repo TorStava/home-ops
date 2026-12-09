@@ -115,3 +115,26 @@ spec:
         certificateRefs:
           - kind: Secret
             name: ${SECRET_DOMAIN_TURVIS/./-}-production-tls
+    # BackupRidge public test sites (wp-public): one listener per exact hostname.
+    - name: https-wptest-a
+      protocol: HTTPS
+      port: 443
+      hostname: "wptest-a.${SECRET_DOMAIN_BRTEST}"
+      allowedRoutes:
+        namespaces:
+          from: All
+      tls:
+        certificateRefs:
+          - kind: Secret
+            name: ${SECRET_DOMAIN_BRTEST/./-}-wptest-production-tls
+    - name: https-wptest-b
+      protocol: HTTPS
+      port: 443
+      hostname: "wptest-b.${SECRET_DOMAIN_BRTEST}"
+      allowedRoutes:
+        namespaces:
+          from: All
+      tls:
+        certificateRefs:
+          - kind: Secret
+            name: ${SECRET_DOMAIN_BRTEST/./-}-wptest-production-tls

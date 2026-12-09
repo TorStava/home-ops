@@ -60,3 +60,17 @@ spec:
     - dnsName: "*.${SECRET_DOMAIN_TOOLS}"
       recordType: CNAME
       targets: ["external.${SECRET_DOMAIN}"]
+---
+# BackupRidge public test sites (wp-public). Exactly these two names: no apex, no mail records.
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: wp-public
+spec:
+  endpoints:
+    - dnsName: "wptest-a.${SECRET_DOMAIN_BRTEST}"
+      recordType: CNAME
+      targets: ["external.${SECRET_DOMAIN}"]
+    - dnsName: "wptest-b.${SECRET_DOMAIN_BRTEST}"
+      recordType: CNAME
+      targets: ["external.${SECRET_DOMAIN}"]
