@@ -4,7 +4,7 @@
 quota, defaults, network policies, admission and the namespace-scoped `stack-manager` account; stack
 workloads and public routes are managed separately. The namespace and platform Kustomization are retained
 when removed from Git, and pruning of the platform objects is disabled. Remove stacks first, then
-remove the namespace and the two cluster-scoped admission policies and bindings manually.
+remove the namespace and these four cluster-scoped admission policies and bindings manually: `wp-public-pod-tokens`, `wp-public-routes-gateway`, `wp-public-no-referencegrants`, and `wp-public-no-cross-namespace-routes`.
 
 The quota permits 4 CPU and 8Gi of container limits, eight pods, six PVCs and 40Gi of storage.
 Containers receive default requests and limits. LoadBalancer and NodePort Services are forbidden.
