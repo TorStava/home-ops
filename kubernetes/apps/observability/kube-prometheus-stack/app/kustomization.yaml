@@ -5,6 +5,7 @@ kind: Kustomization
 resources:
   - ./alertmanagerconfig.yaml
   - ./externalsecret.yaml
+  - ./flux-prometheusrule.yaml
   - ./helmrelease.yaml
   - ./ocirepository.yaml
   - ./cnpg-prometheusrule.yaml

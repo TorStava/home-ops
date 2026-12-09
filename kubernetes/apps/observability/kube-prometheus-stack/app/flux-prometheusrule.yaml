@@ -1,0 +1,18 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: flux-reconciliation
+spec:
+  groups:
+    - name: flux-reconciliation
+      rules:
+        - alert: FluxReconciliationNotReady
+          expr: max by (customresource_kind, object_namespace, name) (flux_resource_ready{status="False"} == 1)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Flux resource has been not ready for 15 minutes
+            runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/flux-alerts.md
+            description: 'Flux {{ $labels.customresource_kind }} {{ $labels.object_namespace }}/{{ $labels.name }} has been not ready for 15 minutes. Inspect its Ready condition and controller logs.'
