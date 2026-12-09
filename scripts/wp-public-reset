@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Reset one public WordPress test site from a fixture (docs/wp-public.md, "Reset a site from a fixture").
+#
+#   wp-public-reset SITE --db SRC --content SRC [--plugin SRC] [--from-url URL] [--print-job]
+#
+#   SITE        wptest-a or wptest-b (WP_PUBLIC_SITES lists the allowed names)
+#   --db        database dump, .sql or .sql.gz: an https:// URL, or a local file streamed to the Job
+#   --content   archive (.tar.gz) with a top-level wp-content/ directory: an https:// URL or a local file
+#   --plugin    optional plugin zip to install and activate: an https:// URL or a local file
+#   --from-url  the site URL inside the fixture (default: read from the restored database)
+#   --print-job print the rendered Job (no secrets in it) and stop
+#
+# Steps: scale WordPress to 0, run a Job that drops and recreates the database, wipes wp-content, restores the
+# fixture, search-replaces to the site's URL and installs the plugin, then scale WordPress back up. Only objects
+# named after SITE are touched, so the other site is not. A failed run leaves WordPress scaled to 0 (a half-restored
+# site must not serve); running the command again is safe, every step starts from a clean state.
+#
+# Environment: WP_PUBLIC_HOSTS (the two public names, as for wp-public-edge; the site's URL comes from it),
+#   WP_PUBLIC_NAMESPACE (wp-public), WP_PUBLIC_RESET_IMAGE (wp-cli image), WP_PUBLIC_REPLICAS (1),
+#   WP_PUBLIC_RESET_TIMEOUT (seconds, 1800). Needs kubectl with a stack-manager kubeconfig, jq and envsubst.
+# Fixture URLs may carry a signed token: past this script's own arguments they travel in a Secret (built on stdin,
+# values in jq's environment), never in another command line, the Job spec or the log.
+
+set -euo pipefail
+
+NS="${WP_PUBLIC_NAMESPACE:-wp-public}"
+SITES="${WP_PUBLIC_SITES:-wptest-a wptest-b}"
+IMAGE="${WP_PUBLIC_RESET_IMAGE:-wordpress:cli-php8.3}"
+REPLICAS="${WP_PUBLIC_REPLICAS:-1}"
+TIMEOUT="${WP_PUBLIC_RESET_TIMEOUT:-1800}"
+TEMPLATE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../kubernetes/templates-wp-public" && pwd)/reset-job.yaml"
+# shellcheck disable=SC2016  # envsubst wants the literal ${...} names
+VARS='${WPR_SITE} ${WPR_IMAGE} ${WPR_PVC} ${WPR_DB_SRC} ${WPR_CONTENT_SRC} ${WPR_PLUGIN_SRC} ${WPR_FROM_URL} ${WPR_TO_URL} ${WPR_DEADLINE}'
+
+die() {
+  printf 'wp-public-reset: %s\n' "$*" >&2
+  exit 1
+}
+usage() {
+  sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  exit "${1:-2}"
+}
+k() { kubectl -n "$NS" "$@"; }
+
+# kind_of VALUE: "url" for https://..., "upload" for an existing local file; anything else is refused.
+kind_of() {
+  case "$1" in
+    https://?*) echo url ;;
+    *://*) die "'${1%%://*}://' is not allowed: use https:// or a local file" ;;
+    *) [ -f "$1" ] || die "fixture '$1' is neither an https:// URL nor a file"; echo upload ;;
+  esac
+}
+
+site=""
+db="" content="" plugin="" from_url="" print_job=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --db) db="${2:?--db needs a value}"; shift 2 ;;
+    --content) content="${2:?--content needs a value}"; shift 2 ;;
+    --plugin) plugin="${2:?--plugin needs a value}"; shift 2 ;;
+    --from-url) from_url="${2:?--from-url needs a value}"; shift 2 ;;
+    --print-job) print_job=1; shift ;;
+    -h | --help) usage 0 ;;
+    -*) die "unknown option '$1'" ;;
+    *) [ -z "$site" ] || die "one site per run"; site="$1"; shift ;;
+  esac
+done
+
+# Validate everything before the first side effect.
+[ -n "$site" ] || usage
+for c in kubectl jq envsubst; do command -v "$c" >/dev/null 2>&1 || die "$c is not installed"; done
+case " $SITES " in *" $site "*) ;; *) die "unknown site '$site' (allowed: $SITES)" ;; esac
+[ -n "$db" ] && [ -n "$content" ] || die "--db and --content are required"
+[[ "$REPLICAS" =~ ^[0-9]+$ ]] && [ "$REPLICAS" -ge 1 ] || die "WP_PUBLIC_REPLICAS must be a positive number"
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] && [ "$TIMEOUT" -ge 60 ] || die "WP_PUBLIC_RESET_TIMEOUT must be at least 60 seconds"
+[[ "$IMAGE" =~ ^[A-Za-z0-9._/:@-]+$ ]] || die "image names may not contain spaces or quotes"
+[[ "$from_url" =~ ^(https?://[A-Za-z0-9._:/-]+)?$ ]] || die "--from-url '$from_url' is not a plain URL"
+db_kind="$(kind_of "$db")"
+content_kind="$(kind_of "$content")"
+plugin_kind=""
+[ -z "$plugin" ] || plugin_kind="$(kind_of "$plugin")"
+
+# The site URL comes from the same host list as wp-public-edge: the name that starts with "<site>.".
+host=""
+for h in ${WP_PUBLIC_HOSTS:-}; do
+  case "$h" in "$site".*) host="$h" ;; esac
+done
+[[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || die "WP_PUBLIC_HOSTS must list '$site.<zone>' (as for wp-public-edge)"
+to_url="https://$host"
+
+export WPR_SITE="$site" WPR_IMAGE="$IMAGE" WPR_PVC="${WP_PUBLIC_HTML_PVC:-$site-html}"
+export WPR_DB_SRC="$db_kind" WPR_CONTENT_SRC="$content_kind" WPR_PLUGIN_SRC="$plugin_kind"
+export WPR_FROM_URL="$from_url" WPR_TO_URL="$to_url" WPR_DEADLINE="$TIMEOUT"
+render() { envsubst "$VARS" <"$TEMPLATE"; }
+
+if [ "$print_job" = 1 ]; then
+  render
+  exit 0
+fi
+
+job="$site-reset"
+secret="$site-reset-fixture"
+deploy="$site-wordpress"
+started=$(date +%s)
+secret_made=0
+
+cleanup() {
+  [ "$secret_made" = 0 ] || k delete secret "$secret" --ignore-not-found >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+k get deployment "$deploy" >/dev/null 2>&1 || die "no deployment '$deploy' in namespace $NS"
+k get statefulset "$site-db" >/dev/null 2>&1 || die "no statefulset '$site-db' in namespace $NS"
+
+# One reset per site at a time; a finished Job is removed, a running one is refused.
+if k get job "$job" >/dev/null 2>&1; then
+  if [ "$(k get job "$job" -o json | jq -r '(.status.active // 0) > 0')" = true ]; then
+    die "a reset of $site is already running (kubectl -n $NS logs job/$job)"
+  fi
+  k delete job "$job" --wait=true >/dev/null
+fi
+
+# Fixture URLs go into a Secret built on stdin, with the values in jq's environment, so no argument list holds them.
+url_of() { [ "$1" = url ] && printf '%s' "$2" || true; }
+secret_json="$(SECRET_NAME="$secret" S_DB="$(url_of "$db_kind" "$db")" S_CONTENT="$(url_of "$content_kind" "$content")" \
+  S_PLUGIN="$(url_of "$plugin_kind" "$plugin")" jq -n '
+  {apiVersion: "v1", kind: "Secret", metadata: {name: env.SECRET_NAME}, type: "Opaque",
+   stringData: ({db: env.S_DB, content: env.S_CONTENT, plugin: env.S_PLUGIN} | with_entries(select(.value != "")))}')"
+secret_made=1
+printf '%s' "$secret_json" | k apply -f - >/dev/null
+unset secret_json
+
+# Scale WordPress down and wait until its pods are gone: the site volume is ReadWriteOnce.
+selector="$(k get deployment "$deploy" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')"
+[ -n "$selector" ] || die "deployment '$deploy' has no selector labels"
+echo "scaling $deploy to 0"
+k scale deployment "$deploy" --replicas=0 >/dev/null
+k wait --for=delete pod -l "$selector" --timeout=120s >/dev/null 2>&1 || true
+[ -z "$(k get pods -l "$selector" -o name)" ] || die "pods of $deploy are still running: not resetting"
+k rollout status statefulset "$site-db" --timeout=170s >/dev/null || die "database $site-db is not ready"
+
+render | k create -f - >/dev/null
+echo "reset job $job started"
+
+# Local fixtures are streamed into the Job's pipes in the order the Job reads them.
+if [ "$db_kind" = upload ] || [ "$content_kind" = upload ] || [ "$plugin_kind" = upload ]; then
+  k wait --for=condition=Ready pod -l "job-name=$job" --timeout=120s >/dev/null || die "the reset pod did not start"
+  pod="$(k get pods -l "job-name=$job" -o jsonpath='{.items[0].metadata.name}')"
+  [ "$db_kind" != upload ] || k exec -i "$pod" -- sh -c 'cat >/scratch/db' <"$db"
+  [ "$content_kind" != upload ] || k exec -i "$pod" -- sh -c 'cat >/scratch/content' <"$content"
+  [ "$plugin_kind" != upload ] || k exec -i "$pod" -- sh -c 'cat >/scratch/plugin.zip.part && mv /scratch/plugin.zip.part /scratch/plugin.zip' <"$plugin"
+fi
+
+# Wait for the Job's verdict.
+state=""
+while [ -z "$state" ]; do
+  state="$(k get job "$job" -o json | jq -r 'if (.status.succeeded // 0) > 0 then "ok" elif (.status.failed // 0) > 0 then "failed" else "" end')"
+  [ -n "$state" ] || [ $(($(date +%s) - started)) -lt "$((TIMEOUT + 60))" ] || state=timeout
+  [ -n "$state" ] || sleep 3
+done
+k logs "job/$job" 2>&1 || true
+if [ "$state" != ok ]; then
+  echo "reset of $site $state: $deploy stays at 0 replicas; fix the cause and run the command again" >&2
+  exit 1
+fi
+
+echo "scaling $deploy to $REPLICAS"
+k scale deployment "$deploy" --replicas="$REPLICAS" >/dev/null
+k rollout status deployment "$deploy" --timeout=170s >/dev/null || die "$deploy did not become ready"
+k delete job "$job" --ignore-not-found --wait=false >/dev/null
+echo "$site reset in $(($(date +%s) - started)) s"

@@ -1,0 +1,130 @@
+---
+# Reset one wp-public site from a fixture (docs/wp-public.md, "Reset a site from a fixture"). Not applied by Flux:
+# scripts/wp-public-reset renders it with envsubst for the WPR_* variables only, and CI can do the same:
+#
+#   envsubst '${WPR_SITE} ${WPR_IMAGE} ${WPR_PVC} ${WPR_DB_SRC} ${WPR_CONTENT_SRC} ${WPR_PLUGIN_SRC} ${WPR_FROM_URL} ${WPR_TO_URL} ${WPR_DEADLINE}' \
+#     < reset-job.yaml | kubectl -n wp-public apply -f -
+#
+# The Job does only the in-pod part: drop and recreate the database, wipe wp-content, restore both from the
+# fixture, search-replace to the site URL, install the plugin zip. Scaling WordPress to 0 before and back up after
+# is the caller's job (the pods may not mount a ServiceAccount token, so the Job cannot do it). Each *_SRC value is
+# `url` (the address is in the Secret <site>-reset-fixture, key db, content or plugin), `upload` (the caller streams
+# the file into the pod, see scripts/wp-public-reset) or empty (plugin only: skip). No Secret value is printed.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${WPR_SITE}-reset
+  labels:
+    wp-public/reset: ${WPR_SITE}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: ${WPR_DEADLINE}
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        wp-public/reset: ${WPR_SITE}
+        # Same component label as WordPress: the policies let it reach the database and the internet, nothing else.
+        app.kubernetes.io/component: wordpress
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 33
+        runAsGroup: 33
+        fsGroup: 33
+      containers:
+        - name: reset
+          image: ${WPR_IMAGE}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - { name: DB_SRC, value: "${WPR_DB_SRC}" }
+            - { name: CONTENT_SRC, value: "${WPR_CONTENT_SRC}" }
+            - { name: PLUGIN_SRC, value: "${WPR_PLUGIN_SRC}" }
+            - { name: FROM_URL, value: "${WPR_FROM_URL}" }
+            - { name: TO_URL, value: "${WPR_TO_URL}" }
+            - { name: DB_HOST, value: "${WPR_SITE}-db" }
+            # The database image sets the root password to the one Secret key; wp-config.php reads the
+            # WORDPRESS_DB_* variables, as in the stack's own pods.
+            - name: MYSQL_PWD
+              valueFrom: { secretKeyRef: { name: "${WPR_SITE}-db", key: password } }
+            - { name: WORDPRESS_DB_HOST, value: "${WPR_SITE}-db" }
+            - { name: WORDPRESS_DB_NAME, value: wordpress }
+            - { name: WORDPRESS_DB_USER, value: wordpress }
+            - name: WORDPRESS_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: "${WPR_SITE}-db", key: password } }
+            - name: DB_URL
+              valueFrom: { secretKeyRef: { name: "${WPR_SITE}-reset-fixture", key: db, optional: true } }
+            - name: CONTENT_URL
+              valueFrom: { secretKeyRef: { name: "${WPR_SITE}-reset-fixture", key: content, optional: true } }
+            - name: PLUGIN_URL
+              valueFrom: { secretKeyRef: { name: "${WPR_SITE}-reset-fixture", key: plugin, optional: true } }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          volumeMounts:
+            - { name: html, mountPath: /var/www/html }
+            - { name: scratch, mountPath: /scratch }
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              # The stack's database has no TLS and the image's client insists on it by default.
+              # A failed download must fail the whole pipe, not just its last command.
+              set -o pipefail
+              t0=$(date +%s)
+              step() { printf '[%ss] %s\n' "$(($(date +%s) - t0))" "$*"; }
+              download() { if command -v curl >/dev/null 2>&1; then curl -fsS --retry 3 --retry-connrefused "$1"; else wget -qO- "$1"; fi; }
+              # fetch SRC URL PIPE: the fixture on stdout, from its URL or from the pipe the caller fills.
+              fetch() { if [ "$1" = url ]; then download "$2"; else cat "/scratch/$3"; fi; }
+              [ -f /var/www/html/wp-config.php ] || { echo "no wp-config.php in the site volume: seed the stack first" >&2; exit 1; }
+              [ -n "$DB_SRC" ] && [ -n "$CONTENT_SRC" ] || { echo "database and content fixtures are required" >&2; exit 1; }
+              mkfifo /scratch/db /scratch/content
+              step "waiting for the database"
+              i=0
+              until mysqladmin --skip-ssl ping -h "$DB_HOST" -uroot --silent; do
+                i=$((i + 1)); [ "$i" -lt 60 ] || { echo "database not reachable" >&2; exit 1; }
+                sleep 2
+              done
+              step "dropping and recreating the database"
+              mysql --skip-ssl -h "$DB_HOST" -uroot -e "DROP DATABASE IF EXISTS wordpress; CREATE DATABASE wordpress; GRANT ALL ON wordpress.* TO 'wordpress'@'%';"
+              step "restoring the database"
+              fetch "$DB_SRC" "${DB_URL:-}" db | gzip -dcf | mysql --skip-ssl -h "$DB_HOST" -uroot wordpress
+              step "wiping wp-content"
+              mkdir -p /var/www/html/wp-content
+              find /var/www/html/wp-content -mindepth 1 -delete
+              step "restoring wp-content"
+              fetch "$CONTENT_SRC" "${CONTENT_URL:-}" content | tar -xzf - -C /var/www/html
+              [ -d /var/www/html/wp-content ] || { echo "the content archive holds no wp-content/ directory" >&2; exit 1; }
+              step "search-replace to the site URL"
+              wpc() { wp --path=/var/www/html --skip-plugins --skip-themes "$@"; }
+              from="${FROM_URL:-$(wpc option get siteurl)}"
+              if [ "$from" != "$TO_URL" ]; then
+                wpc search-replace "$from" "$TO_URL" --all-tables --report-changed-only
+              fi
+              if [ -n "$PLUGIN_SRC" ]; then
+                step "installing the plugin zip"
+                if [ "$PLUGIN_SRC" = url ]; then
+                  download "${PLUGIN_URL:-}" >/scratch/plugin.zip
+                else
+                  i=0
+                  until [ -f /scratch/plugin.zip ]; do
+                    i=$((i + 1)); [ "$i" -lt 300 ] || { echo "no plugin zip uploaded" >&2; exit 1; }
+                    sleep 1
+                  done
+                fi
+                wpc plugin install /scratch/plugin.zip --force --activate
+              fi
+              step "done"
+      volumes:
+        - name: html
+          persistentVolumeClaim:
+            claimName: ${WPR_PVC}
+        - name: scratch
+          emptyDir:
+            sizeLimit: 512Mi
