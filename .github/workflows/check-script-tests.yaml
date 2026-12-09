@@ -9,6 +9,10 @@ on:
       - scripts/**
       - .github/workflows/check-script-tests.yaml
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

@@ -73,15 +73,19 @@ def test_valid_blueprint(tmp_path):
 
 @pytest.mark.parametrize(("before", "after", "message"), [
     ("metaapplyblueprint", "other", "first entry must be a metaapplyblueprint"),
+    ("access-groups.yaml", "other.yaml", "first entry must be a metaapplyblueprint"),
     ("oauth2provider", "other", "expected exactly one provider"),
     ("authentik_core.application", "authentik_core.other", "expected exactly one application"),
     ("slug: demo", "slug: other", "application slug must be"),
     ("name, Guests", "name, Unknown", "binding must be to one of"),
+    ("name, Guests", "name, Penpot Agents", "expected exactly one binding to a nested access group, found 0"),
+    ("authentik_core.group", "authentik_core.user", "binding must be to one of"),
     ("policybinding", "other", "expected exactly one binding to a nested access group"),
     ("!KeyOf demo", "demo", "binding target must be"),
     ("signing_key: demo, ", "", "OAuth2 provider must set signing_key"),
     ("grant_types: [authorization_code], ", "", "OAuth2 provider must list grant_types"),
     ("AK_DEMO", "AK_UNKNOWN", "!Env AK_UNKNOWN is not in"),
+    ("!Env AK_DEMO", "!Env [AK_UNKNOWN, default]", "!Env AK_UNKNOWN is not in"),
 ])
 def test_invalid_blueprint(tmp_path, before, after, message):
     result = authentik(tmp_path, BLUEPRINT.replace(before, after), github=True)
@@ -89,8 +93,28 @@ def test_invalid_blueprint(tmp_path, before, after, message):
     assert any(line.startswith("::error::") and message in line for line in result.stdout.splitlines())
 
 
-def test_blueprint_missing_generator_entry(tmp_path):
-    result = authentik(tmp_path, generator="configMapGenerator: []\n")
+@pytest.mark.parametrize(("group", "expected_count"), [("Penpot Agents", None), ("Operators", 2)])
+def test_second_group_binding(tmp_path, group, expected_count):
+    binding = f"""  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf demo
+      group: !Find [authentik_core.group, [name, {group}]]
+"""
+    result = authentik(tmp_path, BLUEPRINT + binding)
+    assert result.returncode == (1 if expected_count is not None else 0), result.stderr
+    if expected_count is not None:
+        assert f"expected exactly one binding to a nested access group, found {expected_count}" in result.stdout
+    else:
+        assert "0 problem(s)" in result.stdout
+
+
+@pytest.mark.parametrize("generator", [
+    "configMapGenerator: []\n",
+    GENERATOR.replace("/demo.yaml", "/other.yaml"),
+    GENERATOR.replace("authentik-blueprints", "other-generator"),
+])
+def test_blueprint_missing_generator_entry(tmp_path, generator):
+    result = authentik(tmp_path, generator=generator)
     assert result.returncode == 1, result.stderr
     assert "not listed in configMapGenerator" in result.stdout
 
@@ -105,6 +129,7 @@ def test_generator_references_missing_blueprint(tmp_path):
 @pytest.mark.parametrize(("outposts", "message"), [
     (None, "missing, but app files define proxy providers"),
     ("entries: []\n", "proxy providers not listed"),
+    ("providers: [!Find [authentik_core.application, [name, demo]]]\n", "proxy providers not listed"),
     ("providers: [!Find [authentik_providers_proxy.proxyprovider, [name, demo]]]\n", None),
 ])
 def test_proxy_outpost_registration(tmp_path, outposts, message):
@@ -136,15 +161,16 @@ ROUTE_ENTRY = "kubernetes/demo.yaml HTTPRoute/demo spec"
 RELEASE_ENTRY = "kubernetes/demo.yaml HelmRelease/demo spec.values.route.app"
 
 
-def routes(root, manifests, allowlist):
-    write(root, "kubernetes/demo.yaml", manifests)
+def routes(root, manifests, allowlist, *, filename="demo.yaml"):
+    write(root, Path("kubernetes") / filename, manifests)
     write(root, "scripts/external-routes.allowlist", allowlist)
     return run_check(root, "check-external-routes.py")
 
 
 def test_allowlisted_route_and_helmrelease(tmp_path):
     manifests = ROUTE + "---\n" + RELEASE + "---\nvalue: !Env DEMO\n"
-    allowlist = f"# Public test routes\n{ROUTE_ENTRY}  # direct route\n{RELEASE_ENTRY}\n"
+    spaced_entry = ROUTE_ENTRY.replace(" ", "  ")
+    allowlist = f"# Public test routes\n{spaced_entry}  # direct route\n{RELEASE_ENTRY}\n"
     result = routes(tmp_path, manifests, allowlist)
     assert result.returncode == 0, result.stderr
     assert "ok: 2 external routes" in result.stdout
@@ -155,6 +181,12 @@ def test_unlisted_external_route(tmp_path, manifest, entry):
     result = routes(tmp_path, manifest, "")
     assert result.returncode == 1, result.stderr
     assert f"not allow-listed: {entry}" in result.stdout
+
+
+def test_unlisted_external_route_in_yml_file(tmp_path):
+    result = routes(tmp_path, ROUTE, "", filename="demo.yml")
+    assert result.returncode == 1, result.stderr
+    assert "not allow-listed: kubernetes/demo.yml HTTPRoute/demo spec" in result.stdout
 
 
 def test_stale_allowlist_entry(tmp_path):
