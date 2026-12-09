@@ -31,3 +31,5 @@ secret.yaml
 /NOTES.md
 /docs/*
 !/docs/adr/
+!/docs/tools-hosting.md
+!/docs/design.md

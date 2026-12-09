@@ -56,3 +56,29 @@ def test_duplicate_host_fails(tmp_path):
     e = "{name: A, host: a, description: d, icon: x}"
     setup(tmp_path, f"tools:\n  - {e}\n  - {e}\n")
     assert run(tmp_path).returncode == 1
+
+
+TWO = "tools:\n  - {name: One, host: one, description: First <b>, icon: A}\n  - {name: Two, host: two-x, description: Second, icon: B}\n"
+
+
+def test_landing_lists_tools(tmp_path):
+    setup(tmp_path, TWO)
+    assert run(tmp_path).returncode == 0
+    page = (tmp_path / OUT / "index.html").read_text()
+    assert "https://one.${SECRET_DOMAIN_TOOLS}/" in page and "https://two-x.${SECRET_DOMAIN_TOOLS}/" in page
+    assert "First &lt;b&gt;" in page and "<h2>Two</h2>" in page
+    assert "No tools are published yet" not in page
+
+
+def test_empty_list_shows_empty_state_on_both_pages(tmp_path):
+    setup(tmp_path, "tools: []\n")
+    assert run(tmp_path).returncode == 0
+    for name in ("index.html", "tools.html"):
+        assert "No tools are published yet" in (tmp_path / OUT / name).read_text()
+
+
+def test_not_found_page_links_home(tmp_path):
+    setup(tmp_path, TWO)
+    run(tmp_path)
+    page = (tmp_path / OUT / "404.html").read_text()
+    assert "<title>Page not found</title>" in page and 'href="/"' in page

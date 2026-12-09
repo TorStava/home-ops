@@ -3,7 +3,7 @@
 
 Writes index.html (landing, zone apex), tools.html (one card per tool) and style.css into
 kubernetes/apps/tools/site/app/site/, which a configMapGenerator mounts into an nginx pod
-(docs/tools-hosting.md). Links use the Flux variable ${SECRET_DOMAIN_TOOLS}, so no domain is in git;
+(docs/tools-hosting.md, docs/design.md). Links use the Flux variable ${SECRET_DOMAIN_TOOLS}, so no domain is in git;
 Flux fills it in when it applies the ConfigMap.
 
   render-tools-site.py           write the pages
@@ -40,9 +40,10 @@ h1 { font-size: 1.75rem; margin: 0 0 .5rem; }
 p { color: var(--muted); margin: 0 0 1.5rem; }
 a { color: var(--accent); }
 a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a.nav { display: inline-block; padding: .4rem 0; }
 .cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); list-style: none; padding: 0; margin: 0; }
 .card { display: block; height: 100%; padding: 1rem 1.1rem; background: var(--card); border: 1px solid var(--line); border-radius: .6rem; color: inherit; text-decoration: none; }
-.card:hover, .card:focus-visible { border-color: var(--accent); }
+.card:hover { border-color: var(--accent); }
 .card .icon { font-size: 1.5rem; line-height: 1; }
 .card h2 { font-size: 1.05rem; margin: .5rem 0 .25rem; }
 .card p { margin: 0; font-size: .95rem; }
@@ -94,18 +95,17 @@ def render(tools: list[dict]) -> dict[str, str]:
         )
         listing = f'<ul class="cards">\n{cards}</ul>\n'
     else:
-        listing = '<p class="empty">No tools yet.</p>\n'
+        listing = '<p class="empty">No tools are published yet. Check back soon.</p>\n'
     return {
         "index.html": page(
             "Tools",
-            "<h1>Tools</h1>\n<p>Small one-page web tools, each on its own address.</p>\n"
-            '<p><a href="/tools.html">See all tools</a></p>\n',
+            "<h1>Tools</h1>\n<p>Small one-page web tools, each on its own address.</p>\n" + listing,
         ),
         "tools.html": page(
             "All tools",
-            '<h1>All tools</h1>\n<p><a href="/">Back</a></p>\n' + listing,
+            '<h1>All tools</h1>\n<p><a class="nav" href="/">Back to the start page</a></p>\n' + listing,
         ),
-        "404.html": page("Not found", '<h1>Not found</h1>\n<p><a href="/tools.html">See all tools</a></p>\n'),
+        "404.html": page("Page not found", '<h1>Page not found</h1>\n<p>This address does not exist here.</p>\n<p><a class="nav" href="/">Go to the start page</a></p>\n'),
         "style.css": STYLE,
     }
 
