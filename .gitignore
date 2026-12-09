@@ -31,3 +31,4 @@ secret.yaml
 /NOTES.md
 /docs/*
 !/docs/adr/
+!/docs/cert-expiry.md
