@@ -3,8 +3,11 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "wp-public-reset"
 HOSTS = "wptest-a.example.com wptest-b.example.com"
@@ -24,7 +27,42 @@ lockfile = os.path.join(state, "lock.json")
 fail = os.environ.get("FAKE_JOB_STATE", "ok")
 def load_lock():
     return json.load(open(lockfile)) if os.path.exists(lockfile) else None
-if verb == "create" and a[:2] == ["create", "-f"] and '"ConfigMap"' in stdin:
+secretfile = os.path.join(state, "secret.json")
+def kind_of(text):
+    try:
+        return json.loads(text).get("kind")
+    except ValueError:
+        return None
+if verb == "create" and a[:2] == ["create", "-f"] and kind_of(stdin) == "Secret":
+    if os.environ.get("FAKE_SECRET_EXISTS"):
+        # A Secret of that name is there already (not ours): create must fail and leave it alone.
+        open(secretfile, "w").write(json.dumps({"name": "theirs", "uid": "uid-secret-theirs", "data": "theirs"}))
+        sys.stderr.write("AlreadyExists\n")
+        sys.exit(1)
+    if os.environ.get("FAKE_SECRET_FAIL"):
+        sys.stderr.write("Forbidden\n")
+        sys.exit(1)
+    obj = json.loads(stdin)
+    obj["metadata"]["uid"] = "uid-secret-mine"
+    open(secretfile, "w").write(json.dumps({"name": obj["metadata"]["name"], "uid": "uid-secret-mine", "data": "mine"}))
+    if os.environ.get("FAKE_SECRET_SWAP"):
+        # Someone replaces the Secret after this run created it, before cleanup.
+        open(secretfile, "w").write(json.dumps({"name": obj["metadata"]["name"], "uid": "uid-secret-replacement", "data": "replacement"}))
+    print(json.dumps(obj))
+elif verb == "delete" and a[1:2] == ["--raw"]:
+    cur = json.load(open(secretfile)) if os.path.exists(secretfile) else None
+    want = json.loads(stdin).get("preconditions", {}).get("uid")
+    if cur is None:
+        sys.stderr.write("NotFound\n")
+        sys.exit(1)
+    if cur["uid"] != want:
+        sys.stderr.write("Conflict\n")
+        sys.exit(1)
+    os.remove(secretfile)
+elif verb == "delete" and a[1] == "secret":
+    if os.path.exists(secretfile):
+        os.remove(secretfile)
+elif verb == "create" and a[:2] == ["create", "-f"] and '"ConfigMap"' in stdin:
     if os.path.exists(lockfile):
         sys.stderr.write("AlreadyExists\n")
         sys.exit(1)
@@ -135,18 +173,19 @@ def test_order_secret_and_no_url_in_output(tmp_path):
     create = next(i for i, x in enumerate(v) if x.startswith("create -f") and "kind: Job" in calls[i]["stdin"])
     up = next(i for i, x in enumerate(v) if x.startswith("scale deployment") and "--replicas=1" in calls[i]["args"])
     assert down < create < up
-    # The URL is only in the Secret that is applied on stdin; every argument list is free of it.
+    # The URL is only in the Secret that is created on stdin; every argument list is free of it.
     assert all("SUPERSECRET" not in " ".join(c["args"]) for c in calls)
-    assert any("SUPERSECRET" in c["stdin"] for c in calls if c["args"][:1] == ["apply"])
-    assert not any("SUPERSECRET" in c["stdin"] for c in calls if c["args"][:1] == ["create"])
+    assert any("SUPERSECRET" in c["stdin"] for c in calls if secret_create(c))
+    assert not any("SUPERSECRET" in c["stdin"] for c in calls if c["args"][:2] == ["create", "-f"] and not secret_create(c))
+    assert not any(c["args"][:1] == ["apply"] for c in calls)
     # Nothing outside wptest-a is touched, and the Secret is removed at the end.
     assert not any("wptest-b" in " ".join(c["args"]) for c in calls)
-    assert any(c["args"][:2] == ["delete", "secret"] for c in calls)
+    assert any(c["args"][:2] == ["delete", "--raw"] for c in calls)
     # The lock is taken before the Secret, the scale and the Job, and released at the end.
     first = next(i for i, c in enumerate(calls) if c["args"][:2] == ["create", "-f"])
     assert '"ConfigMap"' in calls[first]["stdin"]
     assert first < down
-    assert first < next(i for i, c in enumerate(calls) if c["args"][:1] == ["apply"])
+    assert first < next(i for i, c in enumerate(calls) if secret_create(c))
     assert lock_free(tmp_path)
 
 
@@ -155,7 +194,7 @@ def test_failure_leaves_site_scaled_down(tmp_path):
     assert p.returncode != 0
     assert "stays at 0" in p.stderr
     assert not any("--replicas=1" in c["args"] for c in calls)
-    assert any(c["args"][:2] == ["delete", "secret"] for c in calls)
+    assert any(c["args"][:2] == ["delete", "--raw"] for c in calls)
 
 
 def test_failure_releases_lock(tmp_path):
@@ -208,15 +247,53 @@ def test_second_run_never_deletes_the_secret_it_did_not_make(tmp_path):
     assert not any(c["args"][:1] == ["delete"] for c in calls)
 
 
-def test_secret_is_named_per_run_and_deleted_by_that_name(tmp_path):
+def secret_create(call):
+    return call["args"][:2] == ["create", "-f"] and '"kind": "Secret"' in call["stdin"]
+
+
+def secret_deletes(calls):
+    return [c for c in calls if c["args"][:1] == ["delete"] and ("--raw" in c["args"] or "secret" in c["args"])]
+
+
+def test_secret_is_named_per_run_created_only_and_deleted_by_uid(tmp_path):
     p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL])
     assert p.returncode == 0, p.stderr
-    made = next(c for c in calls if c["args"][:1] == ["apply"])
+    made = next(c for c in calls if secret_create(c))
     name = json.loads(made["stdin"])["metadata"]["name"]
     assert name.startswith("wptest-a-reset-") and name != "wptest-a-reset-fixture"
-    assert ["delete", "secret", name] == next(c["args"][:3] for c in calls if c["args"][:2] == ["delete", "secret"])
+    assert "-o" in made["args"] and "json" in made["args"]
+    (gone,) = secret_deletes(calls)
+    assert gone["args"][:2] == ["delete", "--raw"] and gone["args"][2] == f"/api/v1/namespaces/wp-public/secrets/{name}"
+    assert json.loads(gone["stdin"])["preconditions"] == {"uid": "uid-secret-mine"}
+    assert not (tmp_path / "state" / "secret.json").exists()
     job = next(c for c in calls if c["args"][:2] == ["create", "-f"] and "kind: Job" in c["stdin"])
     assert f'name: "{name}"' in job["stdin"]
+
+
+def test_secret_name_collision_leaves_the_existing_secret_untouched(tmp_path):
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env={"FAKE_SECRET_EXISTS": "1"})
+    assert p.returncode != 0
+    assert "could not create secret" in p.stderr
+    assert secret_deletes(calls) == []
+    assert json.loads((tmp_path / "state" / "secret.json").read_text())["data"] == "theirs"
+    assert not any(c["args"][:1] == ["scale"] for c in calls)  # stopped before WordPress is touched
+    assert lock_free(tmp_path)
+
+
+def test_failed_secret_creation_deletes_nothing(tmp_path):
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env={"FAKE_SECRET_FAIL": "1"})
+    assert p.returncode != 0
+    assert secret_deletes(calls) == []
+    assert lock_free(tmp_path)
+
+
+def test_secret_replaced_before_cleanup_is_left_alone(tmp_path):
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env={"FAKE_SECRET_SWAP": "1"})
+    assert p.returncode == 0, p.stderr
+    (attempt,) = secret_deletes(calls)
+    assert json.loads(attempt["stdin"])["preconditions"] == {"uid": "uid-secret-mine"}
+    # The API refused (precondition on the UID), so the replacement is still there, with its data.
+    assert json.loads((tmp_path / "state" / "secret.json").read_text())["data"] == "replacement"
 
 
 def test_unfinished_job_without_pod_is_refused(tmp_path):
@@ -269,10 +346,31 @@ def snippet(name):
     return "\n".join(out) + "\n"
 
 
-def guard(tmp_path, dump):
+PHP_IMAGE = "wordpress:cli-php8.3"  # the image of the Job; used for php when the host has none
+
+
+def php_path(tmp_path):
+    """PATH with a php: the host's, or a shim that runs the Job image's php through docker."""
+    if shutil.which("php"):
+        return os.environ["PATH"]
+    if not shutil.which("docker"):
+        pytest.skip("needs php or docker")
+    shim = tmp_path / "phpbin" / "php"
+    shim.parent.mkdir(exist_ok=True)
+    shim.write_text(
+        "#!/usr/bin/env python3\nimport os, shlex, sys\n"
+        f"cmd = shlex.join(['docker', 'run', '--rm', '-i', '{PHP_IMAGE}', 'php'] + sys.argv[1:])\n"
+        "os.execvp('sg', ['sg', 'docker', '-c', cmd]) if os.system('docker info >/dev/null 2>&1') else os.execvp('sh', ['sh', '-c', cmd])\n"
+    )
+    shim.chmod(0o755)
+    return f"{shim.parent}:{os.environ['PATH']}"
+
+
+def guard(tmp_path, dump, path=None):
     script = tmp_path / "guard.sh"
     script.write_text(snippet("sql-guard") + "sql_guard\n")
-    return subprocess.run(["sh", str(script)], input=dump, capture_output=True, text=True, cwd=tmp_path)
+    env = {**os.environ, "PATH": path or php_path(tmp_path)}
+    return subprocess.run(["/bin/sh", str(script)], input=dump, capture_output=True, text=True, cwd=tmp_path, env=env, timeout=120)
 
 
 GOOD = """-- MySQL dump
@@ -434,9 +532,9 @@ def test_guard_refuses_statements_hidden_after_other_text(tmp_path):
 
 def test_guard_passes_dumps_with_routines_and_odd_text(tmp_path):
     ok = GOOD + """INSERT INTO `wp_options` VALUES (1,'multi
-line; USE mysql;
-DROP DATABASE x;','it\\'s -- not a comment; /* nor this');
-INSERT INTO `wp_options` VALUES (2,"use mysql; -- x");
+line, use mysql
+and db.table','it\\'s -- not a comment, nor this');
+INSERT INTO `wp_options` VALUES (2,"use mysql, -- x");
 /*!40000 ALTER TABLE `wp_options` DISABLE KEYS */;
 -- USE mysql;
 # DROP DATABASE x;
@@ -452,3 +550,38 @@ INSERT INTO `wp_options` VALUES (3,'ends with a backslash\\\\');
     p = guard(tmp_path, ok)
     assert p.returncode == 0, p.stderr
     assert p.stdout == ok
+
+
+def test_guard_is_conservative_about_statement_words_inside_strings(tmp_path):
+    # The guard does not track quotes: text after a ; that reads as a forbidden statement is refused, in a string too.
+    for text in ["line; USE mysql;", "x; DROP DATABASE x;", "x; GRANT ALL ON a TO b"]:
+        p = guard(tmp_path, GOOD + f"INSERT INTO `wp_options` VALUES (1,'{text}');\n")
+        assert p.returncode == 1, text
+        assert "sql guard" in p.stderr
+        assert p.stdout == ""
+
+
+def test_guard_streams_long_lines_and_blocks_unchanged(tmp_path):
+    row = "INSERT INTO `wp_posts` VALUES " + ",".join(f"({i},'it\\\\'s a post; ok')" for i in range(60000)) + ";\n"
+    assert len(row) > 1_500_000  # longer than a block
+    dump = GOOD + row * 3
+    p = guard(tmp_path, dump)
+    assert p.returncode == 0, p.stderr
+    assert p.stdout == dump
+
+
+def test_guard_refuses_a_bad_statement_in_a_later_block_without_forwarding_it(tmp_path):
+    row = "INSERT INTO `wp_posts` VALUES (1,'" + "x" * 1_000_000 + "');\n"
+    for bad in ["USE mysql;\n", "SELECT 1; USE mysql;\n", "DELIMITER //\n"]:
+        p = guard(tmp_path, GOOD + row * 4 + bad + row)
+        assert p.returncode == 1, bad
+        assert "USE mysql" not in p.stdout and "DELIMITER" not in p.stdout
+        assert "sql guard" in p.stderr
+
+
+def test_guard_fails_loudly_when_php_is_missing(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    p = guard(tmp_path, GOOD, path=str(empty))
+    assert p.returncode != 0
+    assert p.stdout == ""

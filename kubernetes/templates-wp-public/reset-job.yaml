@@ -98,123 +98,91 @@ spec:
               [ "$DB_HOST" = "$SITE-db" ] || { echo "refusing: database host is not $SITE-db" >&2; exit 1; }
               # wpr:target-pin end
               # wpr:sql-guard begin
-              # sql_guard: the dump on stdin to stdout, or exit 1 at the first statement that leaves the target
-              # database. The dump is read as SQL, not as lines: strings, quoted names and comments are parsed
-              # (versioned comments, /*! ... */ and /*M! ... */, are unwrapped and read as code), the stream is cut
-              # at every ; (and at a DELIMITER the dump sets), and each statement is checked from its first word:
-              # USE, database/schema/user/server statements, GRANT and friends, client commands, global settings,
-              # a name qualified with another database (`db`.`table`). A client command at the start of a line,
-              # a backslash outside a string, and an sql_mode that changes string escapes are refused. Lines are
-              # held back until their statement is complete, so a refused statement never reaches mysql, not even
-              # at end of input. The mysql account is the second wall: it only has rights on database wordpress.
-              SQL_GUARD_AWK=$(cat <<'AWK'
-              function bad(why) { printf "sql guard: line %d: %s\n", NR, why > "/dev/stderr"; failed = 1; exit 1 }
-              function check(p,   l, pre) {
-                l = tolower(p)
-                gsub(/[ \t\r\n]+/, " ", l)
-                sub(/^ /, "", l); sub(/ $/, "", l)
-                if (l == "") return
-                if (l ~ /^(use|delimiter|source|system|connect)([^a-z0-9_$]|$)/) bad("client command or USE")
-                if (l ~ /^(drop|create|alter) +(or +replace +)?(database|schema|user|role|server|logfile|tablespace|event)([^a-z0-9_$]|$)/) bad("database or account statement")
-                if (l ~ /^(grant|revoke|rename +user|set +(global|persist|persist_only|password|role|default)|install|uninstall|load|shutdown|kill|flush|reset|change|import|do|handler|prepare|execute|call|xa)([^a-z0-9_$]|$)/) bad("privileged statement")
-                if (l ~ /^set +@@(global|persist)/) bad("global setting")
-                if (index(l, " references ") > 0 && l ~ / references +(`[^`]+`|[a-z0-9_$]+) *\./) bad("name qualified with a database")
-                if (l ~ /^(insert|replace|lock +tables|drop +(table|view|trigger|index)|create +(table|view|trigger|index|unique)|alter +(table|view)|update|delete|truncate|rename +table)([^a-z0-9_$]|$)/) {
-                  pre = substr(l, 1, 300)
-                  sub(/ +(values|select|set|where)( .*)?$/, "", pre)
-                  sub(/ *\(.*$/, "", pre)
-                  if (pre ~ /(`[^`]+`|[a-z0-9_$]+) *\. *(`|[a-z_])/) bad("name qualified with a database")
-                }
-              }
-              BEGIN { state = "code"; ver = 0; delim = ";"; cur = ""; buf = "" }
-              {
-                line = $0
-                if (line ~ /[Bb][Aa][Cc][Kk][Ss][Ll][Aa][Ss][Hh]_[Ee][Ss][Cc]/) bad("sql_mode that changes string escapes")
-                skip = 0
-                if (state == "code") {
-                  t = tolower(line); sub(/^[ \t]+/, "", t)
-                  if (t ~ /^(\\|!)/) bad("client command")
-                  if (t ~ /^(use|source|connect|system|tee|notee|pager|nopager|prompt|edit|exit|quit|charset|resetconnection)([ \t\r;]|$)/) bad("client command or USE")
-                  if (t ~ /^delimiter([ \t\r]|$)/) {
-                    arg = t; sub(/^delimiter[ \t]*/, "", arg); sub(/[ \t\r]+$/, "", arg)
-                    if (arg != ";" && arg != ";;" && arg != "//" && arg != "$$") bad("DELIMITER other than ; ;; // $$")
-                    delim = arg; skip = 1
+              # sql_guard: the dump on stdin to stdout, or exit 1 at the first block that holds a statement leaving the target
+              # database. It is a streaming PHP filter (PCRE, about 100 MB/s; busybox awk, sed and grep manage 6 to 40 MB/s).
+              # The dump is read in blocks of whole lines (about 1 MiB), and a block is written only after it passed, so a
+              # refused statement never reaches mysql, and every failure (a pattern error, a line over 128 MiB, a crashed
+              # php) is a non-zero exit, never a silent short restore. It does not track quotes: a statement start is the
+              # start of the block or what follows a ;, after white space and comments (versioned comments /*! */ and
+              # /*M! */ are looked into). It refuses USE, DROP/CREATE/ALTER of a database, schema, user, role, server or
+              # event, GRANT and REVOKE, global settings, a name qualified with another database (db.table), client
+              # commands at the start of a line, a DELIMITER other than ; and ;;, a backslash that is not a plain string
+              # escape, and an sql_mode that changes escapes. Text in a string that looks like one of these after a ; is
+              # refused too (conservative). The mysql account is the real wall: it only has rights on database wordpress.
+              SQL_GUARD_PHP=$(cat <<'PHP'
+              $S = '(?:\s|--[^\n]*\n|#[^\n]*\n|/\*M?!\d*|\*/|/\*(?![M!])(?>(?:(?!\*/)[\s\S])*)\*/)';
+              $Sp = $S . '+';
+              $Ss = $S . '*';
+              $N = '(?:`[^`]*`|"[^"]*"|[a-z0-9_$]+)';
+              $W = '(?![a-z0-9_$])';
+              $Q = $Ss . '\.';
+              $ins = '(?:(?:low_priority|delayed|high_priority|ignore)' . $Sp . ')*';
+              $st = [
+                "use(?:$Sp$N|`[^`]*`|\"[^\"]*\")$Ss(?:--|#|;|/\\*|\\z)",
+                "(?:drop|create|alter)$Sp(?:or{$Sp}replace$Sp)?(?:database|schema|user|role|server|logfile|tablespace|event)$W",
+                "(?:grant|revoke){$Sp}[^;]*?$Sp(?:on|to|from)$Sp",
+                "rename{$Sp}user$W",
+                "set$Sp(?:global|persist|persist_only|password|role|default)$W",
+                "set{$Sp}@@(?:global|persist)",
+                "(?:install|uninstall)$Sp(?:plugin|component|soname)$W",
+                "load$Sp(?:data|xml|index)$W",
+                "shutdown$Ss(?:;|\\z)",
+                "kill$Sp(?:(?:query|connection)$Sp)?[0-9]",
+                "flush{$Sp}[a-z]",
+                "reset$Sp(?:master|slave|replica|persist|query)$W",
+                "change$Sp(?:master|replication)$W",
+                "import{$Sp}table$W",
+                "do{$Sp}[a-z_]+$Ss\\(",
+                "handler$Sp$N$Sp(?:open|read|close)$W",
+                "prepare$Sp$N{$Sp}from$W",
+                "execute$Sp$N$Ss(?:;|\\z|using$W)",
+                "call$Sp$N$Ss(?:\\(|;|\\z)",
+                "xa$Sp(?:start|begin|end|prepare|commit|rollback|recover)$W",
+                "(?:insert|replace)$Sp$ins(?:into$Sp)?$N$Q",
+                "lock{$Sp}tables?$Sp$N$Q",
+                "(?:drop|alter)$Sp(?:temporary$Sp)?(?:table|view|trigger|index)$Sp(?:if$Sp(?:not$Sp)?exists$Sp)?$N$Q",
+                "create$Sp(?:or{$Sp}replace$Sp)?(?:temporary$Sp)?(?:unique$Sp)?(?:table|view|trigger|index)$Sp(?:if{$Sp}not{$Sp}exists$Sp)?$N$Q",
+                "update$Sp(?:(?:low_priority|ignore)$Sp)*$N$Q",
+                "delete$Sp(?:(?:low_priority|quick|ignore)$Sp)*from$Sp$N$Q",
+                "truncate$Sp(?:table$Sp)?$N$Q",
+                "rename{$Sp}table$Sp$N$Q",
+              ];
+              $cmd = '[ \t]*(?:(?:source|system|connect|tee|notee|pager|nopager|prompt|edit|exit|quit|charset|resetconnection)(?:\s|;|\z)|delimiter[ \t]+(?!;{1,2}[ \t]*(?:\r?\n|\z)))';
+              $first = '~(?:\A|;)' . $Ss . '(?:' . implode('|', $st) . ')|(?:\A|[;\n])' . $cmd . '~i';
+              $refs = '~references' . $Sp . $N . $Ss . '\.' . $Ss . $N . $Ss . '\(~i';
+              $bs = '~\A(?:[^\\\\]++|\\\\[nr0Zb\'"%_\\\\])*+\\\\(?![nr0Zb\'"%_\\\\])~';
+              function refuse($why) { fwrite(STDERR, "sql guard: $why\n"); exit(1); }
+              $parts = []; $len = 0; $need = 1048576; $cap = 134217728;
+              while (true) {
+                $c = fread(STDIN, 65536);
+                if ($c === false) refuse('read failed');
+                $eof = false;
+                if ($c === '') { if (!feof(STDIN)) continue; $eof = true; }
+                else { $parts[] = $c; $len += strlen($c); if ($len < $need) continue; }
+                $b = implode('', $parts);
+                if ($eof) { $blk = $b; $carry = ''; }
+                else {
+                  $p = strrpos($b, "\n");
+                  if ($p === false) {
+                    if ($len > $cap) refuse('a line is longer than 128 MiB');
+                    $parts = [$b]; $need = $len * 2; continue;
                   }
+                  $blk = substr($b, 0, $p + 1); $carry = substr($b, $p + 1);
                 }
-                rest = skip ? "" : line
-                # Fast path for long lines of data: collapse every complete string in one pass. It is used only
-                # when what is left holds no quote, comment, double-quote or backslash marker, so no string
-                # could have been paired with a quote that sat inside a comment or a quoted name.
-                if (!skip && state == "code" && !ver && index(line, "'") > 0) {
-                  x = line; gsub(/'([^'\\]|\\.)*'/, "''", x)
-                  y = x; gsub(/`[^`'"\\]*`/, "", y); gsub(/''/, "", y)
-                  if (y !~ /[`'"#]|\\|\/\*|--/) { gsub(/''/, " 0 ", x); rest = x }
+                if ($blk !== '') {
+                  $r = preg_match($first, $blk);
+                  if ($r === 0 && stripos($blk, 'references') !== false) $r = preg_match($refs, $blk);
+                  if ($r === 0) $r = preg_match($bs, $blk);
+                  if ($r === 0 && stripos($blk, 'backslash_esc') !== false) $r = 1;
+                  if ($r !== 0) refuse($r === 1 ? 'refused a statement that leaves the database' : 'pattern error ' . preg_last_error_msg());
+                  fwrite(STDOUT, $blk);
                 }
-                while (rest != "") {
-                  if (state == "code") {
-                    n = match(rest, /['"`;#\/*$-]|\\/)
-                    if (n == 0) { cur = cur rest; rest = ""; break }
-                    cur = cur substr(rest, 1, n - 1)
-                    c = substr(rest, n, 1); rest = substr(rest, n + 1); nx = substr(rest, 1, 1)
-                    if (c == "'") { cur = cur "''"; state = "sq" }
-                    else if (c == "\"") { dqb = "`"; state = "dq" }
-                    else if (c == "`") { cur = cur "`"; state = "bt" }
-                    else if (c == "\\") bad("backslash outside a string")
-                    else if (c == ";") { check(cur); cur = "" }
-                    else if (c == "#") rest = ""
-                    else if (c == "-") {
-                      if (nx == "-" && (length(rest) == 1 || substr(rest, 2, 1) ~ /[ \t\r]/)) rest = ""; else cur = cur "-"
-                    }
-                    else if (c == "/") {
-                      if (nx == "*") {
-                        rest = substr(rest, 2)
-                        if (ver) bad("comment inside a versioned comment")
-                        if (substr(rest, 1, 1) == "!" || substr(rest, 1, 2) == "M!") {
-                          sub(/^M?!/, "", rest); sub(/^[0-9]*/, "", rest); ver = 1; cur = cur " "
-                        } else { state = "bc"; cur = cur " " }
-                      } else if (nx == "/" && delim == "//") { rest = substr(rest, 2); check(cur); cur = "" }
-                      else cur = cur "/"
-                    }
-                    else if (c == "*") {
-                      if (ver && nx == "/") { ver = 0; rest = substr(rest, 2); cur = cur " " } else cur = cur "*"
-                    }
-                    else if (c == "$") {
-                      if (delim == "$$" && nx == "$") { rest = substr(rest, 2); check(cur); cur = "" } else cur = cur "$"
-                    }
-                  } else if (state == "sq") {
-                    n = match(rest, /'|\\/)
-                    if (n == 0) { rest = ""; break }
-                    if (substr(rest, n, 1) == "\\") rest = substr(rest, n + 2)
-                    else { rest = substr(rest, n + 1); state = "code" }
-                  } else if (state == "dq") {
-                    n = match(rest, /"|\\/)
-                    if (n == 0) { if (length(dqb) < 200) dqb = dqb rest; rest = ""; break }
-                    if (length(dqb) < 200) dqb = dqb substr(rest, 1, n - 1)
-                    if (substr(rest, n, 1) == "\\") rest = substr(rest, n + 2)
-                    else { rest = substr(rest, n + 1); state = "code"; cur = cur dqb "`" }
-                  } else if (state == "bt") {
-                    n = index(rest, "`")
-                    if (n == 0) { cur = cur rest; rest = ""; break }
-                    cur = cur substr(rest, 1, n); rest = substr(rest, n + 1); state = "code"
-                  } else {
-                    n = index(rest, "*/")
-                    if (n == 0) { rest = ""; break }
-                    rest = substr(rest, n + 2); state = "code"; cur = cur " "
-                  }
-                }
-                if (state == "code") cur = cur " "
-                buf = buf line "\n"
-                if ((state == "code" || state == "bc") && !ver && cur ~ /^ *$/) { printf "%s", buf; buf = ""; cur = "" }
+                if ($eof) break;
+                $parts = $carry === '' ? [] : [$carry]; $len = strlen($carry); $need = 1048576;
               }
-              END {
-                if (failed) exit 1
-                if (state == "sq" || state == "dq" || state == "bt" || ver) bad("unterminated string, name or comment")
-                check(cur)
-                printf "%s", buf
-              }
-              AWK
+              PHP
               )
-              sql_guard() { awk "$SQL_GUARD_AWK"; }
+              sql_guard() { php -d memory_limit=512M -r "$SQL_GUARD_PHP"; }
               # wpr:sql-guard end
               # wpr:stage-check begin
               # stage_check DIR: refuse a staged content tree with anything but plain files and directories, or one

@@ -111,7 +111,7 @@ job="$site-reset"
 lock="$site-reset-lock"
 deploy="$site-wordpress"
 lock_uid=""
-secret_made=0
+secret_uid=""
 
 # The lock is a ConfigMap whose data says who holds it: {owner: <run id>, state: held|released}. It is never
 # deleted by this script. Every change (take over, release) is a `replace` of the object as read, so the API server
@@ -133,10 +133,14 @@ acquire_lock() {
   [ -n "$lock_uid" ] || die "could not read the UID of configmap/$lock"
 }
 
-# Release only what this run owns: the Secret it created (named after this run), then the lock, by a replace that
-# the API server refuses if the lock is no longer the object this run took (same UID, same owner, still held).
+# Release only what this run owns: the Secret it created, deleted with a UID precondition (the API server refuses
+# if the name now belongs to another object), then the lock, by a replace that the API server refuses if the lock
+# is no longer the object this run took (same UID, same owner, still held).
 cleanup() {
-  [ "$secret_made" = 0 ] || k delete secret "$secret" --ignore-not-found >/dev/null 2>&1 || true
+  if [ -n "$secret_uid" ]; then
+    printf '{"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"%s"}}' "$secret_uid" \
+      | k delete --raw "/api/v1/namespaces/$NS/secrets/$secret" -f - >/dev/null 2>&1 || true
+  fi
   [ -n "$lock_uid" ] || return 0
   local cur
   cur="$(k get configmap "$lock" -o json 2>/dev/null)" || return 0
@@ -171,9 +175,16 @@ secret_json="$(SECRET_NAME="$secret" S_DB="$(url_of "$db_kind" "$db")" S_CONTENT
   S_PLUGIN="$(url_of "$plugin_kind" "$plugin")" jq -n '
   {apiVersion: "v1", kind: "Secret", metadata: {name: env.SECRET_NAME}, type: "Opaque",
    stringData: ({db: env.S_DB, content: env.S_CONTENT, plugin: env.S_PLUGIN} | with_entries(select(.value != "")))}')"
-secret_made=1
-printf '%s' "$secret_json" | k apply -f - >/dev/null
+# Create only, never apply: an existing Secret of that name is not ours and must stay as it is. The UID is
+# recorded after the API accepted the Secret, so a failed create leaves nothing for cleanup to delete.
+secret_out="$(printf '%s' "$secret_json" | k create -f - -o json)" || die "could not create secret/$secret (it may already exist)"
 unset secret_json
+secret_uid="$(printf '%s' "$secret_out" | jq -r '.metadata.uid // empty')"
+unset secret_out
+if [ -z "$secret_uid" ]; then
+  k delete secret "$secret" >/dev/null 2>&1 || true  # created a moment ago by this run: the name is ours
+  die "could not read the UID of secret/$secret"
+fi
 
 # Scale WordPress down and wait until its pods are gone: the site volume is ReadWriteOnce.
 selector="$(k get deployment "$deploy" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')"

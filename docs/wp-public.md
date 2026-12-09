@@ -137,26 +137,37 @@ scale WordPress back up and release the lock. Each step logs its elapsed time.
   with `data.owner` (a run id) and `data.state: held`. The script never deletes the lock: it releases it by replacing
   the object it read with `state: released`, and the API server refuses that when the UID or resourceVersion has
   moved on, so a lock another run replaced or took is never touched. A released lock is taken over the same way. The
-  fixture Secret is named per run (`<site>-reset-<run id>`) and the run deletes only that Secret, and only if it
-  created it; a refused run (lock held, earlier Job unfinished) writes and deletes nothing. A Job counts as running
+  fixture Secret is named per run (`<site>-reset-<run id>`) and is made with `kubectl create`, which fails if the name
+  exists, so a Secret that is not ours is never updated. The script records the UID of the Secret it created, only
+  after the create succeeded, and deletes it at the end with a UID precondition: a Secret that was replaced meanwhile
+  is left alone, and a failed create deletes nothing. A refused run (lock held, earlier Job unfinished) writes and
+  deletes nothing. A Job counts as running
   until it reports Complete or Failed, so a Job whose pod has not started yet also blocks a new run. After a killed
   run the lock stays `held`: check that no Job `<site>-reset` runs, then
   `kubectl -n wp-public patch configmap <site>-reset-lock --type merge -p '{"data":{"state":"released"}}'` (or delete the
   ConfigMap). For CI that renders the template itself, create the lock, and set `state: released` after the run; name the
   Secret yourself and pass it as `WPR_SECRET`.
 - The Job restores as the site's own `wordpress` database user (rights on database `wordpress` only, never root): it
-  drops that user's tables, not the database. A guard also stops the dump at the first statement that leaves the
-  database: `USE`, `CREATE/DROP/ALTER DATABASE`, `SCHEMA`, `USER`, `GRANT`/`REVOKE`, `SET GLOBAL`/`PASSWORD`, client
-  commands (`source`, `\!`), `LOAD`, `SHUTDOWN`, and any table written as `` `db`.`table` ``. The guard reads the dump
-  as SQL: strings, quoted names and comments are parsed, versioned comments (`/*! ... */`, `/*M! ... */`) are read as
-  code, and every statement is checked from its first word wherever it starts (after a `;`, on the same line, after a
-  comment, after a `DELIMITER ;;` or `//`). A backslash outside a string, a `DELIMITER` other than `;`, `;;`, `//`,
-  `$$`, an `sql_mode` that changes string escapes, and an unterminated string or comment are refused. Lines are held
-  back until their statement is complete, so a refused statement, even a last one without `;`, never reaches mysql.
+  drops that user's tables, not the database. **That account is the real privilege boundary.** The guard is a second
+  line: it stops the dump at the first statement that leaves the database (`USE`, `CREATE/DROP/ALTER DATABASE`,
+  `SCHEMA`, `USER`, `GRANT`/`REVOKE`, `SET GLOBAL`/`PASSWORD`, client commands such as `source` and `\!`, `LOAD`,
+  `SHUTDOWN`, and any table written as `` `db`.`table` ``, including a `DELIMITER` other than `;` or `;;`).
+  It is a streaming PHP/PCRE filter (php is in the `wordpress:cli` Job image): it reads stdin in blocks of at least
+  1 MiB cut at a newline, checks each block, and forwards it only if it passes, so a refused statement never reaches
+  mysql. Statement starts are found after `;`, after a newline for client commands, and after comments, including
+  versioned comments (`/*! ... */`, `/*M! ... */`), which are read as code. It does not track quotes, so it is
+  deliberately conservative: a statement word after a `;` is refused even inside a string (a post that contains
+  `; USE mysql;` stops the restore; re-export without it). A backslash that is not a plain string escape, an
+  `sql_mode` that changes escapes, a line over 128 MiB, a pattern error, a read error or a missing php all fail the
+  Job (`set -o pipefail`).
   Make the dump with `mysqldump --no-tablespaces <database>` (not `--databases`); triggers and routines are fine.
-  Text inside a string never counts, so a post that mentions `USE mysql;` is restored as data. The guard runs in
-  `awk` inside the pod: about 6 MB/s with busybox awk, faster with gawk or mawk (measured on a 120 MB dump of short
-  rows), so a 5 GB dump adds minutes to the restore.
+- Guard speed, measured in `wordpress:cli-php8.3` (busybox 1.37, PHP 8.3, PCRE JIT) on a synthetic 1.15 GB dump of
+  inserts, routines and long text rows: the guard alone runs at about **107 MB/s** (10.8 s), the same with the
+  container limited to one CPU; `cat dump | guard | wc -c` on one CPU runs at about 57 MB/s, because cat and wc
+  share that CPU. For comparison, busybox on the same machine: `awk` about 6 MB/s, `sed` about 50 MB/s, `grep` about
+  30-40 MB/s, and a quote-aware `sed` guard under 2.5 MB/s. No busybox regex tool reaches 100 MB/s, which is why the
+  guard is PHP. The 5 GB fixture is mostly the `wp-content` archive, not the SQL dump, so the guard sees only the
+  dump part; the restore itself (mysql) is the larger cost.
 - Only the `wp-content/` subtree of the archive is extracted, into `wp-content/.wpr-stage`, and refused if it holds
   anything outside `wp-content`, a symlink, hard link or special file. Then the old content is wiped and the staged
   tree moved in. Ship an archive without links (`tar czf fixture.tgz wp-content`, as above).
@@ -168,8 +179,8 @@ scale WordPress back up and release the lock. Each step logs its elapsed time.
 - Other settings: `WP_PUBLIC_RESET_IMAGE`, `WP_PUBLIC_REPLICAS`, `WP_PUBLIC_RESET_TIMEOUT` (default 1800 s).
   `--print-job` shows the rendered Job without running it.
 - The time is bounded by the fixture download and the volume and database write speed. The five minute budget for a
-  5 GB fixture needs roughly 20 MB/s end to end; it was not measured on the cluster, so time the first real reset and
-  note the result here.
+  5 GB fixture needs roughly 20 MB/s end to end; the guard is well above that, but the whole reset was not measured
+  on the cluster, so time the first real reset and note the result here.
 
 For CI, either call the script, or take the lock and scale the Deployment to 0 yourself and render the template as its
 header shows (`envsubst` with the `WPR_*` names, then `kubectl apply`), put the fixture URLs in a Secret of your own name (the `WPR_SECRET` value)
