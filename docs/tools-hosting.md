@@ -61,27 +61,26 @@ Act first, tidy later. Fastest first:
    ```
 
    `down` first records one line per tool in `~/tools-takedown-state/tools.tsv` (override with `TOOLS_STATE`):
-   tool, Kustomization suspended, HelmRelease suspended, replicas, and an action. It then suspends the
-   Kustomization and HelmRelease of each tool with action `down`, deletes every HTTPRoute, and scales those
-   tools to 0. It refuses to run if a state file already exists, so a second run cannot overwrite the record
-   with the already-dark state. Add `--dry-run` to print the commands only.
+   tool, Kustomization suspended, HelmRelease suspended, replicas, and an action. It then stops **every** tool,
+   held or not: it suspends each Kustomization and HelmRelease that is still active, deletes every HTTPRoute, and
+   scales every Deployment that has replicas to 0. A tool left with an active reconciler could have its route
+   recreated, and one left with pods would keep serving, so the zone is dark whatever each tool's prior state.
+   It refuses to run if a state file already exists, so a second run cannot overwrite the record with the
+   already-dark state. Add `--dry-run` to print the commands only.
 
-   The state is kept per tool, not as three lists. A tool is brought down (and later restored) only when it was
-   fully live: Kustomization and HelmRelease active and replicas above 0. Any other tool is `held`, and `down`
-   and `up` never touch it:
+   The prior state is kept per component. `up` restores only what was active before:
 
-   | Before the takedown | Action | After `up` |
+   | Before the takedown | `down` does | After `up` |
    | --- | --- | --- |
-   | live | down | live, at its recorded replica count |
-   | scaled to 0, HelmRelease active | held | still at 0 |
-   | HelmRelease suspended only | held | still suspended |
-   | Kustomization suspended only | held | still suspended |
-   | suspended and scaled to 0 | held | unchanged |
-   | named with `--hold` (under investigation) | held | unchanged |
+   | live | suspends both, scales to 0 | both resumed, recorded replicas |
+   | scaled to 0, HelmRelease active | suspends both | both resumed (the chart sets the replicas, as before) |
+   | HelmRelease suspended only | suspends the Kustomization, scales to 0 | Kustomization resumed, HelmRelease still suspended, recorded replicas |
+   | Kustomization suspended only | suspends the HelmRelease, scales to 0 | HelmRelease resumed, Kustomization still suspended, recorded replicas |
+   | suspended and scaled to 0 | nothing | unchanged |
+   | named with `--hold` (under investigation) | stopped like the rest | nothing: stays down |
 
-   Why a scaled-to-0 tool with an active HelmRelease is held: resuming or force-reconciling its HelmRelease
-   reapplies the chart's replica count and would start it again. A held tool whose HelmRelease is still active
-   may have its route recreated by Flux during the takedown; it has no pods, so the gateway answers an error.
+   `--hold` only decides what `up` does. A held tool is still suspended, unrouted and scaled to 0 during the
+   takedown.
 
    The tool list comes from `spec.targetNamespace`, so a tool added later is covered without edits. A tool
    added by a PR merged while the zone is dark would start serving: hold merges to `kubernetes/apps/tools/`

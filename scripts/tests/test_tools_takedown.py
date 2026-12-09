@@ -48,41 +48,78 @@ def commands(r):
     return [line[2:] for line in r.stdout.splitlines() if line.startswith("+ ")]
 
 
-def test_down_touches_only_live_tools(tmp_path):
+def write_state(tmp_path, fx, *down_args):
+    """Write the state file the way a real down does (down is dry-run here), return its lines."""
+    rec = run(tmp_path, fx, "down", *down_args, "--dry-run").stdout
+    lines = [ln.strip() for ln in rec.splitlines() if ln.startswith("  tools-")]
+    (tmp_path / "state").mkdir(exist_ok=True)
+    (tmp_path / "state" / "tools.tsv").write_text("\n".join(lines) + "\n")
+
+
+def test_down_stops_every_tool_including_held_and_mixed(tmp_path):
+    """The zone goes dark whatever the prior state: no active reconciler and no replicas may remain."""
     fx = fixture(tmp_path, MIXED)
     out = commands(run(tmp_path, fx, "down", "--hold", "tools-held", "--dry-run"))
-    assert "flux suspend kustomization tools-live -n flux-system" in out
-    assert "kubectl -n tools scale deployment tools-live --replicas=0" in out
-    for held in ("zero", "hrsusp", "kssusp", "allsusp", "held"):
-        assert not any(f"tools-{held} " in c + " " for c in out), held
-    assert "kubectl -n tools delete httproute --all" in out
+    for n, (k, h, r) in MIXED.items():
+        assert (f"flux suspend kustomization {n} -n flux-system" in out) == (not k), n
+        assert (f"flux suspend helmrelease {n} -n tools" in out) == (not h), n
+        assert (f"kubectl -n tools scale deployment {n} --replicas=0" in out) == (r > 0), n
+    # the held tool is stopped like the rest
+    assert "flux suspend kustomization tools-held -n flux-system" in out
+    assert "kubectl -n tools scale deployment tools-held --replicas=0" in out
+    # reconcilers are suspended before the routes go, and pods stop after
+    i_route = out.index("kubectl -n tools delete httproute --all")
+    assert max(i for i, c in enumerate(out) if "suspend" in c) < i_route
+    assert min(i for i, c in enumerate(out) if "scale" in c) > i_route
 
 
-def test_up_restores_only_what_down_took(tmp_path):
+def test_mixed_state_leaves_nothing_serving(tmp_path):
+    """Simulate the end state of down's commands over the fixture: every tool has suspended reconcilers, 0 replicas."""
     fx = fixture(tmp_path, MIXED)
-    # Real (non dry-run) down needs flux/kubectl: write the state the way down does, then dry-run up.
-    run(tmp_path, fx, "down", "--hold", "tools-held", "--dry-run")
-    state = tmp_path / "state"
-    rec = run(tmp_path, fx, "down", "--hold", "tools-held", "--dry-run").stdout
-    lines = [ln.strip() for ln in rec.splitlines() if ln.startswith("  tools-")]
-    state.mkdir(exist_ok=True)
-    (state / "tools.tsv").write_text("\n".join(lines) + "\n")
+    out = commands(run(tmp_path, fx, "down", "--hold", "tools-held", "--dry-run"))
+    for n, (k, h, r) in MIXED.items():
+        ks = k or f"flux suspend kustomization {n} -n flux-system" in out
+        hr = h or f"flux suspend helmrelease {n} -n tools" in out
+        rep = 0 if f"kubectl -n tools scale deployment {n} --replicas=0" in out else r
+        assert ks and hr and rep == 0, n
+
+
+def test_up_restores_only_components_active_before(tmp_path):
+    fx = fixture(tmp_path, MIXED)
+    write_state(tmp_path, fx, "--hold", "tools-held")
     out = run(tmp_path, fx, "up", "--dry-run")
     cmds = commands(out)
-    assert "flux resume helmrelease tools-live -n tools" in cmds
-    assert cmds[-1] == "kubectl -n tools scale deployment tools-live --replicas=2"
+    assert sorted(cmds) == sorted([
+        "flux resume kustomization tools-hrsusp -n flux-system",
+        "flux resume kustomization tools-live -n flux-system",
+        "flux resume helmrelease tools-live -n tools",
+        "flux resume helmrelease tools-kssusp -n tools",
+        "flux resume kustomization tools-zero -n flux-system",
+        "flux resume helmrelease tools-zero -n tools",
+        "kubectl -n tools scale deployment tools-hrsusp --replicas=1",
+        "kubectl -n tools scale deployment tools-kssusp --replicas=1",
+        "kubectl -n tools scale deployment tools-live --replicas=2",
+    ])
     # scale comes after every resume, so a reapplied chart default cannot win
     assert max(i for i, c in enumerate(cmds) if "resume" in c) < min(i for i, c in enumerate(cmds) if "scale" in c)
-    for held in ("zero", "hrsusp", "kssusp", "allsusp", "held"):
-        assert not any(f"tools-{held} " in c + " " for c in cmds), held
-        assert f"left down (was down or held before the takedown): tools-{held}" in out.stdout
+    assert not any("tools-held " in c + " " or "tools-allsusp " in c + " " for c in cmds)
+    assert "left down (held): tools-held" in out.stdout
 
 
-def test_zero_replicas_with_active_helmrelease_is_held(tmp_path):
+def test_hold_stays_down_through_up(tmp_path):
+    fx = fixture(tmp_path, {"tools-held": (False, False, 1)})
+    down = commands(run(tmp_path, fx, "down", "--hold", "tools-held", "--dry-run"))
+    assert "flux suspend helmrelease tools-held -n tools" in down
+    assert "kubectl -n tools scale deployment tools-held --replicas=0" in down
+    write_state(tmp_path, fx, "--hold", "tools-held")
+    assert commands(run(tmp_path, fx, "up", "--dry-run")) == []
+
+
+def test_zero_replicas_with_active_helmrelease_is_suspended(tmp_path):
     fx = fixture(tmp_path, {"tools-zero": (False, False, 0)})
     r = run(tmp_path, fx, "down", "--dry-run")
-    assert "tools-zero\tfalse\tfalse\t0\theld" in r.stdout
-    assert "flux suspend" not in r.stdout
+    assert "tools-zero\tfalse\tfalse\t0\tdown" in r.stdout
+    assert "+ flux suspend helmrelease tools-zero -n tools" in r.stdout
     assert "scale" not in r.stdout
 
 
@@ -117,6 +154,6 @@ def test_real_round_trip_with_stub_binaries(tmp_path):
         assert r.returncode == 0, r.stderr
     calls = log.read_text()
     assert "tools-live" in calls and "scale deployment tools-live --replicas=2" in calls
-    for held in ("zero", "hrsusp", "kssusp", "allsusp", "held"):
-        assert f"tools-{held} " not in calls + " ", held
+    assert "tools-allsusp " not in calls + " " and "tools-held " in calls
+    assert "resume helmrelease tools-held" not in calls and "scale deployment tools-held --replicas=1" not in calls
     assert not (tmp_path / "state" / "tools.tsv").exists()

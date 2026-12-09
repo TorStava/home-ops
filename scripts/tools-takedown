@@ -4,10 +4,12 @@
 #   scripts/tools-takedown up [--dry-run]
 # State is one record per tool in $TOOLS_STATE/tools.tsv (default ~/tools-takedown-state):
 #   <tool> <ks-suspended> <hr-suspended> <replicas> <action>
-# action is "down" when the tool was fully live (Kustomization and HelmRelease active, replicas > 0) and is held
-# otherwise: already suspended in part, already scaled to 0, or named with --hold (under investigation). A held
-# tool is never touched by down or up, so it stays down through resume and reconcile. A tool is its
-# Kustomization name; its HelmRelease and Deployment carry the same name (tools-<tool>).
+# down stops every tool: it suspends each reconciler that is active and scales to 0 each Deployment that has
+# replicas, so nothing serves and no route comes back. The record keeps each component's prior state apart.
+# up restores only what was active before: resumes a reconciler that was not suspended, scales back a Deployment
+# that had replicas. action is "held" for a tool named with --hold (under investigation): down stops it like the
+# rest, up leaves it down. Otherwise "down". A tool is its Kustomization name; its HelmRelease and Deployment
+# carry the same name (tools-<tool>).
 # TOOLS_FIXTURE_DIR=<dir with ks.json hr.json deploy.json> reads those instead of the cluster (tests).
 set -euo pipefail
 
@@ -63,7 +65,7 @@ record() {
     | (if $hs | has($n) then $hs[$n] else true end) as $hrs
     | ($rep[$n] // 0) as $r
     | [$n, $kss, $hrs, $r,
-       (if $kss or $hrs or $r == 0 or ($hold | index($n)) then "held" else "down" end)]
+       (if ($hold | index($n)) then "held" else "down" end)]
     | @tsv' | sort
 }
 
@@ -79,15 +81,14 @@ if [ "$cmd" = down ]; then
   echo "state:"
   printf '%s\n' "$rec" | sed 's/^/  /'
   # 1. Stop the reconcilers first, so nothing recreates what the next steps remove.
-  while IFS=$'\t' read -r n _ _ _ action; do
-    [ "$action" = down ] || continue
-    run flux suspend kustomization "$n" -n flux-system
-    run flux suspend helmrelease "$n" -n tools
+  while IFS=$'\t' read -r n kss hrs _ _; do
+    [ "$kss" = true ] || run flux suspend kustomization "$n" -n flux-system
+    [ "$hrs" = true ] || run flux suspend helmrelease "$n" -n tools
   done <<<"$rec"
   # 2. Remove the routes, then stop the pods.
   run kubectl -n tools delete httproute --all
-  while IFS=$'\t' read -r n _ _ _ action; do
-    [ "$action" = down ] || continue
+  while IFS=$'\t' read -r n _ _ r _; do
+    [ "$r" -gt 0 ] || continue
     run kubectl -n tools scale deployment "$n" --replicas=0
   done <<<"$rec"
   exit 0
@@ -95,16 +96,17 @@ fi
 
 [ -s "$tsv" ] || { echo "no state in $tsv: nothing to restore" >&2; exit 1; }
 # Resume, then scale to the recorded count last: a resumed HelmRelease reapplies the chart's replica count.
-while IFS=$'\t' read -r n _ _ _ action; do
+while IFS=$'\t' read -r n kss hrs _ action; do
   [ "$action" = down ] || continue
-  run flux resume kustomization "$n" -n flux-system
-  run flux resume helmrelease "$n" -n tools
+  [ "$kss" = true ] || run flux resume kustomization "$n" -n flux-system
+  [ "$hrs" = true ] || run flux resume helmrelease "$n" -n tools
 done <"$tsv"
 while IFS=$'\t' read -r n _ _ r action; do
   [ "$action" = down ] || continue
+  [ "$r" -gt 0 ] || continue
   run kubectl -n tools scale deployment "$n" --replicas="$r"
 done <"$tsv"
 while IFS=$'\t' read -r n _ _ _ action; do
-  [ "$action" = held ] && echo "left down (was down or held before the takedown): $n"
+  [ "$action" = held ] && echo "left down (held): $n"
 done <"$tsv"
 [ "$dry" = 1 ] || mv "$tsv" "$tsv.restored"
