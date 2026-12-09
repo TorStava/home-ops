@@ -28,8 +28,9 @@ other namespaces that reference these backends and denies ReferenceGrants in thi
 port-forward and service proxy bypass pod policy.
 
 Before publishing any route, enforce and verify at the public edge a block on `/xmlrpc.php` and a per-IP limit
-of 10 requests per minute on `/wp-login.php` and `/wp-admin/*`, followed by a 10-minute block. These edge
-controls are not provided by this platform.
+of 10 requests per minute on `/wp-login.php` and `/wp-admin/*`, followed by a 10-minute block. Exclude
+`admin-ajax.php` and wp-cron. The operator applies and verifies these Cloudflare rules at go-live as specified
+in #1356; this platform does not enforce them.
 
 The default and operator ServiceAccounts disable automatic token mounting, and admission rejects pod
 requests to enable automount or project a token. Operators must not copy credentials into workload
