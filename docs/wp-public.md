@@ -2,7 +2,7 @@
 
 `wp-public` holds two public WordPress test stacks and their databases. Flux manages the namespace,
 quota, defaults, network policies, admission and the namespace-scoped `stack-manager` account; stack
-workloads are managed separately; public routes are disabled. The namespace and platform Kustomization are retained
+workloads and public routes are managed separately. The namespace and platform Kustomization are retained
 when removed from Git, and pruning of the platform objects is disabled. Remove stacks first, then
 remove the namespace and the two cluster-scoped admission policies and bindings manually.
 
@@ -21,11 +21,15 @@ Workloads label WordPress pods `app.kubernetes.io/component: wordpress` and data
 `app.kubernetes.io/component: database`. DNS is allowed; WordPress can reach database pods on TCP
 3306, and pods can reach IPv4 internet addresses excluding private, CGNAT and link-local ranges.
 The current node, pod and service networks fall inside those exclusions. Update the exclusions if
-those networks change; IPv6 egress is not allowed. No gateway ingress is allowed. Route admission rejects
-all HTTPRoutes in this namespace, and the stack-manager cannot create them. Public routes must remain disabled
-until the external-gateway-only boundary, XML-RPC blocking, and the per-IP login and admin limit (10 requests per minute followed by a 10-minute block)
-are enforced and verified at the public edge. Cross-namespace routes require a ReferenceGrant in this
-namespace; the stack manager cannot create one. Host traffic, port-forward and service proxy bypass pod policy.
+those networks change; IPv6 egress is not allowed. WordPress-labelled pods accept TCP 80 from the shared
+Cilium gateway identity, which includes all Cilium gateways. Tor accepted this shared identity for the platform.
+HTTPRoutes in this namespace may attach only to the external gateway HTTPS listener. Admission denies routes in
+other namespaces that reference these backends and denies ReferenceGrants in this namespace. Host traffic,
+port-forward and service proxy bypass pod policy.
+
+Before publishing any route, enforce and verify at the public edge a block on `/xmlrpc.php` and a per-IP limit
+of 10 requests per minute on `/wp-login.php` and `/wp-admin/*`, followed by a 10-minute block. These edge
+controls are not provided by this platform.
 
 The default and operator ServiceAccounts disable automatic token mounting, and admission rejects pod
 requests to enable automount or project a token. Operators must not copy credentials into workload
@@ -35,5 +39,5 @@ external route allowlist and review before deployment.
 After merge, verify the Flux Kustomization is Ready and the namespace has baseline enforcement. From a
 labelled WordPress test pod, use `kubectl exec` to verify DNS and HTTPS to a public address succeed,
 while connections to the API Service, a service in another namespace and a private address time out.
-Verify database connectivity and confirm that route creation is denied. Do not deploy real stacks until
-the edge controls and gateway restriction are implemented and tested. Test from separate pods for ingress; host-originated checks do not prove isolation.
+Verify database connectivity, route admission and the external route. Do not publish a route until the
+edge controls are implemented and tested. Test from separate pods for ingress; host-originated checks do not prove isolation.

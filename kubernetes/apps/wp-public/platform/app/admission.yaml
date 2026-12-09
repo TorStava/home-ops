@@ -37,7 +37,7 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: wp-public-routes-disabled
+  name: wp-public-routes-gateway
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -47,17 +47,84 @@ spec:
         operations: [CREATE, UPDATE]
         resources: [httproutes]
   validations:
-    - expression: "false"
-      message: wp-public routes are disabled until public edge protections are enforced
+    - expression: >-
+        has(object.spec.parentRefs) && size(object.spec.parentRefs) > 0 &&
+        object.spec.parentRefs.all(p, p.name == 'external' && p.?namespace.orValue('') == 'kube-system' &&
+        p.?sectionName.orValue('') == 'https' && p.?group.orValue('gateway.networking.k8s.io') == 'gateway.networking.k8s.io' &&
+        p.?kind.orValue('Gateway') == 'Gateway')
+      message: wp-public routes may attach only to the external gateway https listener
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: wp-public-routes-disabled
+  name: wp-public-routes-gateway
 spec:
-  policyName: wp-public-routes-disabled
+  policyName: wp-public-routes-gateway
   validationActions: [Deny]
   matchResources:
     namespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: wp-public
+---
+# A ReferenceGrant lives beside the backend. Deny grants here, including those made by admins,
+# so a route in another namespace cannot target a wp-public backend.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: wp-public-no-referencegrants
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [gateway.networking.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [referencegrants]
+  validations:
+    - expression: "false"
+      message: ReferenceGrants are forbidden in wp-public
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: wp-public-no-referencegrants
+spec:
+  policyName: wp-public-no-referencegrants
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: wp-public
+---
+# Reject direct cross-namespace backend references as well as denying ReferenceGrants.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: wp-public-no-cross-namespace-routes
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [gateway.networking.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [httproutes]
+  validations:
+    - expression: >-
+        !has(object.spec.rules) || object.spec.rules.all(r,
+        !has(r.backendRefs) || r.backendRefs.all(b, b.?namespace.orValue('') != 'wp-public'))
+      message: routes outside wp-public cannot target wp-public backends
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: wp-public-no-cross-namespace-routes
+spec:
+  policyName: wp-public-no-cross-namespace-routes
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [wp-public]
