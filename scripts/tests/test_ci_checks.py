@@ -207,3 +207,42 @@ def test_unparseable_yaml_naming_external_gateway(tmp_path):
     assert result.returncode == 1, result.stderr
     assert "UNPARSEABLE kubernetes/demo.yaml" in result.stdout
     assert "cannot be parsed and names `external`" in result.stdout
+
+
+def links(root, files):
+    for name, content in files.items():
+        write(root, name, content)
+    return run_check(root, "check-markdown-links.py")
+
+
+def test_markdown_links_resolve(tmp_path):
+    result = links(tmp_path, {
+        "README.md": "[a](docs/a.md#top) [web](https://example.com/x.md) [self](#here) [m](mailto:a@example.com)\n"
+                     "```\n[fenced](missing.md)\n```\nInline `[code](missing.md)` is skipped.\n",
+        "docs/a.md": "[up](../README.md) ![img](<pic one.png>)\n\n[ref]: ../README.md\n",
+        "docs/pic one.png": "",
+        "docs/README.md": "[a](a.md)\n",
+    })
+    assert result.returncode == 0, result.stdout
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("link", ["[x](docs/gone.md)", "![x](gone.png)", "[x]: gone.md", "[x](gone.md#part)"])
+def test_markdown_broken_link(tmp_path, link):
+    result = links(tmp_path, {"README.md": f"intro\n\n{link}\n"})
+    assert result.returncode == 1
+    assert "README.md:3: broken link" in result.stdout
+
+
+def test_markdown_doc_missing_from_index(tmp_path):
+    result = links(tmp_path, {
+        "docs/README.md": "[a](a.md)\n[adr](adr/0001-x.md)\n",
+        "docs/a.md": "# A\n",
+        "docs/b.md": "# B\n",
+        "docs/adr/0001-x.md": "# X\n",
+        "docs/adr/0002-y.md": "# Y\n",
+    })
+    assert result.returncode == 1
+    assert "docs/b.md: not listed in docs/README.md" in result.stdout
+    assert "docs/adr/0002-y.md: not listed in docs/README.md" in result.stdout
+    assert "docs/a.md" not in result.stdout

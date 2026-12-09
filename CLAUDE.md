@@ -22,7 +22,7 @@ A single-node home Kubernetes cluster (Talos Linux, Flux GitOps, Cilium), built 
 
 - Run `flux-local` as CI does: `flux-local test --enable-helm --all-namespaces --path kubernetes/flux/cluster`, and `flux-local diff helmrelease|kustomization` against `main`. `.github/workflows/flux-local.yaml` has the pinned image and the CI-only fixture for `cluster-secrets`: without it, substituted variables are null and chart schema checks fail for unrelated reasons. To reproduce CI, (1) write a `cluster-secrets` Secret manifest with placeholder `stringData` under `kubernetes/components/common/`, and (2) add it to that component's `resources` (CI does both, in the PR and the `main` checkout for the diff). Never commit either. `flux build kustomization --dry-run` skips Secret-based substitution (without `--dry-run` it queries the cluster API); see `.claude/rules/cluster.md`.
 - Green flux-local does not check CRD field types. For a CNPG, Dragonfly or similar custom resource, render with `flux build kustomization … --dry-run` and `kubectl apply --dry-run=server`.
-- `python3 scripts/check-authentik-blueprints.py` and `python3 scripts/check-external-routes.py` (both need PyYAML: `pip install pyyaml`, or the repo's venv) before touching blueprints or routes.
+- `python3 scripts/check-authentik-blueprints.py`, `python3 scripts/check-external-routes.py` and `python3 scripts/check-markdown-links.py` (the first two need PyYAML: `pip install pyyaml`, or the repo's venv) before touching blueprints or routes.
 - Renovate config: `npx --package renovate renovate-config-validator --strict`.
 
 ## Rules
@@ -35,6 +35,7 @@ A single-node home Kubernetes cluster (Talos Linux, Flux GitOps, Cilium), built 
 
 ## Where things are written down
 
+- `docs/README.md`: the index of every operator doc and ADR; add a line for a new doc (CI checks it, and relative Markdown links).
 - `docs/`: `adr/` (decisions), `logs.md` and `logs-backup.md` (logging), `fleet-status-page.md`, `immich-direct.md`, `wp-test.md`, `talos-reboot-investigation.md`.
 - `GLOSSARY.md`: access groups and other terms.
 - `.claude/rules/<area>.md`: one-line lessons per area (cluster, database, taskfiles, observability, authentik, renovate). Claude loads a file when you touch the paths its frontmatter lists; read the match before editing those files.
