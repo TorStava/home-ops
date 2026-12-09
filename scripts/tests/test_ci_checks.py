@@ -234,6 +234,25 @@ def test_markdown_broken_link(tmp_path, link):
     assert "README.md:3: broken link" in result.stdout
 
 
+def test_markdown_linked_image_checks_outer_target(tmp_path):
+    result = links(tmp_path, {
+        "README.md": "ok\n\n[![badge](badge.svg)](missing.md)\n",
+        "badge.svg": "",
+    })
+    assert result.returncode == 1
+    assert "README.md:3: broken link missing.md" in result.stdout
+    assert "badge.svg" not in result.stdout
+
+
+def test_markdown_short_fence_does_not_close_long_fence(tmp_path):
+    result = links(tmp_path, {
+        "README.md": "````md\n```\n[x](missing.md)\n```\n````\n\n[after](gone.md)\n",
+    })
+    assert result.returncode == 1
+    assert "README.md:7: broken link gone.md" in result.stdout
+    assert "missing.md" not in result.stdout
+
+
 def test_markdown_doc_missing_from_index(tmp_path):
     result = links(tmp_path, {
         "docs/README.md": "[a](a.md)\n[adr](adr/0001-x.md)\n",

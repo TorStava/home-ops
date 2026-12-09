@@ -23,10 +23,10 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote
 
-INLINE = re.compile(r"!?\[[^\]]*\]\(\s*(<[^>]*>|[^)\s]*)[^)]*\)")
+INLINE = re.compile(r"!?\[((?:[^\[\]]|\[[^\]]*\])*)\]\(\s*(<[^>]*>|[^)\s]*)[^)]*\)")
 REFERENCE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(<[^>]*>|\S+)")
 CODE_SPAN = re.compile(r"(`+).*?\1")
-FENCE = re.compile(r"^\s{0,3}(```+|~~~+)")
+FENCE = re.compile(r"^\s{0,3}(```+|~~~+)(.*)$")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
@@ -42,22 +42,32 @@ def markdown_files() -> list[Path]:
     return sorted(p for p in files if p.is_file())
 
 
+def inline_targets(line: str):
+    """Yield the destination of every inline link, including links nested in a label."""
+    for match in INLINE.finditer(line):
+        yield match.group(2)
+        yield from inline_targets(match.group(1))
+
+
 def targets(text: str):
     """Yield (line number, link target) for every link outside code."""
     fence = None
     for number, line in enumerate(text.splitlines(), 1):
         match = FENCE.match(line)
         if match:
-            marker = match.group(1)[0]
+            run, rest = match.group(1), match.group(2)
             if fence is None:
-                fence = marker
-            elif fence == marker:
+                fence = run
+                continue
+            # A closing fence uses the same character, is at least as long as the
+            # opening one and carries no info string.
+            if run[0] == fence[0] and len(run) >= len(fence) and not rest.strip():
                 fence = None
             continue
         if fence:
             continue
         line = CODE_SPAN.sub("", line)
-        for found in INLINE.findall(line):
+        for found in inline_targets(line):
             yield number, found
         reference = REFERENCE.match(line)
         if reference:
