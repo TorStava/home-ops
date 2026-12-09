@@ -14,4 +14,5 @@ spec:
             severity: warning
           annotations:
             summary: Flux resource has been not ready for 15 minutes
+            runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/flux-alerts.md
             description: 'Flux {{ $labels.customresource_kind }} {{ $labels.object_namespace }}/{{ $labels.name }} has been not ready for 15 minutes. Inspect its Ready condition and controller logs.'
