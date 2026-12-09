@@ -37,7 +37,7 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: wp-public-routes-external-only
+  name: wp-public-routes-disabled
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -47,18 +47,15 @@ spec:
         operations: [CREATE, UPDATE]
         resources: [httproutes]
   validations:
-    - expression: >-
-        has(object.spec.parentRefs) && size(object.spec.parentRefs) > 0 &&
-        object.spec.parentRefs.all(p, p.name == 'external' && p.?namespace.orValue('') == 'kube-system' &&
-        p.?sectionName.orValue('') == 'https')
-      message: routes in wp-public may attach only to the external gateway https listener
+    - expression: "false"
+      message: wp-public routes are disabled until public edge protections are enforced
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: wp-public-routes-external-only
+  name: wp-public-routes-disabled
 spec:
-  policyName: wp-public-routes-external-only
+  policyName: wp-public-routes-disabled
   validationActions: [Deny]
   matchResources:
     namespaceSelector:

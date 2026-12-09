@@ -4,6 +4,5 @@ resources:
   - ./resourcequota.yaml
   - ./limitrange.yaml
   - ./networkpolicy.yaml
-  - ./ciliumnetworkpolicy.yaml
   - ./rbac.yaml
   - ./admission.yaml
