@@ -21,6 +21,7 @@ spec:
           name: not-used
   components:
     - ../../../../components/common
+    - ../../../../components/gatus/internal
   dependsOn:
     - name: bitwarden
       namespace: external-secrets
