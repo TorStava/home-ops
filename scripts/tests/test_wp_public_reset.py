@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -21,21 +22,36 @@ verb = a[0]
 state = os.environ["FAKE_STATE"]
 lockfile = os.path.join(state, "lock.json")
 fail = os.environ.get("FAKE_JOB_STATE", "ok")
+def load_lock():
+    return json.load(open(lockfile)) if os.path.exists(lockfile) else None
 if verb == "create" and a[:2] == ["create", "-f"] and '"ConfigMap"' in stdin:
     if os.path.exists(lockfile):
         sys.stderr.write("AlreadyExists\n")
         sys.exit(1)
     obj = json.loads(stdin)
-    obj["metadata"]["uid"] = "uid-mine"
+    obj["metadata"].update(uid="uid-mine", resourceVersion="1")
     open(lockfile, "w").write(json.dumps(obj))
     print(json.dumps(obj))
 elif verb == "get" and a[1] == "configmap":
-    if not os.path.exists(lockfile):
+    cur = load_lock()
+    if cur is None:
         sys.exit(1)
-    print(open(lockfile).read())
+    print(json.dumps(cur))
+    if os.environ.get("FAKE_SWAP_LOCK") and cur["metadata"]["uid"] == "uid-mine" and cur["data"]["state"] == "held":
+        # Another run replaces the lock right after this read (the window between check and release).
+        open(lockfile, "w").write(json.dumps({"metadata": {"name": "x", "uid": "uid-theirs", "resourceVersion": "9"},
+                                              "data": {"owner": "other-run", "state": "held"}}))
+elif verb == "replace":
+    cur, obj = load_lock(), json.loads(stdin)
+    if cur is None or obj["metadata"].get("uid") != cur["metadata"]["uid"] or obj["metadata"].get("resourceVersion") != cur["metadata"]["resourceVersion"]:
+        sys.stderr.write("Conflict\n")
+        sys.exit(1)
+    obj["metadata"]["resourceVersion"] = str(int(cur["metadata"]["resourceVersion"]) + 1)
+    open(lockfile, "w").write(json.dumps(obj))
+    print(json.dumps(obj))
 elif verb == "delete" and a[1] == "configmap":
-    if os.path.exists(lockfile):
-        os.remove(lockfile)
+    sys.stderr.write("the script must not delete the lock\n")
+    sys.exit(3)
 elif verb == "get" and a[1] == "job":
     if "-o" not in a:
         sys.exit(1) if not os.environ.get("FAKE_OLD_JOB") else None
@@ -77,6 +93,11 @@ def run(tmp, args, env=None, job_state="ok"):
     p = subprocess.run([str(SCRIPT), *args], env=e, capture_output=True, text=True, timeout=60)
     calls = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
     return p, calls
+
+
+def lock_free(tmp):
+    f = tmp / "state" / "lock.json"
+    return not f.exists() or json.loads(f.read_text())["data"]["state"] == "released"
 
 
 def verbs(calls):
@@ -126,7 +147,7 @@ def test_order_secret_and_no_url_in_output(tmp_path):
     assert '"ConfigMap"' in calls[first]["stdin"]
     assert first < down
     assert first < next(i for i, c in enumerate(calls) if c["args"][:1] == ["apply"])
-    assert not (tmp_path / "state" / "lock.json").exists()
+    assert lock_free(tmp_path)
 
 
 def test_failure_leaves_site_scaled_down(tmp_path):
@@ -139,13 +160,14 @@ def test_failure_leaves_site_scaled_down(tmp_path):
 
 def test_failure_releases_lock(tmp_path):
     run(tmp_path, ["wptest-b", "--db", SECRET_URL, "--content", SECRET_URL], job_state="failed")
-    assert not (tmp_path / "state" / "lock.json").exists()
+    assert lock_free(tmp_path)
 
 
-def held_lock(tmp_path, owner="someone-else", uid="uid-theirs"):
+def held_lock(tmp_path, owner="someone-else", uid="uid-theirs", state="held"):
     (tmp_path / "state").mkdir(exist_ok=True)
     (tmp_path / "state" / "lock.json").write_text(
-        json.dumps({"metadata": {"name": "wptest-a-reset-lock", "uid": uid}, "data": {"owner": owner}})
+        json.dumps({"metadata": {"name": "wptest-a-reset-lock", "uid": uid, "resourceVersion": "5"},
+                    "data": {"owner": owner, "state": state}})
     )
 
 
@@ -157,15 +179,52 @@ def test_second_run_is_refused_and_touches_nothing(tmp_path):
     # No Secret written or deleted, no scale, no Job, and the other run's lock is still there.
     assert not any(c["args"][:1] in (["apply"], ["scale"]) for c in calls)
     assert not any(c["args"][:2] == ["delete", "secret"] for c in calls)
-    assert (tmp_path / "state" / "lock.json").exists()
+    assert not lock_free(tmp_path)
+    assert json.loads((tmp_path / "state" / "lock.json").read_text())["data"]["owner"] == "someone-else"
+
+
+def test_released_lock_is_taken_over_and_released_again(tmp_path):
+    held_lock(tmp_path, state="released")
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL])
+    assert p.returncode == 0, p.stderr
+    assert lock_free(tmp_path)
+    assert not any(c["args"][:2] == ["delete", "configmap"] for c in calls)
+
+
+def test_lock_replaced_between_check_and_release_is_left_alone(tmp_path):
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env={"FAKE_SWAP_LOCK": "1"})
+    lock = json.loads((tmp_path / "state" / "lock.json").read_text())
+    # The other run's lock is untouched: still theirs and still held, though this run's release was refused.
+    assert lock["metadata"]["uid"] == "uid-theirs"
+    assert lock["data"] == {"owner": "other-run", "state": "held"}
+    assert any(c["args"][:1] == ["replace"] for c in calls)
+    assert not any(c["args"][:2] == ["delete", "configmap"] for c in calls)
+
+
+def test_second_run_never_deletes_the_secret_it_did_not_make(tmp_path):
+    held_lock(tmp_path)
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL])
+    assert p.returncode != 0
+    assert not any(c["args"][:1] == ["delete"] for c in calls)
+
+
+def test_secret_is_named_per_run_and_deleted_by_that_name(tmp_path):
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL])
+    assert p.returncode == 0, p.stderr
+    made = next(c for c in calls if c["args"][:1] == ["apply"])
+    name = json.loads(made["stdin"])["metadata"]["name"]
+    assert name.startswith("wptest-a-reset-") and name != "wptest-a-reset-fixture"
+    assert ["delete", "secret", name] == next(c["args"][:3] for c in calls if c["args"][:2] == ["delete", "secret"])
+    job = next(c for c in calls if c["args"][:2] == ["create", "-f"] and "kind: Job" in c["stdin"])
+    assert f'name: "{name}"' in job["stdin"]
 
 
 def test_unfinished_job_without_pod_is_refused(tmp_path):
     p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env={"FAKE_OLD_JOB": "running"})
     assert p.returncode != 0
     assert "has not finished" in p.stderr
-    assert not any(c["args"][:1] in (["apply"], ["scale"]) for c in calls)
-    assert not (tmp_path / "state" / "lock.json").exists()  # our own lock is released
+    assert not any(c["args"][:1] in (["apply"], ["scale"], ["delete"]) for c in calls)  # the old Job stays untouched
+    assert lock_free(tmp_path)  # our own lock is released
 
 
 def test_volume_must_belong_to_the_site(tmp_path):
@@ -175,6 +234,11 @@ def test_volume_must_belong_to_the_site(tmp_path):
     assert p.returncode != 0
     assert "does not mount" in p.stderr
     assert not any(c["args"][:1] in (["apply"], ["scale"]) for c in calls)
+
+
+def test_volume_override_is_only_the_sites_own_claim(tmp_path):
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env={"WP_PUBLIC_HTML_PVC": "wptest-a-other"})
+    assert p.returncode != 0 and calls == []
 
 
 def test_namespace_site_and_image_are_pinned(tmp_path):
@@ -293,5 +357,98 @@ def test_template_pins_namespace_and_checks_site_in_pod():
     assert "namespace: wp-public" in t
     assert "-uroot" not in t and "-u root" not in t
     assert "tar -xzf - -C \"$stage\" wp-content" in t
-    for pin in ('"$POD_NS" = wp-public', "wptest-a | wptest-b", '"$SITE"-?*', '"$DB_HOST" = "$SITE-db"'):
+    for pin in ('"$POD_NS" = wp-public', "wptest-a | wptest-b", '"$PVC" = "$SITE-html"', '"$DB_HOST" = "$SITE-db"'):
         assert pin in t
+
+
+def test_pod_pins_refuse_an_unrelated_claim_with_the_same_prefix(tmp_path):
+    script = tmp_path / "pin.sh"
+    script.write_text(snippet("target-pin"))
+    ok = {"POD_NS": "wp-public", "SITE": "wptest-a", "PVC": "wptest-a-html", "DB_HOST": "wptest-a-db"}
+
+    def pin(**over):
+        return subprocess.run(["sh", str(script)], env={**os.environ, **ok, **over}, capture_output=True, text=True)
+
+    assert pin().returncode == 0
+    for over in (
+        {"PVC": "wptest-a-other"},  # same prefix, not the site's claim
+        {"PVC": "wptest-a-html-2"},
+        {"PVC": "wptest-b-html"},
+        {"SITE": "wptest-b"},  # claim and database of site a, but site b
+        {"SITE": "other", "PVC": "other-html", "DB_HOST": "other-db"},
+        {"POD_NS": "kube-system"},
+        {"DB_HOST": "wptest-b-db"},
+    ):
+        assert pin(**over).returncode == 1, over
+
+
+BYPASS = [
+    "SELECT 1; USE mysql;",
+    "SELECT 1;USE mysql;",
+    "SELECT 1;\tUSE\tmysql;",
+    "SELECT 1; use`mysql`;",
+    "SELECT 1\n;\nUSE mysql;",
+    "SELECT 1; /*!50001 USE mysql */;",
+    "SELECT 1; /*!99999 USE mysql */;",
+    "SELECT 1; /*M!100100 DROP DATABASE wordpress */;",
+    "/*!50001 SELECT 1 */; /*!50001 USE mysql */",
+    "SELECT 1 /* c */ ; USE mysql",
+    "SELECT 'it\\'s'; USE mysql;",
+    "SELECT 'a''b'; USE mysql;",
+    "SELECT 1; -- note\nUSE mysql;",
+    "SELECT 1; # note\nUSE mysql;",
+    "SELECT 1; /* multi\nline */ USE mysql;",
+    "DROP/**/DATABASE wordpress;",
+    "DROP/*!50000 DATABASE*/ wordpress;",
+    "SELECT 1; DROP DATABASE wordpress; SELECT 2;",
+    "INSERT INTO t VALUES ('a;b'); INSERT INTO mysql.user VALUES (1);",
+    'INSERT INTO "mysql"."user" VALUES (1);',
+    "INSERT INTO `mysql`\n.\n`user` VALUES (1);",
+    "SELECT 1; GRANT ALL ON *.* TO x;",
+    "DELIMITER //\nSELECT 1//\nUSE mysql//\nDELIMITER ;",
+    "DELIMITER ;;\nSELECT 1;;\nUSE mysql;;\nDELIMITER ;",
+    "DELIMITER xx\nSELECT 1;",
+    "SELECT 1; \\u mysql",
+    "SET sql_mode='NO_BACKSLASH_ESCAPES'; SELECT 1;",
+    "SELECT 1;\nUSE mysql",  # last statement without a terminator still runs at end of input
+    "SELECT 1;\nuse mysql",
+    "SELECT 1; /*!50001 USE mysql",  # unterminated versioned comment
+    # A quote inside a comment or a quoted name must not pair with a later quote and hide a statement.
+    "SELECT 1 /* ' */ ; USE mysql; /* ' */",
+    "SELECT 'a' ; /* ' */ USE mysql ; /* ' */",
+    "SELECT `a'` ; USE mysql; `b'`",
+    "INSERT INTO t VALUES ('a'); -- it's\nUSE mysql;",
+    "SELECT 'a';USE mysql; 'b'",
+    "SELECT 'x; USE mysql",  # unterminated string
+]
+
+
+def test_guard_refuses_statements_hidden_after_other_text(tmp_path):
+    for dump in BYPASS:
+        p = guard(tmp_path, GOOD + dump + "\n")
+        assert p.returncode == 1, dump
+        assert "sql guard" in p.stderr, dump
+        # Nothing of the refused statement reaches mysql.
+        assert not re.search(r"(?i)\b(use|drop|grant)\b|mysql|\\u", p.stdout.replace(GOOD, "")), dump
+
+
+def test_guard_passes_dumps_with_routines_and_odd_text(tmp_path):
+    ok = GOOD + """INSERT INTO `wp_options` VALUES (1,'multi
+line; USE mysql;
+DROP DATABASE x;','it\\'s -- not a comment; /* nor this');
+INSERT INTO `wp_options` VALUES (2,"use mysql; -- x");
+/*!40000 ALTER TABLE `wp_options` DISABLE KEYS */;
+-- USE mysql;
+# DROP DATABASE x;
+/* USE mysql; */
+DELIMITER ;;
+/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`%`*/ /*!50003 TRIGGER t2 BEFORE INSERT ON `wp_posts` FOR EACH ROW BEGIN
+  SET NEW.ID = 1;
+END */;;
+DELIMITER ;
+/*!50001 CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW `v` AS select `wp_posts`.`ID` AS `ID` from `wp_posts` where (`wp_posts`.`ID` = 'a;b') */;
+INSERT INTO `wp_options` VALUES (3,'ends with a backslash\\\\');
+"""
+    p = guard(tmp_path, ok)
+    assert p.returncode == 0, p.stderr
+    assert p.stdout == ok

@@ -18,7 +18,7 @@
 #
 # Environment: WP_PUBLIC_HOSTS (the two public names, as for wp-public-edge; the site's URL comes from it),
 #   WP_PUBLIC_RESET_IMAGE (a wordpress:cli image), WP_PUBLIC_REPLICAS (1), WP_PUBLIC_RESET_TIMEOUT (seconds, 1800),
-#   WP_PUBLIC_HTML_PVC (a volume named SITE-..., and mounted by the site's Deployment). The namespace is fixed. Needs kubectl with a stack-manager kubeconfig, jq and envsubst.
+#   WP_PUBLIC_HTML_PVC (only SITE-html is accepted, and it must be mounted by the site's Deployment). The namespace is fixed. Needs kubectl with a stack-manager kubeconfig, jq and envsubst.
 # Fixture URLs may carry a signed token: past this script's own arguments they travel in a Secret (built on stdin,
 # values in jq's environment), never in another command line, the Job spec or the log.
 
@@ -32,7 +32,7 @@ REPLICAS="${WP_PUBLIC_REPLICAS:-1}"
 TIMEOUT="${WP_PUBLIC_RESET_TIMEOUT:-1800}"
 TEMPLATE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../kubernetes/templates-wp-public" && pwd)/reset-job.yaml"
 # shellcheck disable=SC2016  # envsubst wants the literal ${...} names
-VARS='${WPR_SITE} ${WPR_IMAGE} ${WPR_PVC} ${WPR_DB_SRC} ${WPR_CONTENT_SRC} ${WPR_PLUGIN_SRC} ${WPR_FROM_URL} ${WPR_TO_URL} ${WPR_DEADLINE}'
+VARS='${WPR_SITE} ${WPR_IMAGE} ${WPR_PVC} ${WPR_SECRET} ${WPR_DB_SRC} ${WPR_CONTENT_SRC} ${WPR_PLUGIN_SRC} ${WPR_FROM_URL} ${WPR_TO_URL} ${WPR_DEADLINE}'
 
 die() {
   printf 'wp-public-reset: %s\n' "$*" >&2
@@ -91,8 +91,13 @@ done
 to_url="https://$host"
 
 pvc="${WP_PUBLIC_HTML_PVC:-$site-html}"
-[[ "$pvc" =~ ^"$site"-[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "volume '$pvc' is not named after $site"
-export WPR_SITE="$site" WPR_IMAGE="$IMAGE" WPR_PVC="$pvc"
+[ "$pvc" = "$site-html" ] || die "volume '$pvc' is not $site-html"
+started=$(date +%s)
+run_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s-%s-%s' "$$" "$started" "$RANDOM")"
+# The fixture Secret is named per run, so a run can only ever touch the Secret it created itself.
+rid="${run_id//[^a-z0-9]/}"
+secret="$site-reset-${rid:0:10}"
+export WPR_SITE="$site" WPR_IMAGE="$IMAGE" WPR_PVC="$pvc" WPR_SECRET="$secret"
 export WPR_DB_SRC="$db_kind" WPR_CONTENT_SRC="$content_kind" WPR_PLUGIN_SRC="$plugin_kind"
 export WPR_FROM_URL="$from_url" WPR_TO_URL="$to_url" WPR_DEADLINE="$TIMEOUT"
 render() { envsubst "$VARS" <"$TEMPLATE"; }
@@ -103,26 +108,41 @@ if [ "$print_job" = 1 ]; then
 fi
 
 job="$site-reset"
-secret="$site-reset-fixture"
 lock="$site-reset-lock"
 deploy="$site-wordpress"
-started=$(date +%s)
-run_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s-%s-%s' "$$" "$started" "$RANDOM")"
 lock_uid=""
+secret_made=0
 
-# owns_lock: true while the lock ConfigMap is the one this run created (same UID and owner id).
-owns_lock() {
-  [ -n "$lock_uid" ] || return 1
-  [ "$(k get configmap "$lock" -o json 2>/dev/null | jq -r --arg u "$lock_uid" --arg o "$run_id" \
-    'if .metadata.uid == $u and .data.owner == $o then "yes" else "no" end' 2>/dev/null)" = yes ]
+# The lock is a ConfigMap whose data says who holds it: {owner: <run id>, state: held|released}. It is never
+# deleted by this script. Every change (take over, release) is a `replace` of the object as read, so the API server
+# refuses it when the UID or resourceVersion moved on: a lock someone else replaced or took is never touched.
+lock_body() { jq -n --arg n "$lock" --arg o "$run_id" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n}, data: {owner: $o, state: "held"}}'; }
+
+acquire_lock() {
+  local out cur
+  if out="$(lock_body | k create -f - -o json 2>/dev/null)"; then
+    lock_uid="$(printf '%s' "$out" | jq -r '.metadata.uid // empty')"
+  else
+    cur="$(k get configmap "$lock" -o json 2>/dev/null)" || die "could not read configmap/$lock"
+    [ "$(printf '%s' "$cur" | jq -r '.data.state // "held"')" = released ] \
+      || die "a reset of $site holds the lock (configmap/$lock; kubectl -n $NS logs job/$job). If no reset is running, check the Job is gone, then set data.state of the ConfigMap to released"
+    out="$(printf '%s' "$cur" | jq --arg o "$run_id" '.data = {owner: $o, state: "held"}' | k replace -f - -o json 2>/dev/null)" \
+      || die "another run took the lock of $site first"
+    lock_uid="$(printf '%s' "$out" | jq -r '.metadata.uid // empty')"
+  fi
+  [ -n "$lock_uid" ] || die "could not read the UID of configmap/$lock"
 }
 
-# Release only what this run owns: the fixture Secret and the lock go while the lock is still ours.
+# Release only what this run owns: the Secret it created (named after this run), then the lock, by a replace that
+# the API server refuses if the lock is no longer the object this run took (same UID, same owner, still held).
 cleanup() {
-  if owns_lock; then
-    k delete secret "$secret" --ignore-not-found >/dev/null 2>&1 || true
-    k delete configmap "$lock" --ignore-not-found >/dev/null 2>&1 || true
-  fi
+  [ "$secret_made" = 0 ] || k delete secret "$secret" --ignore-not-found >/dev/null 2>&1 || true
+  [ -n "$lock_uid" ] || return 0
+  local cur
+  cur="$(k get configmap "$lock" -o json 2>/dev/null)" || return 0
+  printf '%s' "$cur" | jq -e --arg u "$lock_uid" --arg o "$run_id" \
+    '.metadata.uid == $u and .data.owner == $o and .data.state == "held"' >/dev/null 2>&1 || return 0
+  printf '%s' "$cur" | jq '.data.state = "released"' | k replace -f - >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -133,14 +153,9 @@ k get statefulset "$site-db" >/dev/null 2>&1 || die "no statefulset '$site-db' i
 [ "$(k get deployment "$deploy" -o json | jq -r --arg c "$pvc" '[.spec.template.spec.volumes[]? | .persistentVolumeClaim.claimName? // empty] | index($c) != null')" = true ] \
   || die "deployment '$deploy' does not mount volume '$pvc'"
 
-# One reset per site at a time: the claim is a ConfigMap created with `create`, which fails if it exists. Nothing
-# (Secret, scale, Job) is touched before the claim is ours.
-lock_json="$(jq -n --arg n "$lock" --arg o "$run_id" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n}, data: {owner: $o}}' \
-  | k create -f - -o json 2>/dev/null)" || {
-  die "a reset of $site holds the lock (configmap/$lock; kubectl -n $NS logs job/$job). If no reset is running, check the Job is gone, then delete the ConfigMap"
-}
-lock_uid="$(printf '%s' "$lock_json" | jq -r '.metadata.uid // empty')"
-[ -n "$lock_uid" ] || die "could not read the UID of configmap/$lock"
+# One reset per site at a time: the lock ConfigMap is created (`create` fails if it exists) or taken over from a
+# released one. Nothing (Secret, scale, Job) is touched before the lock is ours.
+acquire_lock
 
 # A Job is finished only when it says so (Complete or Failed); one that has not started a pod yet counts as running.
 if k get job "$job" >/dev/null 2>&1; then
@@ -156,6 +171,7 @@ secret_json="$(SECRET_NAME="$secret" S_DB="$(url_of "$db_kind" "$db")" S_CONTENT
   S_PLUGIN="$(url_of "$plugin_kind" "$plugin")" jq -n '
   {apiVersion: "v1", kind: "Secret", metadata: {name: env.SECRET_NAME}, type: "Opaque",
    stringData: ({db: env.S_DB, content: env.S_CONTENT, plugin: env.S_PLUGIN} | with_entries(select(.value != "")))}')"
+secret_made=1
 printf '%s' "$secret_json" | k apply -f - >/dev/null
 unset secret_json
 
