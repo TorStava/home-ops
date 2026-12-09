@@ -7,7 +7,8 @@
 # down stops every tool: it suspends each reconciler that is active and scales to 0 each Deployment that has
 # replicas, so nothing serves and no route comes back. The record keeps each component's prior state apart.
 # up restores only what was active before: resumes a reconciler that was not suspended, scales back a Deployment
-# that had replicas. action is "held" for a tool named with --hold (under investigation): down stops it like the
+# that had replicas. A tool recorded at 0 keeps its HelmRelease suspended (resuming would reapply the chart's
+# replicas) and is listed. action is "held" for a tool named with --hold (under investigation): down stops it like the
 # rest, up leaves it down. Otherwise "down". A tool is its Kustomization name; its HelmRelease and Deployment
 # carry the same name (tools-<tool>).
 # TOOLS_FIXTURE_DIR=<dir with ks.json hr.json deploy.json> reads those instead of the cluster (tests).
@@ -39,13 +40,18 @@ run() { # print in a dry run, else execute
 
 fetch() { # fetch <ks|hr|deploy>
   if [ -n "${TOOLS_FIXTURE_DIR:-}" ]; then
-    cat "$TOOLS_FIXTURE_DIR/$1.json"
+    # deploy_now: the Deployments after the reconcilers are suspended (deploy_now.json, else deploy.json)
+    if [ "$1" = deploy_now ] && [ -e "$TOOLS_FIXTURE_DIR/deploy_now.json" ]; then
+      cat "$TOOLS_FIXTURE_DIR/deploy_now.json"
+    else
+      cat "$TOOLS_FIXTURE_DIR/${1/_now/}.json"
+    fi
     return
   fi
   case "$1" in
     ks) kubectl -n flux-system get kustomization -o json ;;
     hr) kubectl -n tools get helmrelease -o json ;;
-    deploy) kubectl -n tools get deployment -o json ;;
+    deploy | deploy_now) kubectl -n tools get deployment -o json ;;
   esac
 }
 
@@ -87,24 +93,35 @@ if [ "$cmd" = down ]; then
   done <<<"$rec"
   # 2. Remove the routes, then stop the pods.
   run kubectl -n tools delete httproute --all
-  while IFS=$'\t' read -r n _ _ r _; do
-    [ "$r" -gt 0 ] || continue
+  # Scale EVERY tool Deployment that exists now, whatever the snapshot recorded: a tool recorded at 0 with an
+  # active HelmRelease may have been reconciled back up between the snapshot and the suspension above.
+  now="$(fetch deploy_now | jq -r '.items[].metadata.name')"
+  while IFS=$'\t' read -r n _; do
+    printf '%s\n' "$now" | grep -qx -- "$n" || continue
     run kubectl -n tools scale deployment "$n" --replicas=0
   done <<<"$rec"
   exit 0
 fi
 
 [ -s "$tsv" ] || { echo "no state in $tsv: nothing to restore" >&2; exit 1; }
-# Resume, then scale to the recorded count last: a resumed HelmRelease reapplies the chart's replica count.
-while IFS=$'\t' read -r n kss hrs _ action; do
+# Resume the Kustomization of every tool that was active. Resume the HelmRelease only of a tool that had
+# replicas: resuming reconciles the chart, which sets the chart's replica count, so a tool recorded at 0 would
+# start serving again. Its HelmRelease stays suspended, so it stays at 0 (it is listed below).
+while IFS=$'\t' read -r n kss hrs r action; do
   [ "$action" = down ] || continue
   [ "$kss" = true ] || run flux resume kustomization "$n" -n flux-system
-  [ "$hrs" = true ] || run flux resume helmrelease "$n" -n tools
+  [ "$hrs" = true ] || [ "$r" -le 0 ] || run flux resume helmrelease "$n" -n tools
 done <"$tsv"
+# Scale to the recorded count last: a resumed HelmRelease reapplies the chart's replica count.
 while IFS=$'\t' read -r n _ _ r action; do
   [ "$action" = down ] || continue
   [ "$r" -gt 0 ] || continue
   run kubectl -n tools scale deployment "$n" --replicas="$r"
+done <"$tsv"
+while IFS=$'\t' read -r n _ hrs r action; do
+  if [ "$action" = down ] && [ "$hrs" != true ] && [ "$r" -le 0 ]; then
+    echo "left at 0, HelmRelease still suspended (was scaled to 0): $n; resume it with 'flux resume helmrelease $n -n tools'"
+  fi
 done <"$tsv"
 while IFS=$'\t' read -r n _ _ _ action; do
   [ "$action" = held ] && echo "left down (held): $n"

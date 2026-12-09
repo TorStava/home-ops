@@ -63,7 +63,8 @@ Act first, tidy later. Fastest first:
    `down` first records one line per tool in `~/tools-takedown-state/tools.tsv` (override with `TOOLS_STATE`):
    tool, Kustomization suspended, HelmRelease suspended, replicas, and an action. It then stops **every** tool,
    held or not: it suspends each Kustomization and HelmRelease that is still active, deletes every HTTPRoute, and
-   scales every Deployment that has replicas to 0. A tool left with an active reconciler could have its route
+   scales every Deployment to 0 (after the suspensions, whatever replicas the snapshot recorded: a tool recorded
+   at 0 with an active HelmRelease may have been reconciled back up in between). A tool left with an active reconciler could have its route
    recreated, and one left with pods would keep serving, so the zone is dark whatever each tool's prior state.
    It refuses to run if a state file already exists, so a second run cannot overwrite the record with the
    already-dark state. Add `--dry-run` to print the commands only.
@@ -73,7 +74,7 @@ Act first, tidy later. Fastest first:
    | Before the takedown | `down` does | After `up` |
    | --- | --- | --- |
    | live | suspends both, scales to 0 | both resumed, recorded replicas |
-   | scaled to 0, HelmRelease active | suspends both | both resumed (the chart sets the replicas, as before) |
+   | scaled to 0, HelmRelease active | suspends both, scales to 0 | Kustomization resumed, HelmRelease **still suspended**, stays at 0 |
    | HelmRelease suspended only | suspends the Kustomization, scales to 0 | Kustomization resumed, HelmRelease still suspended, recorded replicas |
    | Kustomization suspended only | suspends the HelmRelease, scales to 0 | HelmRelease resumed, Kustomization still suspended, recorded replicas |
    | suspended and scaled to 0 | nothing | unchanged |
@@ -110,8 +111,11 @@ Act first, tidy later. Fastest first:
    scripts/tools-takedown up                        # --dry-run first to read the commands
    ```
 
-   It resumes each Kustomization and HelmRelease, then scales every tool to its recorded replica count last,
-   because a resumed HelmRelease reapplies the chart's default. It prints the held tools it left down and moves
+   It resumes each Kustomization, and each HelmRelease of a tool that had replicas, then scales those tools to
+   their recorded count last, because a resumed HelmRelease reapplies the chart's default. A tool recorded at 0
+   keeps its HelmRelease suspended, since resuming would start it serving again; `up` lists it, and you run
+   `flux resume helmrelease <tool> -n tools` (then scale it to 0 again if you want it stopped) when you want it
+   managed again. It prints the held tools it left down and moves
    the state file to `tools.tsv.restored`.
 
    Resuming re-applies each HelmRelease and the chart recreates its HTTPRoute. If a route is still missing after

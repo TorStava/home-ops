@@ -63,7 +63,7 @@ def test_down_stops_every_tool_including_held_and_mixed(tmp_path):
     for n, (k, h, r) in MIXED.items():
         assert (f"flux suspend kustomization {n} -n flux-system" in out) == (not k), n
         assert (f"flux suspend helmrelease {n} -n tools" in out) == (not h), n
-        assert (f"kubectl -n tools scale deployment {n} --replicas=0" in out) == (r > 0), n
+        assert f"kubectl -n tools scale deployment {n} --replicas=0" in out, n
     # the held tool is stopped like the rest
     assert "flux suspend kustomization tools-held -n flux-system" in out
     assert "kubectl -n tools scale deployment tools-held --replicas=0" in out
@@ -95,7 +95,6 @@ def test_up_restores_only_components_active_before(tmp_path):
         "flux resume helmrelease tools-live -n tools",
         "flux resume helmrelease tools-kssusp -n tools",
         "flux resume kustomization tools-zero -n flux-system",
-        "flux resume helmrelease tools-zero -n tools",
         "kubectl -n tools scale deployment tools-hrsusp --replicas=1",
         "kubectl -n tools scale deployment tools-kssusp --replicas=1",
         "kubectl -n tools scale deployment tools-live --replicas=2",
@@ -104,6 +103,7 @@ def test_up_restores_only_components_active_before(tmp_path):
     assert max(i for i, c in enumerate(cmds) if "resume" in c) < min(i for i, c in enumerate(cmds) if "scale" in c)
     assert not any("tools-held " in c + " " or "tools-allsusp " in c + " " for c in cmds)
     assert "left down (held): tools-held" in out.stdout
+    assert "left at 0, HelmRelease still suspended (was scaled to 0): tools-zero" in out.stdout
 
 
 def test_hold_stays_down_through_up(tmp_path):
@@ -120,7 +120,47 @@ def test_zero_replicas_with_active_helmrelease_is_suspended(tmp_path):
     r = run(tmp_path, fx, "down", "--dry-run")
     assert "tools-zero\tfalse\tfalse\t0\tdown" in r.stdout
     assert "+ flux suspend helmrelease tools-zero -n tools" in r.stdout
-    assert "scale" not in r.stdout
+    assert "kubectl -n tools scale deployment tools-zero --replicas=0" in r.stdout
+
+
+def simulate(tmp_path, fx, cmds, hr_reapplies_chart=2):
+    """Apply commands to a model of the cluster: resuming a HelmRelease reconciles the chart (replicas -> chart count)."""
+    deps = {d["metadata"]["name"]: d["spec"]["replicas"] for d in json.loads((fx / "deploy.json").read_text())["items"]}
+    hrs = {h["metadata"]["name"]: h["spec"]["suspend"] for h in json.loads((fx / "hr.json").read_text())["items"]}
+    for c in cmds:
+        w = c.split()
+        if w[:3] == ["flux", "suspend", "helmrelease"]:
+            hrs[w[3]] = True
+        elif w[:3] == ["flux", "resume", "helmrelease"]:
+            hrs[w[3]] = False
+            deps[w[3]] = hr_reapplies_chart
+        elif w[:4] == ["kubectl", "-n", "tools", "scale"]:
+            deps[w[5]] = int(w[6].split("=")[1])
+    return deps, hrs
+
+
+def test_reconcile_between_snapshot_and_suspension_is_scaled_down(tmp_path):
+    """A tool recorded at 0 with an active HelmRelease was reconciled to 2 replicas after the snapshot."""
+    fx = fixture(tmp_path, {"tools-zero": (False, False, 0), "tools-live": (False, False, 1)})
+    after = json.loads((fx / "deploy.json").read_text())
+    for d in after["items"]:
+        d["spec"]["replicas"] = 2
+    (fx / "deploy_now.json").write_text(json.dumps(after))
+    out = commands(run(tmp_path, fx, "down", "--dry-run"))
+    assert "kubectl -n tools scale deployment tools-zero --replicas=0" in out
+    assert out.index("flux suspend helmrelease tools-zero -n tools") < out.index(
+        "kubectl -n tools scale deployment tools-zero --replicas=0")
+
+
+def test_up_keeps_recorded_zero_at_zero(tmp_path):
+    """After up, a tool recorded at 0 has 0 replicas even though resuming reconciles the chart."""
+    fx = fixture(tmp_path, MIXED)
+    down = commands(run(tmp_path, fx, "down", "--hold", "tools-held", "--dry-run"))
+    write_state(tmp_path, fx, "--hold", "tools-held")
+    deps, hrs = simulate(tmp_path, fx, down + commands(run(tmp_path, fx, "up", "--dry-run")))
+    assert deps["tools-zero"] == 0 and hrs["tools-zero"] is True  # HelmRelease left suspended, so nothing reconciles it
+    assert deps["tools-live"] == 2 and deps["tools-hrsusp"] == 1 and deps["tools-kssusp"] == 1
+    assert deps["tools-allsusp"] == 0
 
 
 def test_second_down_refuses_to_overwrite_state(tmp_path):
@@ -154,6 +194,6 @@ def test_real_round_trip_with_stub_binaries(tmp_path):
         assert r.returncode == 0, r.stderr
     calls = log.read_text()
     assert "tools-live" in calls and "scale deployment tools-live --replicas=2" in calls
-    assert "tools-allsusp " not in calls + " " and "tools-held " in calls
+    assert "suspend helmrelease tools-allsusp" not in calls and "resume helmrelease tools-allsusp" not in calls and "tools-held " in calls
     assert "resume helmrelease tools-held" not in calls and "scale deployment tools-held --replicas=1" not in calls
     assert not (tmp_path / "state" / "tools.tsv").exists()
