@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+# Reset one public WordPress test site from a fixture (docs/wp-public.md, "Reset a site from a fixture").
+#
+#   wp-public-reset SITE --db SRC --content SRC [--plugin SRC] [--from-url URL] [--print-job]
+#
+#   SITE        wptest-a or wptest-b (fixed: no other name is accepted)
+#   --db        database dump, .sql or .sql.gz: an https:// URL, or a local file streamed to the Job
+#   --content   archive (.tar.gz) with a top-level wp-content/ directory: an https:// URL or a local file
+#   --plugin    optional plugin zip to install and activate: an https:// URL or a local file
+#   --from-url  the site URL inside the fixture (default: read from the restored database)
+#   --print-job print the rendered Job (no secrets in it) and stop
+#
+# Steps: take the per-site lock (ConfigMap SITE-reset-lock, created atomically; a second run is refused), scale
+# WordPress to 0, run a Job that empties the database, wipes wp-content, restores the fixture, search-replaces to
+# the site's URL and installs the plugin, then scale WordPress back up and release the lock. Only objects named
+# after SITE in namespace wp-public are touched, so the other site is not. A failed run leaves WordPress scaled to 0
+# (a half-restored site must not serve); running the command again is safe, every step starts from a clean state.
+#
+# Environment: WP_PUBLIC_HOSTS (the two public names, as for wp-public-edge; the site's URL comes from it),
+#   WP_PUBLIC_RESET_IMAGE (a wordpress:cli image), WP_PUBLIC_REPLICAS (1), WP_PUBLIC_RESET_TIMEOUT (seconds, 1800),
+#   WP_PUBLIC_HTML_PVC (only SITE-html is accepted, and it must be mounted by the site's Deployment). The namespace is fixed. Needs kubectl with a stack-manager kubeconfig, jq, curl and envsubst.
+# Fixture URLs may carry a signed token: past this script's own arguments they travel in a Secret (built on stdin,
+# values in jq's environment), never in another command line, the Job spec or the log.
+
+set -euo pipefail
+
+# Pinned on purpose: no environment variable moves the reset to another namespace or site.
+readonly NS=wp-public
+readonly SITES="wptest-a wptest-b"
+IMAGE="${WP_PUBLIC_RESET_IMAGE:-wordpress:cli-php8.3}"
+REPLICAS="${WP_PUBLIC_REPLICAS:-1}"
+TIMEOUT="${WP_PUBLIC_RESET_TIMEOUT:-1800}"
+TEMPLATE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../kubernetes/templates-wp-public" && pwd)/reset-job.yaml"
+# shellcheck disable=SC2016  # envsubst wants the literal ${...} names
+VARS='${WPR_SITE} ${WPR_IMAGE} ${WPR_PVC} ${WPR_SECRET} ${WPR_DB_SRC} ${WPR_CONTENT_SRC} ${WPR_PLUGIN_SRC} ${WPR_FROM_URL} ${WPR_TO_URL} ${WPR_DEADLINE}'
+
+die() {
+  printf 'wp-public-reset: %s\n' "$*" >&2
+  exit 1
+}
+usage() {
+  sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  exit "${1:-2}"
+}
+k() { kubectl -n "$NS" "$@"; }
+
+# kind_of VALUE: "url" for https://..., "upload" for an existing local file; anything else is refused.
+kind_of() {
+  case "$1" in
+    https://?*) echo url ;;
+    *://*) die "'${1%%://*}://' is not allowed: use https:// or a local file" ;;
+    *) [ -f "$1" ] || die "fixture '$1' is neither an https:// URL nor a file"; echo upload ;;
+  esac
+}
+
+site=""
+db="" content="" plugin="" from_url="" print_job=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --db) db="${2:?--db needs a value}"; shift 2 ;;
+    --content) content="${2:?--content needs a value}"; shift 2 ;;
+    --plugin) plugin="${2:?--plugin needs a value}"; shift 2 ;;
+    --from-url) from_url="${2:?--from-url needs a value}"; shift 2 ;;
+    --print-job) print_job=1; shift ;;
+    -h | --help) usage 0 ;;
+    -*) die "unknown option '$1'" ;;
+    *) [ -z "$site" ] || die "one site per run"; site="$1"; shift ;;
+  esac
+done
+
+# Validate everything before the first side effect.
+[ -n "$site" ] || usage
+for c in kubectl jq envsubst curl; do command -v "$c" >/dev/null 2>&1 || die "$c is not installed"; done
+case " $SITES " in *" $site "*) ;; *) die "unknown site '$site' (allowed: $SITES)" ;; esac
+[ -n "$db" ] && [ -n "$content" ] || die "--db and --content are required"
+[[ "$REPLICAS" =~ ^[0-9]+$ ]] && [ "$REPLICAS" -ge 1 ] || die "WP_PUBLIC_REPLICAS must be a positive number"
+[[ "$TIMEOUT" =~ ^[0-9]+$ ]] && [ "$TIMEOUT" -ge 60 ] || die "WP_PUBLIC_RESET_TIMEOUT must be at least 60 seconds"
+[[ "$IMAGE" =~ ^(docker\.io/library/)?wordpress:cli[A-Za-z0-9._-]*$ ]] || die "WP_PUBLIC_RESET_IMAGE must be a wordpress:cli image"
+[[ "$from_url" =~ ^(https?://[A-Za-z0-9._:/-]+)?$ ]] || die "--from-url '$from_url' is not a plain URL"
+db_kind="$(kind_of "$db")"
+content_kind="$(kind_of "$content")"
+plugin_kind=""
+[ -z "$plugin" ] || plugin_kind="$(kind_of "$plugin")"
+
+# The site URL comes from the same host list as wp-public-edge: the name that starts with "<site>.".
+host=""
+for h in ${WP_PUBLIC_HOSTS:-}; do
+  case "$h" in "$site".*) host="$h" ;; esac
+done
+[[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || die "WP_PUBLIC_HOSTS must list '$site.<zone>' (as for wp-public-edge)"
+to_url="https://$host"
+
+pvc="${WP_PUBLIC_HTML_PVC:-$site-html}"
+[ "$pvc" = "$site-html" ] || die "volume '$pvc' is not $site-html"
+started=$(date +%s)
+run_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s-%s-%s' "$$" "$started" "$RANDOM")"
+# The fixture Secret is named per run, so a run can only ever touch the Secret it created itself.
+rid="${run_id//[^a-z0-9]/}"
+secret="$site-reset-${rid:0:10}"
+export WPR_SITE="$site" WPR_IMAGE="$IMAGE" WPR_PVC="$pvc" WPR_SECRET="$secret"
+export WPR_DB_SRC="$db_kind" WPR_CONTENT_SRC="$content_kind" WPR_PLUGIN_SRC="$plugin_kind"
+export WPR_FROM_URL="$from_url" WPR_TO_URL="$to_url" WPR_DEADLINE="$TIMEOUT"
+render() { envsubst "$VARS" <"$TEMPLATE"; }
+
+if [ "$print_job" = 1 ]; then
+  render
+  exit 0
+fi
+
+job="$site-reset"
+lock="$site-reset-lock"
+deploy="$site-wordpress"
+lock_uid=""
+secret_uid=""
+
+# The lock is a ConfigMap whose data says who holds it: {owner: <run id>, state: held|released}. It is never
+# deleted by this script. Every change (take over, release) is a `replace` of the object as read, so the API server
+# refuses it when the UID or resourceVersion moved on: a lock someone else replaced or took is never touched.
+lock_body() { jq -n --arg n "$lock" --arg o "$run_id" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n}, data: {owner: $o, state: "held"}}'; }
+
+acquire_lock() {
+  local out cur
+  if out="$(lock_body | k create -f - -o json 2>/dev/null)"; then
+    lock_uid="$(printf '%s' "$out" | jq -r '.metadata.uid // empty')"
+  else
+    cur="$(k get configmap "$lock" -o json 2>/dev/null)" || die "could not read configmap/$lock"
+    [ "$(printf '%s' "$cur" | jq -r '.data.state // "held"')" = released ] \
+      || die "a reset of $site holds the lock (configmap/$lock; kubectl -n $NS logs job/$job). If no reset is running, check the Job is gone, then set data.state of the ConfigMap to released"
+    out="$(printf '%s' "$cur" | jq --arg o "$run_id" '.data = {owner: $o, state: "held"}' | k replace -f - -o json 2>/dev/null)" \
+      || die "another run took the lock of $site first"
+    lock_uid="$(printf '%s' "$out" | jq -r '.metadata.uid // empty')"
+  fi
+  [ -n "$lock_uid" ] || die "could not read the UID of configmap/$lock"
+}
+
+# uid_delete PATH UID: DELETE PATH with a UID precondition in the request body; succeeds on 200/202 only.
+# `kubectl delete --raw` sends an empty body, so the precondition would never reach the API server: this goes
+# through `kubectl proxy` (loopback, the caller's own credentials) and curl.
+# uid-delete:begin
+proxy_pid="" curl_pid=""
+# stop_proxy: kill and reap the proxy and curl of a uid_delete in flight; safe to call any number of times.
+stop_proxy() {
+  local p
+  for p in "$curl_pid" "$proxy_pid"; do
+    [ -n "$p" ] || continue
+    kill "$p" 2>/dev/null || true
+    wait "$p" 2>/dev/null || true
+  done
+  proxy_pid="" curl_pid=""
+}
+uid_delete() {
+  local path="$1" uid="$2" dir port="" code="" _
+  dir="$(mktemp -d)"
+  kubectl proxy --port=0 >"$dir/proxy" 2>/dev/null &
+  proxy_pid=$!
+  for _ in $(seq 50); do
+    port="$(sed -n 's/^Starting to serve on 127\.0\.0\.1:\([0-9]*\)$/\1/p' "$dir/proxy")"
+    [ -n "$port" ] && break
+    sleep 0.1
+  done
+  if [ -n "$port" ]; then
+    # curl runs in the background and is waited for, so a signal is handled at once, not after curl returns; its
+    # time is bounded, so a stalled API server cannot hold the proxy (and the lock) for long.
+    curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time "${WPR_CURL_MAX_TIME:-20}" \
+      -X DELETE -H 'Content-Type: application/json' \
+      -d "{\"kind\":\"DeleteOptions\",\"apiVersion\":\"v1\",\"preconditions\":{\"uid\":\"$uid\"}}" \
+      "http://127.0.0.1:$port$path" >"$dir/code" 2>/dev/null &
+    curl_pid=$!
+    wait "$curl_pid" 2>/dev/null || true
+    code="$(cat "$dir/code" 2>/dev/null)" || true
+  fi
+  stop_proxy
+  command rm -rf "$dir"
+  case "$code" in 200 | 202) return 0 ;; *) return 1 ;; esac
+}
+# uid-delete:end
+
+# Release only what this run owns: the Secret it created, deleted with a UID precondition (the API server refuses
+# if the name now belongs to another object), then the lock, by a replace that the API server refuses if the lock
+# is no longer the object this run took (same UID, same owner, still held).
+# release_lock: replace the lock as read, only while it is still the one this run took; idempotent.
+release_lock() {
+  [ -n "$lock_uid" ] || return 0
+  local cur
+  cur="$(k get configmap "$lock" -o json 2>/dev/null)" || return 0
+  printf '%s' "$cur" | jq -e --arg u "$lock_uid" --arg o "$run_id" \
+    '.metadata.uid == $u and .data.owner == $o and .data.state == "held"' >/dev/null 2>&1 || return 0
+  printf '%s' "$cur" | jq '.data.state = "released"' | k replace -f - >/dev/null 2>&1 || true
+}
+cleanup() {
+  local su="$secret_uid"
+  secret_uid=""
+  stop_proxy
+  if [ -n "$su" ]; then
+    uid_delete "/api/v1/namespaces/$NS/secrets/$secret" "$su" >/dev/null 2>&1 || true
+  fi
+  release_lock
+}
+trap cleanup EXIT
+# An interrupt ends the run at once: the proxy is killed first, then the lock is released (bash does not run the
+# EXIT trap again when the signal arrives while it already runs, so the handler releases the lock itself).
+trap 'stop_proxy; release_lock; exit 130' INT
+trap 'stop_proxy; release_lock; exit 143' TERM
+
+k get deployment "$deploy" >/dev/null 2>&1 || die "no deployment '$deploy' in namespace $NS"
+k get statefulset "$site-db" >/dev/null 2>&1 || die "no statefulset '$site-db' in namespace $NS"
+
+# The volume must be the one the site's own Deployment mounts.
+[ "$(k get deployment "$deploy" -o json | jq -r --arg c "$pvc" '[.spec.template.spec.volumes[]? | .persistentVolumeClaim.claimName? // empty] | index($c) != null')" = true ] \
+  || die "deployment '$deploy' does not mount volume '$pvc'"
+
+# One reset per site at a time: the lock ConfigMap is created (`create` fails if it exists) or taken over from a
+# released one. Nothing (Secret, scale, Job) is touched before the lock is ours.
+acquire_lock
+
+# A Job is finished only when it says so (Complete or Failed); one that has not started a pod yet counts as running.
+if k get job "$job" >/dev/null 2>&1; then
+  if [ "$(k get job "$job" -o json | jq -r '[.status.conditions[]? | select(.status == "True" and (.type == "Complete" or .type == "Failed"))] | length > 0')" != true ]; then
+    die "the Job $job of an earlier reset has not finished (kubectl -n $NS logs job/$job); wait for it or delete it"
+  fi
+  k delete job "$job" --wait=true >/dev/null
+fi
+
+# Fixture URLs go into a Secret built on stdin, with the values in jq's environment, so no argument list holds them.
+url_of() { [ "$1" = url ] && printf '%s' "$2" || true; }
+secret_json="$(SECRET_NAME="$secret" S_DB="$(url_of "$db_kind" "$db")" S_CONTENT="$(url_of "$content_kind" "$content")" \
+  S_PLUGIN="$(url_of "$plugin_kind" "$plugin")" jq -n '
+  {apiVersion: "v1", kind: "Secret", metadata: {name: env.SECRET_NAME}, type: "Opaque",
+   stringData: ({db: env.S_DB, content: env.S_CONTENT, plugin: env.S_PLUGIN} | with_entries(select(.value != "")))}')"
+# Create only, never apply: an existing Secret of that name is not ours and must stay as it is. The UID is
+# recorded after the API accepted the Secret, so a failed create leaves nothing for cleanup to delete.
+secret_out="$(printf '%s' "$secret_json" | k create -f - -o json)" || die "could not create secret/$secret (it may already exist)"
+unset secret_json
+secret_uid="$(printf '%s' "$secret_out" | jq -r '.metadata.uid // empty')"
+unset secret_out
+# Without the UID, ownership cannot be proven (the name may already belong to a replacement): delete nothing.
+[ -n "$secret_uid" ] || die "could not read the UID of secret/$secret: it is left in place, check it by hand"
+
+# Scale WordPress down and wait until its pods are gone: the site volume is ReadWriteOnce.
+selector="$(k get deployment "$deploy" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')"
+[ -n "$selector" ] || die "deployment '$deploy' has no selector labels"
+echo "scaling $deploy to 0"
+k scale deployment "$deploy" --replicas=0 >/dev/null
+k wait --for=delete pod -l "$selector" --timeout=120s >/dev/null 2>&1 || true
+[ -z "$(k get pods -l "$selector" -o name)" ] || die "pods of $deploy are still running: not resetting"
+k rollout status statefulset "$site-db" --timeout=170s >/dev/null || die "database $site-db is not ready"
+
+render | k create -f - >/dev/null
+echo "reset job $job started"
+
+# Local fixtures are streamed into the Job's pipes in the order the Job reads them.
+if [ "$db_kind" = upload ] || [ "$content_kind" = upload ] || [ "$plugin_kind" = upload ]; then
+  k wait --for=condition=Ready pod -l "job-name=$job" --timeout=120s >/dev/null || die "the reset pod did not start"
+  pod="$(k get pods -l "job-name=$job" -o jsonpath='{.items[0].metadata.name}')"
+  [ "$db_kind" != upload ] || k exec -i "$pod" -- sh -c 'cat >/scratch/db' <"$db"
+  [ "$content_kind" != upload ] || k exec -i "$pod" -- sh -c 'cat >/scratch/content' <"$content"
+  [ "$plugin_kind" != upload ] || k exec -i "$pod" -- sh -c 'cat >/scratch/plugin.zip.part && mv /scratch/plugin.zip.part /scratch/plugin.zip' <"$plugin"
+fi
+
+# Wait for the Job's verdict.
+state=""
+while [ -z "$state" ]; do
+  state="$(k get job "$job" -o json | jq -r 'if (.status.succeeded // 0) > 0 then "ok" elif (.status.failed // 0) > 0 then "failed" else "" end')"
+  [ -n "$state" ] || [ $(($(date +%s) - started)) -lt "$((TIMEOUT + 60))" ] || state=timeout
+  [ -n "$state" ] || sleep 3
+done
+k logs "job/$job" 2>&1 || true
+if [ "$state" != ok ]; then
+  echo "reset of $site $state: $deploy stays at 0 replicas; fix the cause and run the command again" >&2
+  exit 1
+fi
+
+echo "scaling $deploy to $REPLICAS"
+k scale deployment "$deploy" --replicas="$REPLICAS" >/dev/null
+k rollout status deployment "$deploy" --timeout=170s >/dev/null || die "$deploy did not become ready"
+k delete job "$job" --ignore-not-found --wait=false >/dev/null
+echo "$site reset in $(($(date +%s) - started)) s"

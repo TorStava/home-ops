@@ -1,0 +1,257 @@
+---
+# Reset one wp-public site from a fixture (docs/wp-public.md, "Reset a site from a fixture"). Not applied by Flux:
+# scripts/wp-public-reset renders it with envsubst for the WPR_* variables only, and CI can do the same:
+#
+#   envsubst '${WPR_SITE} ${WPR_IMAGE} ${WPR_PVC} ${WPR_SECRET} ${WPR_DB_SRC} ${WPR_CONTENT_SRC} ${WPR_PLUGIN_SRC} ${WPR_FROM_URL} ${WPR_TO_URL} ${WPR_DEADLINE}' \
+#     < reset-job.yaml | kubectl -n wp-public apply -f -
+#
+# The Job does only the in-pod part: empty the site's database, wipe wp-content, restore both from the
+# fixture, search-replace to the site URL, install the plugin zip. Scaling WordPress to 0 before and back up after
+# is the caller's job (the pods may not mount a ServiceAccount token, so the Job cannot do it). Each *_SRC value is
+# `url` (the address is in the Secret named by WPR_SECRET, key db, content or plugin), `upload` (the caller streams
+# the file into the pod, see scripts/wp-public-reset) or empty (plugin only: skip). No Secret value is printed.
+#
+# Bounds that hold for direct use too: the Job is pinned to namespace wp-public, and the pod refuses to run unless
+# WPR_SITE is wptest-a or wptest-b, WPR_PVC is exactly "<site>-html" (the claim the site's Deployment mounts; the pod has no API access to check the Deployment, scripts/wp-public-reset does), and the database host is "<site>-db". The dump
+# runs as the `wordpress` database user (rights on database wordpress only, never root), a guard drops any dump
+# that selects, drops or qualifies another database or touches accounts, and only the wp-content subtree of the
+# archive is extracted (into a staging folder, with links and special files refused). The caller must also hold the
+# per-site lock ConfigMap <site>-reset-lock (the script does) so two resets never overlap.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${WPR_SITE}-reset
+  namespace: wp-public
+  labels:
+    wp-public/reset: ${WPR_SITE}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: ${WPR_DEADLINE}
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        wp-public/reset: ${WPR_SITE}
+        # Same component label as WordPress: the policies let it reach the database and the internet, nothing else.
+        app.kubernetes.io/component: wordpress
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 33
+        runAsGroup: 33
+        fsGroup: 33
+      containers:
+        - name: reset
+          image: ${WPR_IMAGE}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - { name: DB_SRC, value: "${WPR_DB_SRC}" }
+            - { name: CONTENT_SRC, value: "${WPR_CONTENT_SRC}" }
+            - { name: PLUGIN_SRC, value: "${WPR_PLUGIN_SRC}" }
+            - { name: FROM_URL, value: "${WPR_FROM_URL}" }
+            - { name: TO_URL, value: "${WPR_TO_URL}" }
+            - { name: SITE, value: "${WPR_SITE}" }
+            - { name: PVC, value: "${WPR_PVC}" }
+            - name: POD_NS
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - { name: DB_HOST, value: "${WPR_SITE}-db" }
+            # The mysql client runs as the site's own `wordpress` user (rights on database wordpress only), with
+            # the one password in the Secret; wp-config.php reads the WORDPRESS_DB_* variables, as in the stack's pods.
+            - name: MYSQL_PWD
+              valueFrom: { secretKeyRef: { name: "${WPR_SITE}-db", key: password } }
+            - { name: WORDPRESS_DB_HOST, value: "${WPR_SITE}-db" }
+            - { name: WORDPRESS_DB_NAME, value: wordpress }
+            - { name: WORDPRESS_DB_USER, value: wordpress }
+            - name: WORDPRESS_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: "${WPR_SITE}-db", key: password } }
+            - name: DB_URL
+              valueFrom: { secretKeyRef: { name: "${WPR_SECRET}", key: db, optional: true } }
+            - name: CONTENT_URL
+              valueFrom: { secretKeyRef: { name: "${WPR_SECRET}", key: content, optional: true } }
+            - name: PLUGIN_URL
+              valueFrom: { secretKeyRef: { name: "${WPR_SECRET}", key: plugin, optional: true } }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          volumeMounts:
+            - { name: html, mountPath: /var/www/html }
+            - { name: scratch, mountPath: /scratch }
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              # A failed download must fail the whole pipe, not just its last command.
+              set -o pipefail
+              t0=$(date +%s)
+              step() { printf '[%ss] %s\n' "$(($(date +%s) - t0))" "$*"; }
+              # Pin the target before any side effect, whatever the caller rendered into this Job.
+              # wpr:target-pin begin
+              [ "$POD_NS" = wp-public ] || { echo "refusing: namespace is not wp-public" >&2; exit 1; }
+              case "$SITE" in wptest-a | wptest-b) ;; *) echo "refusing: unknown site '$SITE'" >&2; exit 1 ;; esac
+              [ "$PVC" = "$SITE-html" ] || { echo "refusing: volume '$PVC' is not $SITE-html" >&2; exit 1; }
+              [ "$DB_HOST" = "$SITE-db" ] || { echo "refusing: database host is not $SITE-db" >&2; exit 1; }
+              # wpr:target-pin end
+              # wpr:sql-guard begin
+              # sql_guard: the dump on stdin to stdout, or exit 1 at the first block that holds a statement leaving the target
+              # database. It is a streaming PHP filter (PCRE, about 100 MB/s; busybox awk, sed and grep manage 6 to 40 MB/s).
+              # The dump is read in blocks of whole lines (about 1 MiB), and a block is written only after it passed, so a
+              # refused statement never reaches mysql, and every failure (a pattern error, a line over 128 MiB, a crashed
+              # php) is a non-zero exit, never a silent short restore. It does not track quotes: a statement start is the
+              # start of the block or what follows a ;, after white space and comments (versioned comments /*! */ and
+              # /*M! */ are looked into). It refuses USE, DROP/CREATE/ALTER of a database, schema, user, role, server or
+              # event, GRANT and REVOKE, global settings, a name qualified with another database (db.table), client
+              # commands at the start of a line, a DELIMITER other than ; and ;;, a backslash that is not a plain string
+              # escape, and an sql_mode that changes escapes. Text in a string that looks like one of these after a ; is
+              # refused too (conservative). The mysql account is the real wall: it only has rights on database wordpress.
+              SQL_GUARD_PHP=$(cat <<'PHP'
+              $S = '(?:\s|--[^\n]*\n|#[^\n]*\n|/\*M?!\d*|\*/|/\*(?![M!])(?>(?:(?!\*/)[\s\S])*)\*/)';
+              $Sp = $S . '+';
+              $Ss = $S . '*';
+              $N = '(?:`[^`]*`|"[^"]*"|[a-z0-9_$]+)';
+              $W = '(?![a-z0-9_$])';
+              $Q = $Ss . '\.';
+              $ins = '(?:(?:low_priority|delayed|high_priority|ignore)' . $Sp . ')*';
+              $st = [
+                "use(?:$Sp$N|`[^`]*`|\"[^\"]*\")$Ss(?:--|#|;|/\\*|\\z)",
+                "(?:drop|create|alter)$Sp(?:or{$Sp}replace$Sp)?(?:database|schema|user|role|server|logfile|tablespace|event)$W",
+                "(?:grant|revoke){$Sp}[^;]*?$Sp(?:on|to|from)$Sp",
+                "rename{$Sp}user$W",
+                "set$Sp(?:global|persist|persist_only|password|role|default)$W",
+                "set{$Sp}@@(?:global|persist)",
+                "(?:install|uninstall)$Sp(?:plugin|component|soname)$W",
+                "load$Sp(?:data|xml|index)$W",
+                "shutdown$Ss(?:;|\\z)",
+                "kill$Sp(?:(?:query|connection)$Sp)?[0-9]",
+                "flush{$Sp}[a-z]",
+                "reset$Sp(?:master|slave|replica|persist|query)$W",
+                "change$Sp(?:master|replication)$W",
+                "import{$Sp}table$W",
+                "do{$Sp}[a-z_]+$Ss\\(",
+                "handler$Sp$N$Sp(?:open|read|close)$W",
+                "prepare$Sp$N{$Sp}from$W",
+                "execute$Sp$N$Ss(?:;|\\z|using$W)",
+                "call$Sp$N$Ss(?:\\(|;|\\z)",
+                "xa$Sp(?:start|begin|end|prepare|commit|rollback|recover)$W",
+                "(?:insert|replace)$Sp$ins(?:into$Sp)?$N$Q",
+                "lock{$Sp}tables?$Sp$N$Q",
+                "(?:drop|alter)$Sp(?:temporary$Sp)?(?:table|view|trigger|index)$Sp(?:if$Sp(?:not$Sp)?exists$Sp)?$N$Q",
+                "create$Sp(?:or{$Sp}replace$Sp)?(?:temporary$Sp)?(?:unique$Sp)?(?:table|view|trigger|index)$Sp(?:if{$Sp}not{$Sp}exists$Sp)?$N$Q",
+                "update$Sp(?:(?:low_priority|ignore)$Sp)*$N$Q",
+                "delete$Sp(?:(?:low_priority|quick|ignore)$Sp)*from$Sp$N$Q",
+                "truncate$Sp(?:table$Sp)?$N$Q",
+                "rename{$Sp}table$Sp$N$Q",
+              ];
+              $cmd = '[ \t]*(?:(?:source|system|connect|tee|notee|pager|nopager|prompt|edit|exit|quit|charset|resetconnection)(?:\s|;|\z)|delimiter[ \t]+(?!;{1,2}[ \t]*(?:\r?\n|\z)))';
+              $first = '~(?:\A|;)' . $Ss . '(?:' . implode('|', $st) . ')|(?:\A|[;\n])' . $cmd . '~i';
+              $refs = '~references' . $Sp . $N . $Ss . '\.' . $Ss . $N . $Ss . '\(~i';
+              $bs = '~\A(?:[^\\\\]++|\\\\[nr0Zb\'"%_\\\\])*+\\\\(?![nr0Zb\'"%_\\\\])~';
+              function refuse($why) { fwrite(STDERR, "sql guard: $why\n"); exit(1); }
+              $parts = []; $len = 0; $need = 1048576; $cap = 134217728;
+              while (true) {
+                $c = fread(STDIN, 65536);
+                if ($c === false) refuse('read failed');
+                $eof = false;
+                if ($c === '') { if (!feof(STDIN)) continue; $eof = true; }
+                else { $parts[] = $c; $len += strlen($c); if ($len < $need) continue; }
+                $b = implode('', $parts);
+                if ($eof) { $blk = $b; $carry = ''; }
+                else {
+                  $p = strrpos($b, "\n");
+                  if ($p === false) {
+                    if ($len > $cap) refuse('a line is longer than 128 MiB');
+                    $parts = [$b]; $need = $len * 2; continue;
+                  }
+                  $blk = substr($b, 0, $p + 1); $carry = substr($b, $p + 1);
+                }
+                if ($blk !== '') {
+                  $r = preg_match($first, $blk);
+                  if ($r === 0 && stripos($blk, 'references') !== false) $r = preg_match($refs, $blk);
+                  if ($r === 0) $r = preg_match($bs, $blk);
+                  if ($r === 0 && stripos($blk, 'backslash_esc') !== false) $r = 1;
+                  if ($r !== 0) refuse($r === 1 ? 'refused a statement that leaves the database' : 'pattern error ' . preg_last_error_msg());
+                  fwrite(STDOUT, $blk);
+                }
+                if ($eof) break;
+                $parts = $carry === '' ? [] : [$carry]; $len = strlen($carry); $need = 1048576;
+              }
+              PHP
+              )
+              sql_guard() { php -d memory_limit=512M -r "$SQL_GUARD_PHP"; }
+              # wpr:sql-guard end
+              # wpr:stage-check begin
+              # stage_check DIR: refuse a staged content tree with anything but plain files and directories, or one
+              # that holds the staging folder's own name.
+              stage_check() {
+                [ -d "$1/wp-content" ] || { echo "the content archive holds no wp-content/ directory" >&2; return 1; }
+                [ -z "$(find "$1" -mindepth 1 -maxdepth 1 ! -name wp-content | head -n 1)" ] || { echo "the content archive holds entries outside wp-content/" >&2; return 1; }
+                [ -z "$(find "$1" ! -type f ! -type d | head -n 1)" ] || { echo "the content archive holds links or special files" >&2; return 1; }
+                [ -z "$(find "$1" -type f -links +1 | head -n 1)" ] || { echo "the content archive holds hard links" >&2; return 1; }
+                [ -z "$(find "$1/wp-content" -mindepth 1 -maxdepth 1 -name '.wpr-stage*' | head -n 1)" ] || { echo "the content archive uses a reserved name" >&2; return 1; }
+              }
+              # wpr:stage-check end
+              download() { if command -v curl >/dev/null 2>&1; then curl -fsS --retry 3 --retry-connrefused "$1"; else wget -qO- "$1"; fi; }
+              # fetch SRC URL PIPE: the fixture on stdout, from its URL or from the pipe the caller fills.
+              fetch() { if [ "$1" = url ]; then download "$2"; else cat "/scratch/$3"; fi; }
+              [ -f /var/www/html/wp-config.php ] || { echo "no wp-config.php in the site volume: seed the stack first" >&2; exit 1; }
+              [ -n "$DB_SRC" ] && [ -n "$CONTENT_SRC" ] || { echo "database and content fixtures are required" >&2; exit 1; }
+              mkfifo /scratch/db /scratch/content
+              sql() { mysql --skip-ssl -h "$DB_HOST" -u"$WORDPRESS_DB_USER" "$@"; }
+              step "waiting for the database"
+              i=0
+              until mysqladmin --skip-ssl ping -h "$DB_HOST" -u"$WORDPRESS_DB_USER" --silent; do
+                i=$((i + 1)); [ "$i" -lt 60 ] || { echo "database not reachable" >&2; exit 1; }
+                sleep 2
+              done
+              step "emptying the database"
+              tables="$(sql -N -B "$WORDPRESS_DB_NAME" -e 'SHOW TABLES')"
+              case "$tables" in *'`'*) echo "refusing: a table name holds a backtick" >&2; exit 1 ;; esac
+              if [ -n "$tables" ]; then
+                list="$(printf '%s\n' "$tables" | sed 's/.*/`&`/' | paste -sd, -)"
+                sql "$WORDPRESS_DB_NAME" -e "SET FOREIGN_KEY_CHECKS=0; DROP TABLE IF EXISTS $list"
+              fi
+              step "restoring the database"
+              fetch "$DB_SRC" "${DB_URL:-}" db | gzip -dcf | sql_guard | sql "$WORDPRESS_DB_NAME"
+              step "restoring wp-content"
+              stage=/var/www/html/wp-content/.wpr-stage
+              mkdir -p /var/www/html/wp-content
+              rm -rf "$stage"
+              mkdir "$stage"
+              # Only the wp-content subtree is extracted, into the staging folder, and checked before it is used.
+              fetch "$CONTENT_SRC" "${CONTENT_URL:-}" content | tar -xzf - -C "$stage" wp-content
+              stage_check "$stage"
+              find /var/www/html/wp-content -mindepth 1 -maxdepth 1 ! -name .wpr-stage -exec rm -rf {} +
+              find "$stage/wp-content" -mindepth 1 -maxdepth 1 -exec mv {} /var/www/html/wp-content/ \;
+              rm -rf "$stage"
+              step "search-replace to the site URL"
+              wpc() { wp --path=/var/www/html --skip-plugins --skip-themes "$@"; }
+              from="${FROM_URL:-$(wpc option get siteurl)}"
+              if [ "$from" != "$TO_URL" ]; then
+                wpc search-replace "$from" "$TO_URL" --all-tables --report-changed-only
+              fi
+              if [ -n "$PLUGIN_SRC" ]; then
+                step "installing the plugin zip"
+                if [ "$PLUGIN_SRC" = url ]; then
+                  download "${PLUGIN_URL:-}" >/scratch/plugin.zip
+                else
+                  i=0
+                  until [ -f /scratch/plugin.zip ]; do
+                    i=$((i + 1)); [ "$i" -lt 300 ] || { echo "no plugin zip uploaded" >&2; exit 1; }
+                    sleep 1
+                  done
+                fi
+                wpc plugin install /scratch/plugin.zip --force --activate
+              fi
+              step "done"
+      volumes:
+        - name: html
+          persistentVolumeClaim:
+            claimName: ${WPR_PVC}
+        - name: scratch
+          emptyDir:
+            sizeLimit: 512Mi
