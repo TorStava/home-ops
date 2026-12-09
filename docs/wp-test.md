@@ -78,6 +78,105 @@ WordPress and no route. Reach it with `kubectl -n wp-test port-forward svc/NAME-
 `wordpress`, the password reaches your command through `with-creds`. The NetworkPolicy lets only WordPress pods reach a database, so the
 port-forward (which the stack manager may do) is the way in.
 
+## DNS and certificate for stack hostnames
+
+No cluster change is needed; the existing pieces already cover `wp-<name>.${SECRET_DOMAIN}`:
+
+- **Name resolution.** `pihole-external-dns` (`kubernetes/apps/network/`) watches `gateway-httproute` objects in every
+  namespace, filters on `${SECRET_DOMAIN}` and runs with `policy: sync`. The stack's HTTPRoute attaches to the
+  internal gateway, so external-dns publishes a CNAME `wp-<name>.<domain>` to the gateway's internal name in Pi-hole,
+  and removes it when the route goes (`down` or the reaper). LAN clients that use Pi-hole resolve it; it is not in
+  public DNS. Allow about a minute after `up` for the record to appear (the controller reacts to route events).
+- **Certificate.** The internal gateway's `https` listener serves the `*.${SECRET_DOMAIN}` certificate
+  (`kubernetes/apps/kube-system/cilium/gateway/certificate.yaml`). A wildcard covers exactly one label, and
+  `wp-<name>` is one label, so there is no certificate warning. A name with a dot in it would not match: stack names
+  cannot hold dots.
+- **Cost.** None beyond the existing hardware: no new component, record set or certificate.
+
+Check by hand: `getent hosts "$(scripts/wp-test-stack url NAME | sed 's#https://##')"` resolves, and
+`curl -sSI "$(scripts/wp-test-stack url NAME)"` returns a WordPress response without `-k`.
+
+## How-to for agents
+
+The script needs the domain: `export WP_TEST_DOMAIN=<internal domain>` (the `wp-test` namespace has no
+`cluster-secrets` Secret to read it from, on purpose) and `KUBECONFIG` pointing at the stack-manager kubeconfig.
+
+### Pilot: a plugin from a PR branch (dojo-events)
+
+```sh
+work=$(mktemp -d)
+git clone --branch <pr-branch> --depth 1 <plugin-repo-url> "$work/dojo-events"
+scripts/wp-test-stack up dojo-181 --plugin "$work/dojo-events" --ttl 4h \
+  --seed-script <path/to/the/repo's/seed-step, relative to the plugin>
+scripts/wp-test-stack url dojo-181
+```
+
+`up` does the rest: copies the plugin into `wp-content/plugins/dojo-events` (the folder name is the slug), runs
+`wp core install`, `wp plugin activate dojo-events` and the seed script. Seed data is fictional only. The seed
+step must be a `.php` (run with `wp eval-file`) or `.sh` file inside the plugin; a repo whose seed step is something
+else needs a small wrapper script in the repo.
+
+### Database: mariadb:10.6 or mysql:8.4
+
+```sh
+scripts/wp-test-stack up maria-demo --plugin ./my-plugin                      # mariadb:10.6 (default)
+scripts/wp-test-stack up mysql-demo --plugin ./my-plugin --db-image mysql:8.4  # mysql:8.4
+```
+
+For PHPUnit without WordPress, `test-db` takes the same `--db-image`:
+
+```sh
+scripts/wp-test-stack test-db unit-maria                       # mariadb:10.6
+scripts/wp-test-stack test-db unit-mysql --db-image mysql:8.4
+kubectl -n wp-test port-forward svc/unit-mysql-db 3306:3306 &   # then run the tests through with-creds
+```
+
+### Test from a browser (Playwright)
+
+```sh
+WP_URL=$(scripts/wp-test-stack url dojo-181)
+scripts/wp-test-stack with-creds dojo-181 -- sh -c 'WP_URL="$0" WP_ADMIN_PASSWORD="$WP_TEST_ADMIN_PASSWORD" npx playwright test' "$WP_URL"
+```
+
+The admin user is `admin`; the password stays in the environment of the command and is never printed. A project
+whose config reads `WP_URL` (such as the member register's e2e) needs only that override.
+
+### Change code and run again
+
+```sh
+scripts/wp-test-stack cp dojo-181 ./dojo-events      # push edits, no image or registry
+scripts/wp-test-stack seed dojo-181 --force          # run the seed again (otherwise once per script content)
+scripts/wp-test-stack wp dojo-181 option get siteurl
+```
+
+### Finish
+
+```sh
+scripts/wp-test-stack down dojo-181
+```
+
+Stacks also expire by themselves (TTL `8h` by default, 1 minute to 48 hours, checked every 5 minutes), and five
+fit at a time. Take the TTL you need, not the maximum, and `down` when done.
+
+### Failure modes
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `no domain: set WP_TEST_DOMAIN` | Export the internal domain; the namespace has no `cluster-secrets`. |
+| `stack 'x' already exists` | Name taken: `down` it, or use `seed` to repeat install and activate. |
+| Refused as the sixth stack, or a quota message | Five full stacks run at once; `list`, then `down` one you do not need. |
+| URL does not resolve right after `up` | The Pi-hole record takes about a minute; also check the host uses Pi-hole for DNS. |
+| Certificate warning | The hostname has more than one label, or the host reaches the gateway by IP. Use `url` as printed. |
+| `READY=no` in `list` | A pod is pending or not ready: `kubectl -n wp-test get pods -l wp-test/name=NAME` and `describe`. Often quota or a slow image pull. |
+| Seed skipped | Same content was applied already (see the seed contract): edit it or `seed --force`. |
+| Stack gone | TTL expired; the reaper removed it. Create it again. |
+| Plugin edits not visible | Run `cp` again; the copy is a snapshot, not a mount. |
+
+### Pilot status
+
+The pilot (`up` from the dojo-events PR branch, load by URL from the LAN, Playwright, `down`) runs after this change
+merges, because the builder applies nothing to the cluster; the result is reported on the issue.
+
 ## Limits and expiry
 
 - Quota (platform): 8 CPU / 10Gi limits, 12 pods. A full stack is 1.5 CPU / 1.5Gi (WordPress pod 1 CPU / 1Gi
