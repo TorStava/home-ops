@@ -3,7 +3,7 @@
 #
 #   wp-public-edge plan     show the rules that apply would send (no API call that changes anything)
 #   wp-public-edge apply    add or update exactly two rules, one per phase, leaving other rules alone
-#   wp-public-edge verify   probe the live hosts (routes must exist): baseline 200, /xmlrpc.php blocked, login limit trips, admin-ajax.php not limited
+#   wp-public-edge verify   probe the live hosts (routes must exist): baselines on both hosts, then /xmlrpc.php blocked, login limit trips once, admin-ajax.php not limited
 #
 # Environment (nothing is stored in the repo):
 #   WP_PUBLIC_HOSTS         exactly two names, space-separated: wptest-a.<zone> wptest-b.<zone> (all commands)
@@ -12,7 +12,8 @@
 #
 # apply never runs from CI or Flux: the operator runs it at go-live, before any route is published.
 # verify runs after the routes exist (it needs a reachable site); if it fails, take the sites down.
-# verify blocks the machine you run it from for 10 minutes (that is the rule working).
+# verify blocks the machine you run it from for 10 minutes on both hosts (one shared counter); it checks behaviour, not
+# which rule answered: finish with the Security events step of the go-live checklist in docs/wp-public.md.
 
 set -euo pipefail
 
@@ -71,13 +72,14 @@ put_rule() { # phase rule-json
   cf GET "$path"
   case "$CF_CODE" in
     200)
-      jq -e '.success == true and (.result.rules // [] | type == "array")' <<<"$CF_BODY" >/dev/null 2>&1 \
+      # A real empty ruleset has "rules": []. A missing result or missing/null rules is a malformed answer, not an empty one.
+      jq -e '.success == true and (.result | type == "object") and (.result.rules | type == "array")' <<<"$CF_BODY" >/dev/null 2>&1 \
         || die "reading $phase failed (HTTP 200 but not a ruleset); nothing was changed"
       rules="$CF_BODY" ;;
     404) rules='{"result":{"rules":[]}}' ;;
     *) die "reading $phase failed (HTTP $CF_CODE); nothing was changed" ;;
   esac
-  rules="$(jq -c --argjson r "$rule" '[(.result.rules // [])[] | select(.ref != $r.ref) | del(.last_updated, .version, .categories)] + [$r]' <<<"$rules")"
+  rules="$(jq -c --argjson r "$rule" '[.result.rules[] | select(.ref != $r.ref) | del(.last_updated, .version, .categories)] + [$r]' <<<"$rules")"
   kept="$(jq 'length - 1' <<<"$rules")"
   cf PUT "$path" "$(jq -n --argjson rules "$rules" '{rules: $rules}')"
   if [ "$CF_CODE" != 200 ] || ! jq -e '.success == true' <<<"$CF_BODY" >/dev/null 2>&1; then
@@ -87,6 +89,13 @@ put_rule() { # phase rule-json
 }
 
 # verify. Status codes and headers only, no bodies. probe sets P_CODE and P_CF (1 when the response came through Cloudflare).
+# cf-ray only proves the request crossed Cloudflare (origin responses carry it too), so verify proves behaviour, not rule
+# identity. Which rule answered is a manual step: the go-live checklist in docs/wp-public.md (Security events).
+#
+# The limit rule counts per IP and Cloudflare data centre, NOT per hostname, so both hosts share one counter and one
+# 10 minute mitigation. verify therefore runs strictly in order: (1) every baseline on both hosts, with nothing tripped
+# yet; (2) one trip, on the first host only; (3) the post-trip checks on both hosts. Host B never sees login traffic, so
+# its 429 in step 3 can only come from an edge-wide counter, not from the origin.
 probe() { # curl args...
   local hdr
   hdr="$(mktemp)"
@@ -95,35 +104,58 @@ probe() { # curl args...
   command rm -f "$hdr"
 }
 fail() { echo "FAIL $*"; FAILED=1; }
-# Cloudflare's rate-limit block is a 429 that carries cf-ray. A bare 403/404/5xx or an origin 429 is something else.
+# Cloudflare's rate-limit block is a 429 that carries cf-ray. A bare 403/404/5xx or a 429 without cf-ray is something else.
 limited() { [ "$P_CODE" = 429 ] && [ "$P_CF" = 1 ]; }
 
-verify_host() {
-  local h="$1" i hit=0 base_ajax
-  echo "== $h"
-  # Baselines first: the site must answer through Cloudflare, or the checks below prove nothing.
+BASE_AJAX=("" "")
+baseline() { # index host: nothing here may trip the limit (GET /wp-login.php is the only counted request)
+  local n="$1" h="$2"
+  echo "== baseline $h"
   probe "https://$h/wp-login.php"
-  if [ "$P_CODE" = 200 ] && [ "$P_CF" = 1 ]; then echo "ok   baseline /wp-login.php ($P_CODE)"; else fail "baseline /wp-login.php returned $P_CODE (cf=$P_CF, want 200 via Cloudflare): is the route published?"; return; fi
+  if [ "$P_CODE" = 200 ] && [ "$P_CF" = 1 ]; then echo "ok   baseline /wp-login.php ($P_CODE)"
+  elif limited; then fail "baseline /wp-login.php is already rate limited: this IP is still in the 10 minute mitigation of an earlier run; wait 10 minutes and run verify again"; return
+  else fail "baseline /wp-login.php returned $P_CODE (cf=$P_CF, want 200 via Cloudflare): is the route published?"; return; fi
   probe "https://$h/wp-admin/admin-ajax.php"
-  base_ajax="$P_CODE"
+  BASE_AJAX[n]="$P_CODE"
   case "$P_CODE" in
-    200|400)
-      if [ "$P_CF" = 1 ]; then echo "ok   baseline admin-ajax.php ($P_CODE)"; else fail "baseline admin-ajax.php not via Cloudflare"; return; fi ;;
+    200|400) if [ "$P_CF" = 1 ]; then echo "ok   baseline admin-ajax.php ($P_CODE)"; else fail "baseline admin-ajax.php not via Cloudflare"; return; fi ;;
     *) fail "baseline admin-ajax.php returned $P_CODE (want 200 or 400)"; return ;;
   esac
   probe "https://$h/xmlrpc.php"
   if [ "$P_CODE" = 403 ] && [ "$P_CF" = 1 ]; then echo "ok   /xmlrpc.php blocked ($P_CODE)"; else fail "/xmlrpc.php returned $P_CODE (cf=$P_CF, want 403 from Cloudflare)"; fi
+}
+
+trip() { # host: send login attempts until the limit answers; the IP is blocked for 10 minutes on every host afterwards
+  local h="$1" i hit=0
+  echo "== trip $h"
   for i in $(seq 1 14); do
     probe -X POST --data 'log=x&pwd=x' "https://$h/wp-login.php"
     if limited; then hit=$i; break; fi
-    if [ "$P_CODE" != 200 ]; then fail "/wp-login.php returned $P_CODE on request $i (not a Cloudflare rate-limit 429)"; return; fi
+    if [ "$P_CODE" != 200 ]; then fail "/wp-login.php returned $P_CODE on request $i (not a Cloudflare rate-limit 429)"; return 1; fi
   done
-  if [ "$hit" -gt 0 ]; then echo "ok   /wp-login.php rate limited after $hit requests (429)"; else fail "/wp-login.php never limited in 14 requests"; return; fi
-  # This IP is now blocked for 10 minutes: wp-admin must show it, admin-ajax.php must still answer as in the baseline.
+  if [ "$hit" -gt 0 ]; then echo "ok   /wp-login.php rate limited after $hit requests (429)"; else fail "/wp-login.php never limited in 14 requests"; return 1; fi
+}
+
+after_trip() { # index host first(1|0)
+  local n="$1" h="$2"
+  echo "== after trip $h"
   probe "https://$h/wp-admin/"
-  if limited; then echo "ok   /wp-admin/ rate limited for this IP (429)"; else fail "/wp-admin/ returned $P_CODE (cf=$P_CF) while limited (want Cloudflare 429)"; fi
+  if limited; then
+    if [ "$3" = 1 ]; then echo "ok   /wp-admin/ rate limited for this IP (429)"
+    else echo "ok   /wp-admin/ rate limited here too, with no login traffic on this host (one shared edge counter, 429)"; fi
+  else fail "/wp-admin/ returned $P_CODE (cf=$P_CF) while limited (want Cloudflare 429)"; fi
   probe "https://$h/wp-admin/admin-ajax.php"
-  if [ "$P_CODE" = "$base_ajax" ] && [ "$P_CF" = 1 ]; then echo "ok   admin-ajax.php not limited ($P_CODE)"; else fail "admin-ajax.php returned $P_CODE (cf=$P_CF) while limited; baseline was $base_ajax"; fi
+  if [ "$P_CODE" = "${BASE_AJAX[n]}" ] && [ "$P_CF" = 1 ]; then echo "ok   admin-ajax.php not limited ($P_CODE)"; else fail "admin-ajax.php returned $P_CODE (cf=$P_CF) while limited; baseline was ${BASE_AJAX[n]}"; fi
+}
+
+verify_all() {
+  baseline 0 "${HOSTS[0]}"
+  baseline 1 "${HOSTS[1]}"
+  # A failed baseline makes the trip meaningless and would block this IP for nothing.
+  [ "$FAILED" = 0 ] || return 0
+  trip "${HOSTS[0]}" || return 0
+  after_trip 0 "${HOSTS[0]}" 1
+  after_trip 1 "${HOSTS[1]}" 0
 }
 
 FAILED=0
@@ -135,7 +167,7 @@ case "${1:-}" in
     put_rule http_ratelimit "$(limit_rule)" ;;
   verify)
     validate_hosts
-    for h in "${HOSTS[@]}"; do verify_host "$h"; done
+    verify_all
     [ "$FAILED" = 0 ] || exit 1 ;;
-  *) sed -n 2,16p "$0"; exit 2 ;;
+  *) sed -n 2,17p "$0"; exit 2 ;;
 esac

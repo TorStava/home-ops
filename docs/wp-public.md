@@ -48,11 +48,24 @@ probes the live sites:
     # publish the routes (tunnel entries, CNAMEs), wait until the sites answer
     scripts/wp-public-edge verify                  # blocks the caller's IP for 10 minutes
 
-`verify` first checks a baseline (`/wp-login.php` answers 200 and `admin-ajax.php` 200 or 400, both through
-Cloudflare), then shows `/xmlrpc.php` blocked (403), the login limit tripping (a Cloudflare 429 within 14
-requests) and `/wp-admin/` limited, and that `admin-ajax.php` still answers as in the baseline. A bare 403, a 404, a
-5xx or a 429 that did not come through Cloudflare counts as a failure, never as rate limiting. If `verify` fails,
-take the sites down (`scale ... --replicas=0` below) and remove the routes until it passes.
+The login limit counts per IP and Cloudflare data centre, not per hostname: both test hosts share one counter and
+one 10 minute mitigation. `verify` therefore runs in a fixed order. (1) Baselines on both hosts, before anything is
+tripped: `/wp-login.php` answers 200 and `admin-ajax.php` 200 or 400, both through Cloudflare, and `/xmlrpc.php` is
+blocked (403). A failed baseline stops the run before the trip. (2) One trip, on the first host only: POSTs to
+`/wp-login.php` until a Cloudflare 429 (within 14). (3) The first host's `/wp-admin/` is limited and `admin-ajax.php`
+still answers as in its baseline; the second host, which got no login traffic, is limited on `/wp-admin/` too (that
+shows one edge-wide counter, not an origin limiter) and its `admin-ajax.php` still answers. A bare 403, a 404, a 5xx
+or a 429 without `cf-ray` counts as a failure, never as rate limiting. Run `verify` again only 10 minutes later: a
+baseline that is already limited fails with that message. If `verify` fails, take the sites down
+(`scale ... --replicas=0` below) and remove the routes until it passes.
+
+`cf-ray` only proves a response crossed Cloudflare (origin responses carry it too), so `verify` proves behaviour, not
+which rule answered. Rule identity is a manual go-live step, after `verify`: in the Cloudflare dashboard open
+Security > Events, filter on the verify machine's IP and on the rule descriptions `wp-public: block xmlrpc` (action
+block) and `wp-public: login and wp-admin limit` (action block, the rate-limit rule), and confirm both rules logged
+events for the two hosts. No event for a rule means its 403 or 429 came from somewhere else: take the sites down.
+Automating this needs the GraphQL analytics API and a second token scope; it was left out as too fragile for a
+go-live gate.
 `WP_PUBLIC_HOSTS` is required by every command; empty, missing, extra or mismatched names are refused.
 
 `apply` replaces only the two rules it owns (by `ref`) in the zone's custom-rules and rate-limit phases and keeps

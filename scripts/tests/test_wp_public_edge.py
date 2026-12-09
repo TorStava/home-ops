@@ -33,6 +33,26 @@ if "api.cloudflare.com" in url:
         open(cfg["put_log"], "a").write(json.dumps(json.loads(data)) + "\n")
 else:
     key = method + " /" + url.split("/", 3)[3]
+edge = cfg.get("edge")
+if edge is not None and "api.cloudflare.com" not in url:
+    # One counter for both hosts (ip+colo): wp-login and wp-admin requests count, admin-ajax and xmlrpc do not.
+    path = "/" + url.split("/", 3)[3]
+    host = url.split("/")[2]
+    log = st.setdefault("log", []); log.append(host + " " + method + " " + path)
+    counted = path.startswith("/wp-login.php") or (path.startswith("/wp-admin") and "admin-ajax" not in path)
+    code = 200
+    if "admin-ajax" in path: code = edge.get("ajax", 200)
+    elif path.startswith("/xmlrpc.php"): code = edge.get("xmlrpc", 403)
+    elif counted:
+        st["n"] = st.get("n", 0) + 1
+        if st["n"] > edge.get("limit", 10) or st.get("tripped"):
+            st["tripped"] = True; code = edge.get("limited", 429)
+        elif edge.get("origin_429_after") and method == "POST" and st["n"] > edge["origin_429_after"]:
+            code = 429
+    json.dump(st, open(st_path, "w"))
+    if hdr: open(hdr, "w").write("HTTP/2 %d\r\n%s" % (code, "cf-ray: abc\r\n" if edge.get("cf", True) else ""))
+    if wfmt: sys.stdout.write(wfmt.replace("\\n", "\n").replace("%{http_code}", str(code)))
+    sys.exit(0)
 seq = cfg["routes"].get(key)
 if seq is None: seq = cfg["routes"].get("default", [[404, ""]])
 skey = key + "@" + url.split("/")[2]
@@ -47,14 +67,16 @@ if wfmt: sys.stdout.write(wfmt.replace("\\n", "\n").replace("%{http_code}", str(
 '''
 
 
-def run(tmp, args, routes=None, env=None, cf=True):
+def run(tmp, args, routes=None, env=None, cf=True, edge=None, state=None):
     tmp = Path(tmp)
     bindir = tmp / "bin"
     bindir.mkdir(exist_ok=True)
     (bindir / "curl").write_text(FAKE_CURL)
     (bindir / "curl").chmod(0o755)
     cfg = tmp / "cfg.json"
-    cfg.write_text(json.dumps({"routes": routes or {}, "cf": cf, "put_log": str(tmp / "puts")}))
+    cfg.write_text(json.dumps({"routes": routes or {}, "cf": cf, "edge": edge, "put_log": str(tmp / "puts")}))
+    if state is not None:
+        (tmp / "cfg.json.state").write_text(json.dumps(state))
     e = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "FAKE_CFG": str(cfg)}
     for k in ("WP_PUBLIC_HOSTS", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ZONE_ID"):
         e.pop(k, None)
@@ -91,6 +113,29 @@ def test_apply_aborts_on_200_that_is_not_a_ruleset(tmp_path):
     r = run(tmp_path, ["apply"], {GET_C: [[200, '{"success":false,"errors":[{"code":1}]}']]}, API)
     assert r.returncode != 0
     assert not (tmp_path / "puts").exists()
+
+
+def test_apply_aborts_on_malformed_success_without_put(tmp_path):
+    for body in ('{"success":true}', '{"success":true,"result":{}}', '{"success":true,"result":null}',
+                 '{"success":true,"result":{"rules":null}}', '{"success":true,"result":[]}', 'not json', ''):
+        for get in (GET_C, GET_R):
+            r = run(tmp_path, ["apply"], {GET_C: [[200, ruleset()]], GET_R: [[200, ruleset()]], get: [[200, body]],
+                                          PUT_C: put_ok(1), PUT_R: put_ok(1)}, API)
+            assert r.returncode != 0, (body, get)
+            assert "not a ruleset" in r.stderr
+            # the second phase is never reached when the first fails; the first PUT may only have happened for a healthy phase
+            puts = (tmp_path / "puts").read_text().splitlines() if (tmp_path / "puts").exists() else []
+            assert len(puts) == (0 if get == GET_C else 1), (body, get)
+            if puts: assert json.loads(puts[0])["rules"][0]["ref"] == "wp-public-block-xmlrpc"
+            for f in ("puts", "cfg.json.state"):
+                (tmp_path / f).unlink(missing_ok=True)
+
+
+def test_apply_accepts_a_real_empty_ruleset(tmp_path):
+    empty = '{"success":true,"result":{"rules":[]}}'
+    r = run(tmp_path, ["apply"], {GET_C: [[200, empty]], GET_R: [[200, empty]], PUT_C: put_ok(1), PUT_R: put_ok(1)}, API)
+    assert r.returncode == 0, r.stderr
+    assert len((tmp_path / "puts").read_text().splitlines()) == 2
 
 
 def test_apply_creates_when_entrypoint_missing(tmp_path):
@@ -143,87 +188,107 @@ def test_plan_accepts_the_two_names(tmp_path):
 
 
 # --- verify -----------------------------------------------------------------
+# The fake edge keeps ONE counter for both hosts, like the real rule (ip + colo, not hostname).
 
-def site(trip_at=3, ajax=200, xmlrpc=403, admin=429, login_after=429):
-    """Routes for the verify probes; the fake counts per host, so both hosts see the same sequence."""
-    return {
-        "GET /wp-login.php": [[200, ""]],
-        "POST /wp-login.php": [[200, ""]] * (trip_at - 1) + [[login_after, ""]],
-        "GET /wp-admin/": [[admin, ""]],
-        "GET /wp-admin/admin-ajax.php": [[200, ""]] if ajax == 200 else [[200, ""], [ajax, ""]],
-        "GET /xmlrpc.php": [[xmlrpc, ""]],
-    }
+def verify(tmp_path, edge=None, **kw):
+    return run(tmp_path, ["verify"], {}, {"WP_PUBLIC_HOSTS": HOSTS}, edge=edge or {}, **kw)
 
 
-def verify(tmp_path, routes, **kw):
-    return run(tmp_path, ["verify"], routes, {"WP_PUBLIC_HOSTS": HOSTS}, **kw)
+def calls(tmp_path):
+    return json.loads((tmp_path / "cfg.json.state").read_text())["log"]
 
 
 def test_verify_passes_on_a_correct_edge(tmp_path):
-    r = verify(tmp_path, site())
+    r = verify(tmp_path)
     out = r.stdout
     assert r.returncode == 0, out
-    assert out.count("== wptest-") == 2 and "FAIL" not in out
-    assert "baseline /wp-login.php" in out
-    assert out.count("rate limited after 3 requests") == 2
+    assert "FAIL" not in out
+    assert out.count("baseline /wp-login.php") == 2
+    assert out.count("rate limited after") == 1
     assert out.count("admin-ajax.php not limited (200)") == 2
+    assert "one shared edge counter" in out
+
+
+def test_verify_orders_baselines_before_the_single_trip(tmp_path):
+    verify(tmp_path)
+    log = calls(tmp_path)
+    posts = [i for i, c in enumerate(log) if " POST " in c]
+    assert posts and all(log[i].startswith("wptest-a.") for i in posts), "trip must be on host A only"
+    first_post = posts[0]
+    for h in ("wptest-a.example.com", "wptest-b.example.com"):
+        assert any(c == f"{h} GET /wp-login.php" for c in log[:first_post]), "baseline of " + h + " before the trip"
+        assert any(c == f"{h} GET /xmlrpc.php" for c in log[:first_post])
+    # host B's only wp-login traffic is its baseline; the post-trip check on B is wp-admin
+    assert [c for c in log if c.startswith("wptest-b.") and "wp-login" in c] == ["wptest-b.example.com GET /wp-login.php"]
+
+
+def test_verify_second_host_baseline_survives_the_shared_counter(tmp_path):
+    # With the counter shared, tripping host A first and probing host B afterwards would 429 B's baseline.
+    # A tight limit (baselines + trip must fit) still passes because every baseline runs before the trip.
+    r = verify(tmp_path, {"limit": 4})
+    assert r.returncode == 0, r.stdout
 
 
 def test_verify_fails_when_unreachable_baseline(tmp_path):
-    r = verify(tmp_path, {"GET /wp-login.php": [[404, ""]]})
+    r = run(tmp_path, ["verify"], {"GET /wp-login.php": [[404, ""]]}, {"WP_PUBLIC_HOSTS": HOSTS})
     assert r.returncode == 1
     assert "baseline" in r.stdout and "is the route published" in r.stdout
 
 
+def test_verify_failed_baseline_sends_no_trip_traffic(tmp_path):
+    r = verify(tmp_path, {"ajax": 404})
+    assert r.returncode == 1
+    assert "baseline admin-ajax.php returned 404" in r.stdout
+    assert not any(" POST " in c for c in calls(tmp_path))
+
+
+    r = verify(tmp_path, {"limit": 10}, state={"n": 99, "tripped": True, "log": []})
+    assert r.returncode == 1
+    assert "wait 10 minutes" in r.stdout
+    assert not any(" POST " in c for c in calls(tmp_path))
+
+
 def test_verify_bare_403_is_not_rate_limiting(tmp_path):
-    routes = site(login_after=403)
-    r = verify(tmp_path, routes)
+    r = verify(tmp_path, {"limited": 403})
     assert r.returncode == 1
     assert "not a Cloudflare rate-limit 429" in r.stdout
     assert "rate limited after" not in r.stdout
 
 
-def test_verify_origin_429_without_cloudflare_is_not_a_trip(tmp_path):
-    r = verify(tmp_path, site(), cf=False)
+def test_verify_without_cloudflare_headers_fails(tmp_path):
+    r = verify(tmp_path, {"cf": False})
     assert r.returncode == 1
     assert "baseline" in r.stdout
 
 
+def test_verify_origin_429_is_not_our_edge_counter(tmp_path):
+    # An origin that answers 429 to login POSTs (through Cloudflare, cf-ray present) but no edge rule:
+    # the trip looks fine on host A, but host B has no login traffic and is never limited at wp-admin.
+    r = verify(tmp_path, {"limit": 1000, "origin_429_after": 4})
+    assert r.returncode == 1
+    assert "/wp-admin/ returned 200" in r.stdout
+
+
+def test_verify_unrelated_rule_429_on_wp_login_only_is_caught(tmp_path):
+    # Another rule limits POST /wp-login.php only; wp-admin is not covered, so the wp-admin checks fail.
+    r = verify(tmp_path, {"limit": 1000, "origin_429_after": 3})
+    assert r.returncode == 1
+    assert "/wp-admin/ returned 200" in r.stdout
+
+
 def test_verify_admin_ajax_404_is_a_failure(tmp_path):
-    r = verify(tmp_path, site(ajax=404))
+    r = verify(tmp_path, {"ajax": 404})
     assert r.returncode == 1
     assert "admin-ajax.php returned 404" in r.stdout
 
 
-def test_verify_admin_ajax_blocked_is_a_failure(tmp_path):
-    r = verify(tmp_path, site(ajax=429))
-    assert r.returncode == 1
-    assert "admin-ajax.php returned 429" in r.stdout
-
-
-def test_verify_baseline_admin_ajax_404_stops(tmp_path):
-    routes = site()
-    routes["GET /wp-admin/admin-ajax.php"] = [[404, ""]]
-    r = verify(tmp_path, routes)
-    assert r.returncode == 1
-    assert "baseline admin-ajax.php returned 404" in r.stdout
-
-
 def test_verify_never_limited_fails(tmp_path):
-    routes = site()
-    routes["POST /wp-login.php"] = [[200, ""]]
-    r = verify(tmp_path, routes)
+    r = verify(tmp_path, {"limit": 1000})
     assert r.returncode == 1
     assert "never limited" in r.stdout
 
 
-def test_verify_wp_admin_not_limited_fails(tmp_path):
-    r = verify(tmp_path, site(admin=403))
-    assert r.returncode == 1
-    assert "/wp-admin/ returned 403" in r.stdout
-
-
 def test_verify_xmlrpc_not_blocked_fails(tmp_path):
-    r = verify(tmp_path, site(xmlrpc=200))
+    r = verify(tmp_path, {"xmlrpc": 200})
     assert r.returncode == 1
     assert "/xmlrpc.php returned 200" in r.stdout
