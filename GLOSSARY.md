@@ -30,3 +30,8 @@ The namespace-scoped ServiceAccount in `wp-test` that creates and deletes the ep
 
 **Stack** (wp-test):
 One ephemeral WordPress test environment (WordPress, database, route) created by `scripts/wp-test-stack`; every object carries `wp-test/name`, and the anchor ConfigMap `<name>-stack` claims the name, records its expiry and owns every other object. The reaper CronJob deletes expired stacks (by anchor UID) (`docs/wp-test.md`).
+
+## Monitoring
+
+**Gateway certificate probe**:
+A blackbox-exporter `Probe` that reads the certificate one gateway (internal, external or direct) serves for a representative host; it feeds the `GatewayCert*` alerts (`docs/cert-expiry.md`).

@@ -1,0 +1,43 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cert-expiry-rules
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: cert-expiry.rules
+      rules:
+        - alert: GatewayCertExpiringSoon
+          expr: |
+            (probe_ssl_earliest_cert_expiry{job="blackbox-cert-expiry"} - time()) < 21 * 86400
+            and
+            (probe_ssl_earliest_cert_expiry{job="blackbox-cert-expiry"} - time()) >= 7 * 86400
+          for: 10m
+          annotations:
+            summary: >-
+              The certificate on the {{ $labels.gateway }} gateway expires in {{ $value | humanizeDuration }}
+          labels:
+            severity: warning
+
+        - alert: GatewayCertExpiryCritical
+          expr: |
+            (probe_ssl_earliest_cert_expiry{job="blackbox-cert-expiry"} - time()) < 7 * 86400
+          for: 10m
+          annotations:
+            summary: >-
+              The certificate on the {{ $labels.gateway }} gateway expires in {{ $value | humanizeDuration }}
+          labels:
+            severity: critical
+
+        - alert: GatewayCertProbeFailing
+          expr: |
+            probe_success{job="blackbox-cert-expiry"} == 0
+          for: 10m
+          annotations:
+            summary: >-
+              The certificate probe of the {{ $labels.gateway }} gateway has failed for 10 minutes
+          labels:
+            severity: critical
