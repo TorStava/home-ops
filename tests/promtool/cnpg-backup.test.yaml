@@ -4,28 +4,83 @@ rule_files:
 evaluation_interval: 1m
 tests:
   - interval: 5m
-    name: stale backup fires after 36h, fresh one does not
+    name: stale, never-backed-up, missing-series and healthy clusters
     input_series:
-      # 1h-old backup stays fresh; the stale one was taken at t=0 and never renewed.
-      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",pod="stale-1"}'
-        values: '0+0x600'
-      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",pod="fresh-1"}'
+      # Healthy: both instances refresh the timestamp every 30m.
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",job="db/fresh",pod="fresh-1"}'
         values: '0+1800x600'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",job="db/fresh",pod="fresh-2"}'
+        values: '0+1800x600'
+      - series: 'cnpg_collector_up{namespace="db",job="db/fresh",pod="fresh-1"}'
+        values: '1x600'
+      # Stale: taken at t=0, never renewed; a replica reports it too (one alert per cluster).
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",job="db/stale",pod="stale-1"}'
+        values: '0+0x600'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",job="db/stale",pod="stale-2"}'
+        values: '0+0x600'
+      - series: 'cnpg_collector_up{namespace="db",job="db/stale",pod="stale-1"}'
+        values: '1x600'
+      # Never backed up: the plugin exports 0 (as cnpg_collector_last_failed_backup_timestamp
+      # does live for "never failed"), so time() - 0 is huge from the start.
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",job="db/never",pod="never-1"}'
+        values: '0x600'
+      - series: 'cnpg_collector_up{namespace="db",job="db/never",pod="never-1"}'
+        values: '1x600'
+      # Failover: the old primary's series ends at 10h, the new pod keeps the fresh value.
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",job="db/failover",pod="failover-1"}'
+        values: '0+1800x120 _x480'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",job="db/failover",pod="failover-2"}'
+        values: '_x120 216000+1800x480'
+      - series: 'cnpg_collector_up{namespace="db",job="db/failover",pod="failover-2"}'
+        values: '1x600'
+      # Sidecar exports nothing, instance is up.
+      - series: 'cnpg_collector_up{namespace="db",job="db/nometric",pod="nometric-1"}'
+        values: '1x600'
     alert_rule_test:
       - eval_time: 30h
         alertname: CNPGBackupStale
-        exp_alerts: []
-      - eval_time: 37h
-        alertname: CNPGBackupStale
         exp_alerts:
-          - exp_labels: {severity: critical, namespace: db, pod: stale-1}
+          # Only "nometric" fires early: promtool time() starts at 0, so "never" (value 0) and
+          # "stale" cross 36h of age at 36h of test time.
+          - exp_labels: {severity: critical, namespace: db, job: db/nometric}
             exp_annotations:
               summary: A CNPG cluster has no completed base backup for over 36 hours
               description: >-
-                The last completed barman base backup of the cluster behind pod stale-1 in
-                db is older than 36 hours (or there never was one). Check the
+                The last completed barman base backup of cluster db/nometric is older than
+                36 hours (or there never was one, or the plugin exports no metric). Check the
                 ScheduledBackup and the latest Backup resources, the plugin sidecar logs and the
-                object store credentials. See docs/backups.md.
+                object store credentials.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md
+      - eval_time: 37h
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: db, job: db/never}
+            exp_annotations:
+              summary: A CNPG cluster has no completed base backup for over 36 hours
+              description: >-
+                The last completed barman base backup of cluster db/never is older than
+                36 hours (or there never was one, or the plugin exports no metric). Check the
+                ScheduledBackup and the latest Backup resources, the plugin sidecar logs and the
+                object store credentials.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md
+          - exp_labels: {severity: critical, namespace: db, job: db/nometric}
+            exp_annotations:
+              summary: A CNPG cluster has no completed base backup for over 36 hours
+              description: >-
+                The last completed barman base backup of cluster db/nometric is older than
+                36 hours (or there never was one, or the plugin exports no metric). Check the
+                ScheduledBackup and the latest Backup resources, the plugin sidecar logs and the
+                object store credentials.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md
+          - exp_labels: {severity: critical, namespace: db, job: db/stale}
+            exp_annotations:
+              summary: A CNPG cluster has no completed base backup for over 36 hours
+              description: >-
+                The last completed barman base backup of cluster db/stale is older than
+                36 hours (or there never was one, or the plugin exports no metric). Check the
+                ScheduledBackup and the latest Backup resources, the plugin sidecar logs and the
+                object store credentials.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md
   - interval: 1m
     name: WAL archive failures
     input_series:
@@ -47,4 +102,4 @@ tests:
                 Pod failing-1 in db keeps failing to archive WAL to the
                 object store. Point-in-time recovery has a gap and WAL accumulates on the volume.
                 Check the plugin sidecar logs and the object store credentials and reachability.
-                See docs/backups.md.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md

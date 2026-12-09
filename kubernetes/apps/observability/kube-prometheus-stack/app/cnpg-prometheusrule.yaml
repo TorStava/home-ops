@@ -8,20 +8,29 @@ spec:
   groups:
     - name: cnpg-backup.rules
       rules:
-        # The barman-cloud plugin sidecar of the primary exports the timestamps (seconds). 0 means
-        # no completed base backup was ever seen. The series follows the primary pod, so after a
-        # failover it is briefly absent: that is why this does not alert on absent().
+        # The barman-cloud plugin sidecar of every instance (primary and replicas) exports the
+        # timestamp of the last completed base backup, in seconds. Measured live: all pods carry
+        # it, and 0 is the "none yet" value (the legacy cnpg_collector_last_available_backup_timestamp
+        # is 0 on every pod when the plugin does the backups, so never use it). Aggregating with
+        # max by cluster (job is namespace/cluster) gives one alert per cluster and survives a
+        # failover. The second branch fires for a cluster that reports up but exports no barman
+        # series at all (sidecar missing or broken).
         - alert: CNPGBackupStale
           expr: |
-            time() - barman_cloud_cloudnative_pg_io_last_available_backup_timestamp > 36 * 3600
+            (time() - max by (namespace, job) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp) > 36 * 3600)
+            or
+            (count by (namespace, job) (cnpg_collector_up)
+              unless on (namespace, job)
+              count by (namespace, job) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp))
           for: 15m
           annotations:
             summary: A CNPG cluster has no completed base backup for over 36 hours
             description: >-
-              The last completed barman base backup of the cluster behind pod {{ $labels.pod }} in
-              {{ $labels.namespace }} is older than 36 hours (or there never was one). Check the
+              The last completed barman base backup of cluster {{ $labels.job }} is older than
+              36 hours (or there never was one, or the plugin exports no metric). Check the
               ScheduledBackup and the latest Backup resources, the plugin sidecar logs and the
-              object store credentials. See docs/backups.md.
+              object store credentials.
+            runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md
           labels:
             severity: critical
 
@@ -37,6 +46,6 @@ spec:
               Pod {{ $labels.pod }} in {{ $labels.namespace }} keeps failing to archive WAL to the
               object store. Point-in-time recovery has a gap and WAL accumulates on the volume.
               Check the plugin sidecar logs and the object store credentials and reachability.
-              See docs/backups.md.
+            runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md
           labels:
             severity: critical
