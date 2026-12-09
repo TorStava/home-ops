@@ -32,3 +32,4 @@ secret.yaml
 /docs/*
 !/docs/adr/
 !/docs/cert-expiry.md
+!/docs/immich-metrics.md
