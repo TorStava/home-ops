@@ -11,7 +11,7 @@
 #   wp-test-stack seed NAME [options]    (re)run install, activate, seed (once per content; --force)
 #   wp-test-stack wp NAME ARGS...        run wp-cli in the stack
 #
-# Needs kubectl (a kubeconfig for the stack-manager ServiceAccount), jq, openssl, envsubst, tar.
+# Needs kubectl (a kubeconfig for the stack-manager ServiceAccount), curl, jq, openssl, envsubst, tar.
 # Nothing here uses cluster-admin: the ServiceAccount only reaches the wp-test namespace.
 
 set -euo pipefail
@@ -101,10 +101,31 @@ gen_password() { openssl rand -hex 16; }
 # or a failed `up`'s clean-up) is refused instead of removing the new stack.
 anchor_uid() { k get configmap "$1-stack" -o jsonpath='{.metadata.uid}' 2>/dev/null; }
 
+# uid_delete PATH UID: DELETE PATH with a UID precondition and print the HTTP status. `kubectl delete --raw` ignores
+# a body, so this goes through `kubectl proxy` (loopback, the caller's own credentials) and curl.
+uid_delete() {
+  local path="$1" uid="$2" dir pid port code="" _
+  dir="$(mktemp -d)"
+  kubectl proxy --port=0 >"$dir/proxy" 2>/dev/null &
+  pid=$!
+  for _ in $(seq 50); do
+    port="$(sed -n 's/^Starting to serve on 127\.0\.0\.1:\([0-9]*\)$/\1/p' "$dir/proxy")"
+    [ -n "$port" ] && break
+    sleep 0.1
+  done
+  if [ -n "${port:-}" ]; then
+    code="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H 'Content-Type: application/json' \
+      -d "{\"kind\":\"DeleteOptions\",\"apiVersion\":\"v1\",\"propagationPolicy\":\"Background\",\"preconditions\":{\"uid\":\"$uid\"}}" \
+      "http://127.0.0.1:$port$path")" || true
+  fi
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  command rm -rf "$dir"
+  echo "${code:-000}"
+}
+
 delete_anchor() {
-  local n="$1" uid="$2"
-  printf '{"kind":"DeleteOptions","apiVersion":"v1","propagationPolicy":"Background","preconditions":{"uid":"%s"}}' "$uid" |
-    k delete --raw "/api/v1/namespaces/$NS/configmaps/$n-stack" -f - >/dev/null 2>&1
+  case "$(uid_delete "/api/v1/namespaces/$NS/configmaps/$1-stack" "$2")" in 200 | 202) ;; *) return 1 ;; esac
 }
 
 # Objects of stack $1 other than the claim $2 (the anchor itself) and its dependents (empty $2: any object): leftovers of a removal that is still

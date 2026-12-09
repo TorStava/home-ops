@@ -19,9 +19,32 @@ expired() {
     .items[] | select(expiry <= $now) | "\(.metadata.labels["wp-test/name"] // "") \(.metadata.uid)"'
 }
 
+# uid_delete PATH UID: DELETE PATH with a UID precondition and print the HTTP status. `kubectl delete --raw` ignores
+# a body, so this goes through `kubectl proxy` (loopback, the caller's own credentials) and curl.
+uid_delete() {
+  local path="$1" uid="$2" dir pid port code="" _
+  dir="$(mktemp -d)"
+  kubectl proxy --port=0 >"$dir/proxy" 2>/dev/null &
+  pid=$!
+  for _ in $(seq 50); do
+    port="$(sed -n 's/^Starting to serve on 127\.0\.0\.1:\([0-9]*\)$/\1/p' "$dir/proxy")"
+    [ -n "$port" ] && break
+    sleep 0.1
+  done
+  if [ -n "${port:-}" ]; then
+    code="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H 'Content-Type: application/json' \
+      -d "{\"kind\":\"DeleteOptions\",\"apiVersion\":\"v1\",\"propagationPolicy\":\"Background\",\"preconditions\":{\"uid\":\"$uid\"}}" \
+      "http://127.0.0.1:$port$path")" || true
+  fi
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  command rm -rf "$dir"
+  echo "${code:-000}"
+}
+
 # reap_one NAME UID: 0 reaped or already gone or replaced (left alone), 1 failed.
 reap_one() {
-  local name="$1" uid="$2" out
+  local name="$1" uid="$2" code
   if ! [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$ ]]; then
     echo "skipping odd stack name" >&2
     return 1
@@ -30,16 +53,13 @@ reap_one() {
   if [ "${DRY_RUN:-0}" = 1 ]; then
     return 0
   fi
-  if out="$(printf '{"kind":"DeleteOptions","apiVersion":"v1","propagationPolicy":"Background","preconditions":{"uid":"%s"}}' "$uid" |
-    kubectl -n "$ns" delete --raw "/api/v1/namespaces/$ns/configmaps/$name-stack" -f - 2>&1)"; then
-    echo "reaped $name"
-    return 0
-  fi
-  case "$out" in
-    *NotFound* | *"not found"*) echo "stack $name is already gone" ;;
-    *Conflict* | *UID*) echo "stack $name was replaced since the snapshot: left alone" ;;
+  code="$(uid_delete "/api/v1/namespaces/$ns/configmaps/$name-stack" "$uid")"
+  case "$code" in
+    200 | 202) echo "reaped $name" ;;
+    404) echo "stack $name is already gone" ;;
+    409 | 422) echo "stack $name was replaced since the snapshot: left alone" ;;
     *)
-      echo "failed to reap $name: $out" >&2
+      echo "failed to reap $name: HTTP $code" >&2
       return 1
       ;;
   esac

@@ -19,7 +19,7 @@ The template is plain YAML with `${WPT_*}` placeholders, filled by the script wi
 ## Use
 
 Needs `kubectl` with a kubeconfig for the `stack-manager` ServiceAccount (token in the `stack-manager-token`
-Secret), plus `jq`, `openssl`, `envsubst` and `tar`.
+Secret), plus `curl`, `jq`, `openssl`, `envsubst` and `tar`.
 
 ```sh
 scripts/wp-test-stack up demo --plugin ./my-plugin --seed-script tests/seed.php
