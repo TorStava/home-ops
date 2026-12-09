@@ -4,7 +4,7 @@ apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
   name: &app wp-test
-  namespace: &namespace wp-test
+  namespace: flux-system
 spec:
   commonMetadata:
     labels:
@@ -15,14 +15,15 @@ spec:
   interval: 1h
   retryInterval: 2m
   path: ./kubernetes/apps/wp-test/platform/app
-  # Prune stays on for the platform objects below; stack objects are not in this Kustomization's inventory, so
-  # Flux never touches them. The Namespace itself carries kustomize.toolkit.fluxcd.io/prune: disabled (common
-  # component), so removing this folder from git does not delete the namespace and every stack in it.
-  prune: true
+  # Prune is off on purpose. Stacks outlive this Kustomization, and their isolation is the NetworkPolicies and the
+  # admission binding below: with prune on, deleting this folder (or the Kustomization) would delete them and
+  # leave the surviving stacks open. With it off they stay until an operator removes them by hand after the
+  # stacks are gone (docs/wp-test.md, "Removing the platform"). The Namespace is also prune: disabled.
+  prune: false
   sourceRef:
     kind: GitRepository
     name: flux-system
     namespace: flux-system
-  targetNamespace: *namespace
+  targetNamespace: wp-test
   timeout: 5m
   wait: false

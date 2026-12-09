@@ -18,7 +18,7 @@ The labels come from three places:
 
 | Namespace | enforce | warn / audit | Set in |
 | --- | --- | --- | --- |
-| `cert-manager`, `database`, `default`, `external-secrets`, `external-services`, `home-automation`, `immich-direct`, `network`, `observability`, `security`, `self-hosted`, `volsync-system`, `wp-test` | `baseline` | `baseline` | `cluster-apps` patch, common component |
+| `cert-manager`, `database`, `default`, `external-secrets`, `external-services`, `home-automation`, `immich-direct`, `network`, `observability`, `security`, `self-hosted`, `volsync-system`, `wp-test` | `baseline` | `baseline` | `cluster-apps` patch, common component (`wp-test`: its own `namespace.yaml`, no common component, `docs/wp-test.md`) |
 | `kube-node-lease`, `kube-public` | `baseline` | not set | `kubernetes/apps/builtin-namespaces.yaml` |
 | `cilium-secrets` (created by the Cilium chart) | `baseline` | not set | `secretsNamespaceLabels` in the Cilium HelmRelease |
 | `flux-system` | none | `baseline` | Flux Operator (FluxInstance kustomize patch) |
