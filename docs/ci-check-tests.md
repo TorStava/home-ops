@@ -17,4 +17,10 @@ To check the actual checkout after changing manifests, run:
 ```sh
 python3 scripts/check-authentik-blueprints.py
 python3 scripts/check-external-routes.py
+python3 scripts/check-markdown-links.py
 ```
+
+`check-markdown-links.py` needs only Python. It fails on a relative link in a tracked
+Markdown file whose target does not exist (fenced code and inline code are ignored), and
+when a file under `docs/` or `docs/adr/` is missing from the index in
+[README.md](README.md). A new doc gets its line in the index in the same PR.
