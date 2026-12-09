@@ -139,7 +139,8 @@ scale WordPress back up and release the lock. Each step logs its elapsed time.
   moved on, so a lock another run replaced or took is never touched. A released lock is taken over the same way. The
   fixture Secret is named per run (`<site>-reset-<run id>`) and is made with `kubectl create`, which fails if the name
   exists, so a Secret that is not ours is never updated. The script records the UID of the Secret it created, only
-  after the create succeeded, and deletes it at the end with a UID precondition: a Secret that was replaced meanwhile
+  after the create succeeded, and deletes it at the end with a UID precondition in the DELETE body (sent through `kubectl proxy`
+  and curl, because `kubectl delete --raw` sends an empty body; curl is needed): a Secret that was replaced meanwhile
   is left alone, and a failed create deletes nothing. A refused run (lock held, earlier Job unfinished) writes and
   deletes nothing. A Job counts as running
   until it reports Complete or Failed, so a Job whose pod has not started yet also blocks a new run. After a killed

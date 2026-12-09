@@ -18,7 +18,7 @@
 #
 # Environment: WP_PUBLIC_HOSTS (the two public names, as for wp-public-edge; the site's URL comes from it),
 #   WP_PUBLIC_RESET_IMAGE (a wordpress:cli image), WP_PUBLIC_REPLICAS (1), WP_PUBLIC_RESET_TIMEOUT (seconds, 1800),
-#   WP_PUBLIC_HTML_PVC (only SITE-html is accepted, and it must be mounted by the site's Deployment). The namespace is fixed. Needs kubectl with a stack-manager kubeconfig, jq and envsubst.
+#   WP_PUBLIC_HTML_PVC (only SITE-html is accepted, and it must be mounted by the site's Deployment). The namespace is fixed. Needs kubectl with a stack-manager kubeconfig, jq, curl and envsubst.
 # Fixture URLs may carry a signed token: past this script's own arguments they travel in a Secret (built on stdin,
 # values in jq's environment), never in another command line, the Job spec or the log.
 
@@ -70,7 +70,7 @@ done
 
 # Validate everything before the first side effect.
 [ -n "$site" ] || usage
-for c in kubectl jq envsubst; do command -v "$c" >/dev/null 2>&1 || die "$c is not installed"; done
+for c in kubectl jq envsubst curl; do command -v "$c" >/dev/null 2>&1 || die "$c is not installed"; done
 case " $SITES " in *" $site "*) ;; *) die "unknown site '$site' (allowed: $SITES)" ;; esac
 [ -n "$db" ] && [ -n "$content" ] || die "--db and --content are required"
 [[ "$REPLICAS" =~ ^[0-9]+$ ]] && [ "$REPLICAS" -ge 1 ] || die "WP_PUBLIC_REPLICAS must be a positive number"
@@ -133,13 +133,38 @@ acquire_lock() {
   [ -n "$lock_uid" ] || die "could not read the UID of configmap/$lock"
 }
 
+# uid_delete PATH UID: DELETE PATH with a UID precondition in the request body; succeeds on 200/202 only.
+# `kubectl delete --raw` sends an empty body, so the precondition would never reach the API server: this goes
+# through `kubectl proxy` (loopback, the caller's own credentials) and curl.
+# uid-delete:begin
+uid_delete() {
+  local path="$1" uid="$2" dir pid port="" code="" _
+  dir="$(mktemp -d)"
+  kubectl proxy --port=0 >"$dir/proxy" 2>/dev/null &
+  pid=$!
+  for _ in $(seq 50); do
+    port="$(sed -n 's/^Starting to serve on 127\.0\.0\.1:\([0-9]*\)$/\1/p' "$dir/proxy")"
+    [ -n "$port" ] && break
+    sleep 0.1
+  done
+  if [ -n "$port" ]; then
+    code="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H 'Content-Type: application/json' \
+      -d "{\"kind\":\"DeleteOptions\",\"apiVersion\":\"v1\",\"preconditions\":{\"uid\":\"$uid\"}}" \
+      "http://127.0.0.1:$port$path")" || true
+  fi
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  command rm -rf "$dir"
+  case "$code" in 200 | 202) return 0 ;; *) return 1 ;; esac
+}
+# uid-delete:end
+
 # Release only what this run owns: the Secret it created, deleted with a UID precondition (the API server refuses
 # if the name now belongs to another object), then the lock, by a replace that the API server refuses if the lock
 # is no longer the object this run took (same UID, same owner, still held).
 cleanup() {
   if [ -n "$secret_uid" ]; then
-    printf '{"apiVersion":"v1","kind":"DeleteOptions","preconditions":{"uid":"%s"}}' "$secret_uid" \
-      | k delete --raw "/api/v1/namespaces/$NS/secrets/$secret" -f - >/dev/null 2>&1 || true
+    uid_delete "/api/v1/namespaces/$NS/secrets/$secret" "$secret_uid" >/dev/null 2>&1 || true
   fi
   [ -n "$lock_uid" ] || return 0
   local cur

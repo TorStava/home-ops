@@ -49,16 +49,29 @@ if verb == "create" and a[:2] == ["create", "-f"] and kind_of(stdin) == "Secret"
         # Someone replaces the Secret after this run created it, before cleanup.
         open(secretfile, "w").write(json.dumps({"name": obj["metadata"]["name"], "uid": "uid-secret-replacement", "data": "replacement"}))
     print(json.dumps(obj))
-elif verb == "delete" and a[1:2] == ["--raw"]:
-    cur = json.load(open(secretfile)) if os.path.exists(secretfile) else None
-    want = json.loads(stdin).get("preconditions", {}).get("uid")
-    if cur is None:
-        sys.stderr.write("NotFound\n")
-        sys.exit(1)
-    if cur["uid"] != want:
-        sys.stderr.write("Conflict\n")
-        sys.exit(1)
-    os.remove(secretfile)
+elif verb == "proxy":
+    # Like `kubectl proxy --port=0`: serve on a free loopback port, and enforce the UID precondition of a DELETE body.
+    import http.server
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_DELETE(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            open(log, "a").write(json.dumps({"args": ["DELETE", self.path], "stdin": body}) + "\n")
+            cur = json.load(open(secretfile)) if os.path.exists(secretfile) else None
+            try:
+                want = json.loads(body).get("preconditions", {}).get("uid")
+            except ValueError:
+                want = None
+            code = 404 if cur is None else 409 if cur["uid"] != want else 200
+            if code == 200:
+                os.remove(secretfile)
+            self.send_response(code)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        def log_message(self, *x):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    print("Starting to serve on 127.0.0.1:%d" % srv.server_address[1], flush=True)
+    srv.serve_forever()
 elif verb == "delete" and a[1] == "secret":
     if os.path.exists(secretfile):
         os.remove(secretfile)
@@ -180,7 +193,7 @@ def test_order_secret_and_no_url_in_output(tmp_path):
     assert not any(c["args"][:1] == ["apply"] for c in calls)
     # Nothing outside wptest-a is touched, and the Secret is removed at the end.
     assert not any("wptest-b" in " ".join(c["args"]) for c in calls)
-    assert any(c["args"][:2] == ["delete", "--raw"] for c in calls)
+    assert any(c["args"][:1] == ["DELETE"] for c in calls)
     # The lock is taken before the Secret, the scale and the Job, and released at the end.
     first = next(i for i, c in enumerate(calls) if c["args"][:2] == ["create", "-f"])
     assert '"ConfigMap"' in calls[first]["stdin"]
@@ -194,7 +207,7 @@ def test_failure_leaves_site_scaled_down(tmp_path):
     assert p.returncode != 0
     assert "stays at 0" in p.stderr
     assert not any("--replicas=1" in c["args"] for c in calls)
-    assert any(c["args"][:2] == ["delete", "--raw"] for c in calls)
+    assert any(c["args"][:1] == ["DELETE"] for c in calls)
 
 
 def test_failure_releases_lock(tmp_path):
@@ -252,7 +265,7 @@ def secret_create(call):
 
 
 def secret_deletes(calls):
-    return [c for c in calls if c["args"][:1] == ["delete"] and ("--raw" in c["args"] or "secret" in c["args"])]
+    return [c for c in calls if c["args"][:1] == ["DELETE"] or c["args"][:2] == ["delete", "secret"]]
 
 
 def test_secret_is_named_per_run_created_only_and_deleted_by_uid(tmp_path):
@@ -263,7 +276,7 @@ def test_secret_is_named_per_run_created_only_and_deleted_by_uid(tmp_path):
     assert name.startswith("wptest-a-reset-") and name != "wptest-a-reset-fixture"
     assert "-o" in made["args"] and "json" in made["args"]
     (gone,) = secret_deletes(calls)
-    assert gone["args"][:2] == ["delete", "--raw"] and gone["args"][2] == f"/api/v1/namespaces/wp-public/secrets/{name}"
+    assert gone["args"] == ["DELETE", f"/api/v1/namespaces/wp-public/secrets/{name}"]
     assert json.loads(gone["stdin"])["preconditions"] == {"uid": "uid-secret-mine"}
     assert not (tmp_path / "state" / "secret.json").exists()
     job = next(c for c in calls if c["args"][:2] == ["create", "-f"] and "kind: Job" in c["stdin"])
@@ -585,3 +598,49 @@ def test_guard_fails_loudly_when_php_is_missing(tmp_path):
     p = guard(tmp_path, GOOD, path=str(empty))
     assert p.returncode != 0
     assert p.stdout == ""
+
+
+def test_uid_delete_sends_the_precondition_in_the_body_with_the_real_kubectl(tmp_path):
+    """The real kubectl proxy and curl, against a local HTTP server as the API: the DELETE body carries the UID."""
+    import http.server
+    import threading
+
+    real = shutil.which("kubectl", path=":".join(p for p in os.environ["PATH"].split(":") if "shims" not in p)) or shutil.which("kubectl")
+    if not real or not shutil.which("curl"):
+        pytest.skip("kubectl and curl are needed")
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_DELETE(self):
+            seen.append((self.path, self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()))
+            self.send_response(409 if len(seen) == 2 else 200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *x):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    kc = tmp_path / "kubeconfig"
+    kc.write_text(
+        f"""apiVersion: v1
+kind: Config
+clusters: [{{name: c, cluster: {{server: "http://127.0.0.1:{srv.server_address[1]}"}}}}]
+contexts: [{{name: x, context: {{cluster: c, user: u}}}}]
+users: [{{name: u, user: {{}}}}]
+current-context: x
+"""
+    )
+    text = SCRIPT.read_text()
+    fn = text[text.index("# uid-delete:begin") : text.index("# uid-delete:end")]
+    prog = fn + 'uid_delete /api/v1/namespaces/wp-public/secrets/s "$1"; echo "rc=$?"\nuid_delete /api/v1/namespaces/wp-public/secrets/s "$1"; echo "rc=$?"\n'
+    env = {**os.environ, "KUBECONFIG": str(kc), "PATH": f"{Path(real).parent}:{os.environ['PATH']}"}
+    try:
+        p = subprocess.run(["bash", "-c", prog.replace("\\n", "\n"), "x", "uid-1"], env=env, capture_output=True, text=True, timeout=60)
+    finally:
+        srv.shutdown()
+    assert p.stdout.split() == ["rc=0", "rc=1"], p.stderr  # 200 is success, a 409 is a failure
+    assert [path for path, _ in seen] == ["/api/v1/namespaces/wp-public/secrets/s"] * 2
+    for _, body in seen:
+        assert json.loads(body)["preconditions"] == {"uid": "uid-1"}
