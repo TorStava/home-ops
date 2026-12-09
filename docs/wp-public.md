@@ -141,7 +141,10 @@ scale WordPress back up and release the lock. Each step logs its elapsed time.
   exists, so a Secret that is not ours is never updated. The script records the UID of the Secret it created, only
   after the create succeeded, and deletes it at the end with a UID precondition in the DELETE body (sent through `kubectl proxy`
   and curl, because `kubectl delete --raw` sends an empty body; curl is needed): a Secret that was replaced meanwhile
-  is left alone, and a failed create deletes nothing. A refused run (lock held, earlier Job unfinished) writes and
+  is left alone, and a failed create deletes nothing. A create response without a UID cannot prove ownership: the run
+  stops with the Secret left in place (check it by hand). The delete's curl is bounded (`--connect-timeout 5`,
+  `--max-time 20`, `WPR_CURL_MAX_TIME` to change), and the proxy is killed and reaped on every exit path, an interrupt
+  included, so a stalled API server cannot hold the proxy or the lock. A refused run (lock held, earlier Job unfinished) writes and
   deletes nothing. A Job counts as running
   until it reports Complete or Failed, so a Job whose pod has not started yet also blocks a new run. After a killed
   run the lock stays `held`: check that no Job `<site>-reset` runs, then

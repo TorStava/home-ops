@@ -137,23 +137,39 @@ acquire_lock() {
 # `kubectl delete --raw` sends an empty body, so the precondition would never reach the API server: this goes
 # through `kubectl proxy` (loopback, the caller's own credentials) and curl.
 # uid-delete:begin
+proxy_pid="" curl_pid=""
+# stop_proxy: kill and reap the proxy and curl of a uid_delete in flight; safe to call any number of times.
+stop_proxy() {
+  local p
+  for p in "$curl_pid" "$proxy_pid"; do
+    [ -n "$p" ] || continue
+    kill "$p" 2>/dev/null || true
+    wait "$p" 2>/dev/null || true
+  done
+  proxy_pid="" curl_pid=""
+}
 uid_delete() {
-  local path="$1" uid="$2" dir pid port="" code="" _
+  local path="$1" uid="$2" dir port="" code="" _
   dir="$(mktemp -d)"
   kubectl proxy --port=0 >"$dir/proxy" 2>/dev/null &
-  pid=$!
+  proxy_pid=$!
   for _ in $(seq 50); do
     port="$(sed -n 's/^Starting to serve on 127\.0\.0\.1:\([0-9]*\)$/\1/p' "$dir/proxy")"
     [ -n "$port" ] && break
     sleep 0.1
   done
   if [ -n "$port" ]; then
-    code="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H 'Content-Type: application/json' \
+    # curl runs in the background and is waited for, so a signal is handled at once, not after curl returns; its
+    # time is bounded, so a stalled API server cannot hold the proxy (and the lock) for long.
+    curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time "${WPR_CURL_MAX_TIME:-20}" \
+      -X DELETE -H 'Content-Type: application/json' \
       -d "{\"kind\":\"DeleteOptions\",\"apiVersion\":\"v1\",\"preconditions\":{\"uid\":\"$uid\"}}" \
-      "http://127.0.0.1:$port$path")" || true
+      "http://127.0.0.1:$port$path" >"$dir/code" 2>/dev/null &
+    curl_pid=$!
+    wait "$curl_pid" 2>/dev/null || true
+    code="$(cat "$dir/code" 2>/dev/null)" || true
   fi
-  kill "$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
+  stop_proxy
   command rm -rf "$dir"
   case "$code" in 200 | 202) return 0 ;; *) return 1 ;; esac
 }
@@ -162,10 +178,8 @@ uid_delete() {
 # Release only what this run owns: the Secret it created, deleted with a UID precondition (the API server refuses
 # if the name now belongs to another object), then the lock, by a replace that the API server refuses if the lock
 # is no longer the object this run took (same UID, same owner, still held).
-cleanup() {
-  if [ -n "$secret_uid" ]; then
-    uid_delete "/api/v1/namespaces/$NS/secrets/$secret" "$secret_uid" >/dev/null 2>&1 || true
-  fi
+# release_lock: replace the lock as read, only while it is still the one this run took; idempotent.
+release_lock() {
   [ -n "$lock_uid" ] || return 0
   local cur
   cur="$(k get configmap "$lock" -o json 2>/dev/null)" || return 0
@@ -173,7 +187,20 @@ cleanup() {
     '.metadata.uid == $u and .data.owner == $o and .data.state == "held"' >/dev/null 2>&1 || return 0
   printf '%s' "$cur" | jq '.data.state = "released"' | k replace -f - >/dev/null 2>&1 || true
 }
+cleanup() {
+  local su="$secret_uid"
+  secret_uid=""
+  stop_proxy
+  if [ -n "$su" ]; then
+    uid_delete "/api/v1/namespaces/$NS/secrets/$secret" "$su" >/dev/null 2>&1 || true
+  fi
+  release_lock
+}
 trap cleanup EXIT
+# An interrupt ends the run at once: the proxy is killed first, then the lock is released (bash does not run the
+# EXIT trap again when the signal arrives while it already runs, so the handler releases the lock itself).
+trap 'stop_proxy; release_lock; exit 130' INT
+trap 'stop_proxy; release_lock; exit 143' TERM
 
 k get deployment "$deploy" >/dev/null 2>&1 || die "no deployment '$deploy' in namespace $NS"
 k get statefulset "$site-db" >/dev/null 2>&1 || die "no statefulset '$site-db' in namespace $NS"
@@ -206,10 +233,8 @@ secret_out="$(printf '%s' "$secret_json" | k create -f - -o json)" || die "could
 unset secret_json
 secret_uid="$(printf '%s' "$secret_out" | jq -r '.metadata.uid // empty')"
 unset secret_out
-if [ -z "$secret_uid" ]; then
-  k delete secret "$secret" >/dev/null 2>&1 || true  # created a moment ago by this run: the name is ours
-  die "could not read the UID of secret/$secret"
-fi
+# Without the UID, ownership cannot be proven (the name may already belong to a replacement): delete nothing.
+[ -n "$secret_uid" ] || die "could not read the UID of secret/$secret: it is left in place, check it by hand"
 
 # Scale WordPress down and wait until its pods are gone: the site volume is ReadWriteOnce.
 selector="$(k get deployment "$deploy" -o json | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')"

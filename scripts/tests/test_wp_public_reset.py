@@ -43,12 +43,19 @@ if verb == "create" and a[:2] == ["create", "-f"] and kind_of(stdin) == "Secret"
         sys.stderr.write("Forbidden\n")
         sys.exit(1)
     obj = json.loads(stdin)
+    if os.environ.get("FAKE_SECRET_NOUID"):
+        # The API answers without a UID, and the name now belongs to a replacement.
+        open(secretfile, "w").write(json.dumps({"name": obj["metadata"]["name"], "uid": "uid-secret-replacement", "data": "replacement"}))
+        print(json.dumps(obj))
+        sys.exit(0)
     obj["metadata"]["uid"] = "uid-secret-mine"
     open(secretfile, "w").write(json.dumps({"name": obj["metadata"]["name"], "uid": "uid-secret-mine", "data": "mine"}))
     if os.environ.get("FAKE_SECRET_SWAP"):
         # Someone replaces the Secret after this run created it, before cleanup.
         open(secretfile, "w").write(json.dumps({"name": obj["metadata"]["name"], "uid": "uid-secret-replacement", "data": "replacement"}))
     print(json.dumps(obj))
+elif verb == "proxy" and os.environ.get("FAKE_REAL_KUBECTL"):
+    os.execv(os.environ["FAKE_REAL_KUBECTL"], ["kubectl", "proxy", "--port=0"])
 elif verb == "proxy":
     # Like `kubectl proxy --port=0`: serve on a free loopback port, and enforce the UID precondition of a DELETE body.
     import http.server
@@ -644,3 +651,122 @@ current-context: x
     assert [path for path, _ in seen] == ["/api/v1/namespaces/wp-public/secrets/s"] * 2
     for _, body in seen:
         assert json.loads(body)["preconditions"] == {"uid": "uid-1"}
+
+
+def test_secret_without_uid_in_the_response_is_never_deleted(tmp_path):
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env={"FAKE_SECRET_NOUID": "1"})
+    assert p.returncode != 0
+    assert "could not read the UID of secret/" in p.stderr
+    assert secret_deletes(calls) == []
+    assert json.loads((tmp_path / "state" / "secret.json").read_text())["data"] == "replacement"
+    assert not any(c["args"][:1] == ["scale"] for c in calls)
+    assert lock_free(tmp_path)
+
+
+def real_kubectl():
+    real = shutil.which("kubectl", path=":".join(p for p in os.environ["PATH"].split(":") if "shims" not in p)) or shutil.which("kubectl")
+    if not real or not shutil.which("curl"):
+        pytest.skip("kubectl and curl are needed")
+    return real
+
+
+def stalled_api(tmp_path):
+    """A server that accepts connections and never answers; returns (server socket, accepted list, kubeconfig path)."""
+    import socket
+    import threading
+
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+    accepted = []
+
+    def loop():
+        while True:
+            try:
+                accepted.append(srv.accept()[0])
+            except OSError:
+                return
+
+    threading.Thread(target=loop, daemon=True).start()
+    kc = tmp_path / "kubeconfig"
+    kc.write_text(
+        f"""apiVersion: v1
+kind: Config
+clusters: [{{name: c, cluster: {{server: "http://127.0.0.1:{srv.getsockname()[1]}"}}}}]
+contexts: [{{name: x, context: {{cluster: c, user: u}}}}]
+users: [{{name: u, user: {{}}}}]
+current-context: x
+"""
+    )
+    return srv, accepted, kc
+
+
+def marked_processes(mark):
+    found = []
+    for d in Path("/proc").iterdir():
+        if d.name.isdigit():
+            try:
+                if f"WPR_TEST_MARK={mark}".encode() in (d / "environ").read_bytes():
+                    if "Z" not in (d / "stat").read_text().rsplit(")", 1)[1].split()[0]:
+                        found.append((d.name, (d / "cmdline").read_bytes()))
+            except OSError:
+                pass
+    return found
+
+
+def stalled_env(tmp_path, kc, mark, max_time):
+    return {"FAKE_REAL_KUBECTL": real_kubectl(), "KUBECONFIG": str(kc), "WPR_TEST_MARK": mark, "WPR_CURL_MAX_TIME": str(max_time)}
+
+
+def test_stalled_api_server_is_bounded_and_leaves_no_proxy(tmp_path):
+    import time
+    import uuid
+
+    srv, accepted, kc = stalled_api(tmp_path)
+    mark = uuid.uuid4().hex
+    t0 = time.time()
+    try:
+        p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env=stalled_env(tmp_path, kc, mark, 2))
+    finally:
+        srv.close()
+    assert p.returncode == 0, p.stderr
+    assert accepted, "the proxy never reached the API"
+    assert time.time() - t0 < 30
+    assert marked_processes(mark) == []
+    assert lock_free(tmp_path)
+
+
+@pytest.mark.parametrize("sig", ["TERM", "INT"])
+def test_interrupt_during_delete_leaves_no_proxy_and_releases_the_lock(tmp_path, sig):
+    import signal
+    import time
+    import uuid
+
+    srv, accepted, kc = stalled_api(tmp_path)
+    mark = uuid.uuid4().hex
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    (bindir / "kubectl").write_text(FAKE_KUBECTL)
+    (bindir / "kubectl").chmod(0o755)
+    (tmp_path / "state").mkdir(exist_ok=True)
+    e = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "FAKE_LOG": str(tmp_path / "log"), "FAKE_JOB_STATE": "ok",
+         "FAKE_STATE": str(tmp_path / "state"), "WP_PUBLIC_HOSTS": HOSTS, **stalled_env(tmp_path, kc, mark, 60)}
+    # A shell started with SIGINT ignored would ignore it for the script too: start it in its own session.
+    proc = subprocess.Popen([str(SCRIPT), "wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env=e,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        deadline = time.time() + 30
+        while not accepted and time.time() < deadline:
+            time.sleep(0.1)
+        assert accepted, "the delete never reached the stalled API"
+        assert marked_processes(mark), "expected a running proxy"
+        t0 = time.time()
+        proc.send_signal(getattr(signal, "SIG" + sig))
+        proc.wait(timeout=20)
+        assert time.time() - t0 < 15  # well under the 60 s curl limit
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        srv.close()
+    assert marked_processes(mark) == []
+    assert lock_free(tmp_path)
