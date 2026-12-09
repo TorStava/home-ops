@@ -35,6 +35,6 @@ A single-node home Kubernetes cluster (Talos Linux, Flux GitOps, Cilium), built 
 
 ## Where things are written down
 
-- `docs/`: `adr/` (decisions), `logs.md` and `logs-backup.md` (logging), `fleet-status-page.md`, `immich-direct.md`, `talos-reboot-investigation.md`.
+- `docs/`: `adr/` (decisions), `logs.md` and `logs-backup.md` (logging), `fleet-status-page.md`, `immich-direct.md`, `wp-test.md`, `talos-reboot-investigation.md`.
 - `GLOSSARY.md`: access groups and other terms.
 - `.claude/rules/<area>.md`: one-line lessons per area (cluster, database, taskfiles, observability, authentik, renovate). Claude loads a file when you touch the paths its frontmatter lists; read the match before editing those files.

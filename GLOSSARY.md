@@ -24,3 +24,6 @@ A standalone access group for agent accounts, not nested under the other groups;
 **Authentik Role**:
 Authentik's own permission set for administering Authentik objects; it never decides who may open an application.
 _Avoid_: using "role" to mean an access group
+
+**Stack manager**:
+The namespace-scoped ServiceAccount in `wp-test` that creates and deletes the ephemeral WordPress test stacks; it has no access outside that namespace (`docs/wp-test.md`).

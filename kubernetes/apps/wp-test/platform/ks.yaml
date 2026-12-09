@@ -1,0 +1,29 @@
+---
+# yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app wp-test
+  namespace: flux-system
+spec:
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+    - name: cilium-gateway
+      namespace: kube-system
+  interval: 1h
+  retryInterval: 2m
+  path: ./kubernetes/apps/wp-test/platform/app
+  # Prune is off on purpose. Stacks outlive this Kustomization, and their isolation is the NetworkPolicies and the
+  # admission binding below: with prune on, deleting this folder (or the Kustomization) would delete them and
+  # leave the surviving stacks open. With it off they stay until an operator removes them by hand after the
+  # stacks are gone (docs/wp-test.md, "Removing the platform"). The Namespace is also prune: disabled.
+  prune: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: wp-test
+  timeout: 5m
+  wait: false
