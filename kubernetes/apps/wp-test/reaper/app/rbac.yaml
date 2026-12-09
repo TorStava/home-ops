@@ -1,0 +1,44 @@
+---
+# The reaper's own identity, separate from the stack manager. It reads the anchor ConfigMaps and deletes stack
+# objects; it cannot read Secrets (it deletes the two a stack has by name) or create anything.
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/v1/serviceaccount_v1.json
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wp-test-reaper
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/rbac.authorization.k8s.io/role_v1.json
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: wp-test-reaper
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, services]
+    verbs: [get, list, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [delete]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get, list, delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, delete]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    verbs: [get, list, delete]
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/rbac.authorization.k8s.io/rolebinding_v1.json
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: wp-test-reaper
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: wp-test-reaper
+subjects:
+  - kind: ServiceAccount
+    name: wp-test-reaper
+    namespace: wp-test

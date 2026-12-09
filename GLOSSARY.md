@@ -27,3 +27,6 @@ _Avoid_: using "role" to mean an access group
 
 **Stack manager**:
 The namespace-scoped ServiceAccount in `wp-test` that creates and deletes the ephemeral WordPress test stacks; it has no access outside that namespace (`docs/wp-test.md`).
+
+**Stack** (wp-test):
+One ephemeral WordPress test environment (WordPress, database, route) created by `scripts/wp-test-stack`; every object carries `wp-test/name`, and the anchor ConfigMap `<name>-stack` claims the name, records its expiry and owns every other object. The reaper CronJob deletes expired stacks (by anchor UID) (`docs/wp-test.md`).

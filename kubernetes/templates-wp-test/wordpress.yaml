@@ -1,0 +1,190 @@
+---
+# WordPress for one stack: the Apache image plus a wp-cli sidecar sharing /var/www/html, so the script can install,
+# activate and seed with `kubectl exec` (the pods cannot share a volume any other way within the namespace's PVC
+# quota). TLS ends at the internal gateway; WordPress is told to treat the forwarded request as HTTPS.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ${WPT_NAME}-admin
+  ownerReferences:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: ${WPT_NAME}-stack
+      uid: ${WPT_UID}
+  labels:
+    wp-test/name: ${WPT_NAME}
+    wp-test/ttl-hours: "${WPT_TTL_HOURS}"
+type: Opaque
+stringData:
+  password: ${WPT_ADMIN_PASSWORD}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${WPT_NAME}-wordpress
+  ownerReferences:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: ${WPT_NAME}-stack
+      uid: ${WPT_UID}
+  labels:
+    wp-test/name: ${WPT_NAME}
+    wp-test/ttl-hours: "${WPT_TTL_HOURS}"
+spec:
+  selector:
+    wp-test/name: ${WPT_NAME}
+    app.kubernetes.io/component: wordpress
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ${WPT_NAME}
+  ownerReferences:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: ${WPT_NAME}-stack
+      uid: ${WPT_UID}
+  labels:
+    wp-test/name: ${WPT_NAME}
+    wp-test/ttl-hours: "${WPT_TTL_HOURS}"
+spec:
+  parentRefs:
+    - name: internal
+      namespace: kube-system
+      sectionName: https
+  hostnames:
+    - ${WPT_HOST}
+  rules:
+    - backendRefs:
+        - name: ${WPT_NAME}-wordpress
+          port: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${WPT_NAME}-wordpress
+  ownerReferences:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: ${WPT_NAME}-stack
+      uid: ${WPT_UID}
+  labels:
+    wp-test/name: ${WPT_NAME}
+    wp-test/ttl-hours: "${WPT_TTL_HOURS}"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      wp-test/name: ${WPT_NAME}
+      app.kubernetes.io/component: wordpress
+  template:
+    metadata:
+      labels:
+        wp-test/name: ${WPT_NAME}
+        wp-test/ttl-hours: "${WPT_TTL_HOURS}"
+        app.kubernetes.io/component: wordpress
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets: ${WPT_PULL_SECRETS}
+      initContainers: ${WPT_INIT_CONTAINERS}
+      containers:
+        - name: wordpress
+          image: ${WPT_WP_IMAGE}
+          ports:
+            - name: http
+              containerPort: 80
+          env:
+            - name: WORDPRESS_DB_HOST
+              value: ${WPT_NAME}-db
+            - name: WORDPRESS_DB_NAME
+              value: wordpress
+            - name: WORDPRESS_DB_USER
+              value: wordpress
+            - name: WORDPRESS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${WPT_NAME}-db
+                  key: password
+            - name: WORDPRESS_CONFIG_EXTRA
+              value: |
+                define('WP_HOME', 'https://${WPT_HOST}');
+                define('WP_SITEURL', 'https://${WPT_HOST}');
+                if (!defined('WP_DEBUG')) { define('WP_DEBUG', true); }
+                define('WP_DEBUG_LOG', true);
+                define('WP_DEBUG_DISPLAY', false);
+                define('FS_METHOD', 'direct');
+                if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') { $_SERVER['HTTPS'] = 'on'; }
+          readinessProbe:
+            httpGet:
+              path: /wp-login.php
+              port: http
+            periodSeconds: 3
+            timeoutSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 750m
+              memory: 768Mi
+          volumeMounts:
+            - name: html
+              mountPath: /var/www/html
+        - name: wpcli
+          image: ${WPT_CLI_IMAGE}
+          command: ["tail", "-f", "/dev/null"]
+          # wp-cli loads the shared wp-config.php, which reads the database settings and WORDPRESS_CONFIG_EXTRA from
+          # the environment of the process running it: this container needs the same ones as `wordpress`.
+          env:
+            - name: WORDPRESS_DB_HOST
+              value: ${WPT_NAME}-db
+            - name: WORDPRESS_DB_NAME
+              value: wordpress
+            - name: WORDPRESS_DB_USER
+              value: wordpress
+            - name: WORDPRESS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${WPT_NAME}-db
+                  key: password
+            - name: WORDPRESS_CONFIG_EXTRA
+              value: |
+                define('WP_HOME', 'https://${WPT_HOST}');
+                define('WP_SITEURL', 'https://${WPT_HOST}');
+                if (!defined('WP_DEBUG')) { define('WP_DEBUG', true); }
+                define('WP_DEBUG_LOG', true);
+                define('WP_DEBUG_DISPLAY', false);
+                define('FS_METHOD', 'direct');
+                if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') { $_SERVER['HTTPS'] = 'on'; }
+            - name: WP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${WPT_NAME}-admin
+                  key: password
+          securityContext:
+            runAsUser: 33
+            runAsGroup: 33
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          volumeMounts:
+            - name: html
+              mountPath: /var/www/html
+      volumes:
+        - name: html
+          emptyDir: {}
