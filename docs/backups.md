@@ -14,6 +14,10 @@ How each kind is covered:
   a PVC's `dataSourceRef` cannot change after it is bound, so adopting the full component would mean deleting and
   restoring the claim. See `docs/logs-backup.md` for Loki's variant.
 - **Database backup:** CloudNativePG clusters back up to object storage with the Barman Cloud plugin, not with VolSync.
+  Two alerts watch them (`cnpg-prometheusrule.yaml` in `kube-prometheus-stack`): `CNPGBackupStale` (no completed base
+  backup for 36 hours) and `CNPGWalArchiveFailing` (WAL archive failures for 30 minutes). Next to them,
+  `DatabaseFailedBackup` and `LastFailedArchiveTime` live in the `cnpg` app. Unit tests: `tests/promtool/run.sh`
+  (needs Docker and `yq`); extend `tests/promtool/*.test.yaml` when you change an expression.
 - **Not backed up, on purpose:** caches and scratch, rebuilt by the app; NFS volumes, which live on the NAS and
   are not VolSync's concern (the NAS owns their backup).
 

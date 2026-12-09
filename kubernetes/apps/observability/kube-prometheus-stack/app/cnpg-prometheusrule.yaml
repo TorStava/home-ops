@@ -1,0 +1,42 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cnpg-backup-rules
+spec:
+  groups:
+    - name: cnpg-backup.rules
+      rules:
+        # The barman-cloud plugin sidecar of the primary exports the timestamps (seconds). 0 means
+        # no completed base backup was ever seen. The series follows the primary pod, so after a
+        # failover it is briefly absent: that is why this does not alert on absent().
+        - alert: CNPGBackupStale
+          expr: |
+            time() - barman_cloud_cloudnative_pg_io_last_available_backup_timestamp > 36 * 3600
+          for: 15m
+          annotations:
+            summary: A CNPG cluster has no completed base backup for over 36 hours
+            description: >-
+              The last completed barman base backup of the cluster behind pod {{ $labels.pod }} in
+              {{ $labels.namespace }} is older than 36 hours (or there never was one). Check the
+              ScheduledBackup and the latest Backup resources, the plugin sidecar logs and the
+              object store credentials. See docs/backups.md.
+          labels:
+            severity: critical
+
+        # failed_count only grows while archive_command fails; WAL piles up on the primary until
+        # it succeeds. 30m of continuous growth filters out a single retried upload.
+        - alert: CNPGWalArchiveFailing
+          expr: |
+            increase(cnpg_pg_stat_archiver_failed_count[10m]) > 0
+          for: 30m
+          annotations:
+            summary: WAL archiving of a CNPG cluster has been failing for 30 minutes
+            description: >-
+              Pod {{ $labels.pod }} in {{ $labels.namespace }} keeps failing to archive WAL to the
+              object store. Point-in-time recovery has a gap and WAL accumulates on the volume.
+              Check the plugin sidecar logs and the object store credentials and reachability.
+              See docs/backups.md.
+          labels:
+            severity: critical

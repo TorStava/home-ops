@@ -1,0 +1,50 @@
+# Run from the repo root: tests/promtool/run.sh (see docs/backups.md)
+rule_files:
+  - /rules/cnpg-backup.rules.yaml
+evaluation_interval: 1m
+tests:
+  - interval: 5m
+    name: stale backup fires after 36h, fresh one does not
+    input_series:
+      # 1h-old backup stays fresh; the stale one was taken at t=0 and never renewed.
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",pod="stale-1"}'
+        values: '0+0x600'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",pod="fresh-1"}'
+        values: '0+1800x600'
+    alert_rule_test:
+      - eval_time: 30h
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 37h
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: db, pod: stale-1}
+            exp_annotations:
+              summary: A CNPG cluster has no completed base backup for over 36 hours
+              description: >-
+                The last completed barman base backup of the cluster behind pod stale-1 in
+                db is older than 36 hours (or there never was one). Check the
+                ScheduledBackup and the latest Backup resources, the plugin sidecar logs and the
+                object store credentials. See docs/backups.md.
+  - interval: 1m
+    name: WAL archive failures
+    input_series:
+      - series: 'cnpg_pg_stat_archiver_failed_count{namespace="db",pod="failing-1"}'
+        values: '0+1x120'
+      - series: 'cnpg_pg_stat_archiver_failed_count{namespace="db",pod="blip-1"}'
+        values: '0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CNPGWalArchiveFailing
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: CNPGWalArchiveFailing
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: db, pod: failing-1}
+            exp_annotations:
+              summary: WAL archiving of a CNPG cluster has been failing for 30 minutes
+              description: >-
+                Pod failing-1 in db keeps failing to archive WAL to the
+                object store. Point-in-time recovery has a gap and WAL accumulates on the volume.
+                Check the plugin sidecar logs and the object store credentials and reachability.
+                See docs/backups.md.
