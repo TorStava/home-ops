@@ -33,3 +33,4 @@ secret.yaml
 !/docs/adr/
 !/docs/tools-hosting.md
 !/docs/design.md
+!/docs/cert-expiry.md

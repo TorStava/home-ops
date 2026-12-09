@@ -1,0 +1,26 @@
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'flux_resource_ready{status="False",customresource_kind="HelmRelease",object_namespace="test",name="broken"}'
+        values: '1x20 0x5'
+      - series: 'flux_resource_ready{status="False",customresource_kind="Kustomization",object_namespace="test",name="healthy"}'
+        values: '0x25'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FluxReconciliationNotReady
+      - eval_time: 15m
+        alertname: FluxReconciliationNotReady
+        exp_alerts:
+          - exp_labels:
+              customresource_kind: HelmRelease
+              object_namespace: test
+              name: broken
+              severity: warning
+            exp_annotations:
+              summary: Flux resource has been not ready for 15 minutes
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/flux-alerts.md
+              description: Flux HelmRelease test/broken has been not ready for 15 minutes. Inspect its Ready condition and controller logs.
+      - eval_time: 22m
+        alertname: FluxReconciliationNotReady

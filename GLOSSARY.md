@@ -36,3 +36,8 @@ The public zone `${SECRET_DOMAIN_TOOLS}`: a landing page at the apex and one sub
 
 **Edge rules** (wp-public):
 The Cloudflare block on `/xmlrpc.php` and the per-IP limit on `/wp-login.php` and `/wp-admin/*` in front of the public WordPress test sites. Applied and verified by the operator with `scripts/wp-public-edge` before any route is published (`docs/wp-public.md`).
+
+## Monitoring
+
+**Gateway certificate probe**:
+A blackbox-exporter `Probe` that reads the certificate one gateway (internal, external or direct) serves for a representative host; it feeds the `GatewayCert*` alerts (`docs/cert-expiry.md`).

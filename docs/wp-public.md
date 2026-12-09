@@ -92,3 +92,127 @@ After merge, verify the Flux Kustomization is Ready and the namespace has baseli
 labelled WordPress test pod, use `kubectl exec` to verify DNS and HTTPS to a public address succeed,
 while connections to the API Service, a service in another namespace and a private address time out.
 Verify database connectivity, route admission and the external route. Run `wp-public-edge verify` once the routes are published; a failure means takedown until it passes. Test from separate pods for ingress; host-originated checks do not prove isolation.
+
+## Who operates what
+
+| Who | What |
+| --- | --- |
+| Flux | The namespace, quota, policies, admission and the `stack-manager` account (this repo). |
+| The operator (a human or an agent with a `stack-manager` token) | The two stacks (WordPress, database, volume, routes), resets, plugin pushes, takedown. Never in Git. |
+| Whoever holds the Cloudflare token | Edge rules (`scripts/wp-public-edge`), tunnel entries and CNAMEs. The operator's token cannot do this. |
+| Tor | Adding `SECRET_DOMAIN_BRTEST`, the Cloudflare tokens, the go-live and any teardown of the namespace. |
+
+The operator scripts need `kubectl` with the `stack-manager` kubeconfig (above), `jq` and `envsubst`.
+
+## Reset a site from a fixture
+
+After a restore test a site is wiped and re-seeded from a known-good fixture: a database dump (`.sql` or
+`.sql.gz`) and a `.tar.gz` of `wp-content` (one top-level `wp-content/` directory, as `tar czf fixture.tgz
+wp-content` makes it). Fictional data only. The URL inside the fixture is replaced by the site's own.
+
+    export WP_PUBLIC_HOSTS="wptest-a.<zone> wptest-b.<zone>"
+    scripts/wp-public-reset wptest-a \
+      --db https://<fixture host>/site.sql.gz --content https://<fixture host>/content.tgz \
+      [--plugin ./backupridge.zip] [--from-url https://<url in the fixture>]
+
+Each source is an `https://` URL or a local file. A URL is fetched inside the cluster (the platform allows internet
+egress), so a 5 GB fixture does not pass through the operator's machine; a signed URL is kept in a short-lived
+Secret, not in the Job spec or the log. A local file is streamed into the Job with `kubectl exec`: fine for a plugin
+zip, slow for a large fixture. The steps, in order: take the per-site lock; scale WordPress to 0 and wait for its
+pods to go; start the Job (`kubernetes/templates-wp-public/reset-job.yaml`) that empties the database, wipes
+`wp-content`, restores both, runs `wp search-replace` to the site URL and installs and activates the plugin zip;
+scale WordPress back up and release the lock. Each step logs its elapsed time.
+
+- It touches only objects named after the site (`<site>-wordpress`, `<site>-db`, `<site>-html`, `<site>-reset`, `<site>-reset-lock`, and one per-run Secret), so
+  the other site keeps serving. Running it again is safe: it drops and wipes before it restores, and a second run
+  while one is active is refused.
+- Pinned: the namespace is `wp-public` and the sites are `wptest-a` and `wptest-b`; no variable changes them. The
+  volume must be `<site>-html` (`WP_PUBLIC_HTML_PVC` may only repeat that name) and mounted by the site's own
+  Deployment (the script reads the Deployment), and the image must be a `wordpress:cli` one. The Job template repeats
+  the pins inside the pod (namespace, site name, the exact claim name `<site>-html`, database host), so rendering it by
+  hand cannot point it at another site or at an unrelated claim that merely starts with the site name. The pod has no
+  API access, so it cannot read the Deployment: for direct use, check that `<site>-wordpress` mounts `<site>-html`
+  yourself before you apply it.
+- One reset per site: the script first creates the ConfigMap `<site>-reset-lock` (`kubectl create` fails if it exists),
+  with `data.owner` (a run id) and `data.state: held`. The script never deletes the lock: it releases it by replacing
+  the object it read with `state: released`, and the API server refuses that when the UID or resourceVersion has
+  moved on, so a lock another run replaced or took is never touched. A released lock is taken over the same way. The
+  fixture Secret is named per run (`<site>-reset-<run id>`) and is made with `kubectl create`, which fails if the name
+  exists, so a Secret that is not ours is never updated. The script records the UID of the Secret it created, only
+  after the create succeeded, and deletes it at the end with a UID precondition in the DELETE body (sent through `kubectl proxy`
+  and curl, because `kubectl delete --raw` sends an empty body; curl is needed): a Secret that was replaced meanwhile
+  is left alone, and a failed create deletes nothing. A create response without a UID cannot prove ownership: the run
+  stops with the Secret left in place (check it by hand). The delete's curl is bounded (`--connect-timeout 5`,
+  `--max-time 20`, `WPR_CURL_MAX_TIME` to change), and the proxy is killed and reaped on every exit path, an interrupt
+  included, so a stalled API server cannot hold the proxy or the lock. A refused run (lock held, earlier Job unfinished) writes and
+  deletes nothing. A Job counts as running
+  until it reports Complete or Failed, so a Job whose pod has not started yet also blocks a new run. After a killed
+  run the lock stays `held`: check that no Job `<site>-reset` runs, then
+  `kubectl -n wp-public patch configmap <site>-reset-lock --type merge -p '{"data":{"state":"released"}}'` (or delete the
+  ConfigMap). For CI that renders the template itself, create the lock, and set `state: released` after the run; name the
+  Secret yourself and pass it as `WPR_SECRET`.
+- The Job restores as the site's own `wordpress` database user (rights on database `wordpress` only, never root): it
+  drops that user's tables, not the database. **That account is the real privilege boundary.** The guard is a second
+  line: it stops the dump at the first statement that leaves the database (`USE`, `CREATE/DROP/ALTER DATABASE`,
+  `SCHEMA`, `USER`, `GRANT`/`REVOKE`, `SET GLOBAL`/`PASSWORD`, client commands such as `source` and `\!`, `LOAD`,
+  `SHUTDOWN`, and any table written as `` `db`.`table` ``, including a `DELIMITER` other than `;` or `;;`).
+  It is a streaming PHP/PCRE filter (php is in the `wordpress:cli` Job image): it reads stdin in blocks of at least
+  1 MiB cut at a newline, checks each block, and forwards it only if it passes, so a refused statement never reaches
+  mysql. Statement starts are found after `;`, after a newline for client commands, and after comments, including
+  versioned comments (`/*! ... */`, `/*M! ... */`), which are read as code. It does not track quotes, so it is
+  deliberately conservative: a statement word after a `;` is refused even inside a string (a post that contains
+  `; USE mysql;` stops the restore; re-export without it). A backslash that is not a plain string escape, an
+  `sql_mode` that changes escapes, a line over 128 MiB, a pattern error, a read error or a missing php all fail the
+  Job (`set -o pipefail`).
+  Make the dump with `mysqldump --no-tablespaces <database>` (not `--databases`); triggers and routines are fine.
+- Guard speed, measured in `wordpress:cli-php8.3` (busybox 1.37, PHP 8.3, PCRE JIT) on a synthetic 1.15 GB dump of
+  inserts, routines and long text rows: the guard alone runs at about **107 MB/s** (10.8 s), the same with the
+  container limited to one CPU; `cat dump | guard | wc -c` on one CPU runs at about 57 MB/s, because cat and wc
+  share that CPU. For comparison, busybox on the same machine: `awk` about 6 MB/s, `sed` about 50 MB/s, `grep` about
+  30-40 MB/s, and a quote-aware `sed` guard under 2.5 MB/s. No busybox regex tool reaches 100 MB/s, which is why the
+  guard is PHP. The 5 GB fixture is mostly the `wp-content` archive, not the SQL dump, so the guard sees only the
+  dump part; the restore itself (mysql) is the larger cost.
+- Only the `wp-content/` subtree of the archive is extracted, into `wp-content/.wpr-stage`, and refused if it holds
+  anything outside `wp-content`, a symlink, hard link or special file. Then the old content is wiped and the staged
+  tree moved in. Ship an archive without links (`tar czf fixture.tgz wp-content`, as above).
+- A failed run leaves WordPress at 0 replicas, so a half-restored site never serves. Read the Job log the script
+  prints, fix the cause and run the same command again.
+- The stack objects follow the `wp-test` naming (Deployment `<site>-wordpress`, StatefulSet `<site>-db`, Secret
+  `<site>-db` with key `password` used for the `wordpress` user (which owns database `wordpress`), the site's core files and `wp-config.php` on
+  the volume `<site>-html`). Only `wp-content` is replaced.
+- Other settings: `WP_PUBLIC_RESET_IMAGE`, `WP_PUBLIC_REPLICAS`, `WP_PUBLIC_RESET_TIMEOUT` (default 1800 s).
+  `--print-job` shows the rendered Job without running it.
+- The time is bounded by the fixture download and the volume and database write speed. The five minute budget for a
+  5 GB fixture needs roughly 20 MB/s end to end; the guard is well above that, but the whole reset was not measured
+  on the cluster, so time the first real reset and note the result here.
+
+For CI, either call the script, or take the lock and scale the Deployment to 0 yourself and render the template as its
+header shows (`envsubst` with the `WPR_*` names, then `kubectl apply`), put the fixture URLs in a Secret of your own name (the `WPR_SECRET` value)
+(keys `db`, `content`, `plugin`) and set the `WPR_*_SRC` values to `url`. The Job cannot scale: pods here may not
+mount a token.
+
+## Plugin push
+
+Without a reset: copy the build into the running pod, `kubectl -n wp-public cp ./plugin-dir
+<wordpress pod>:/var/www/html/wp-content/plugins/<slug>` (needs `tar` in the image), then activate it with wp-cli
+(`kubectl -n wp-public exec <pod> -- wp plugin activate <slug>`, if the stack has a wp-cli container). When the site
+must start clean, reset with `--plugin ./plugin.zip` instead. Never put a licence key or credential in a fixture or
+a plugin zip.
+
+## Rotate the throwaway credentials
+
+The database password (Secret `<site>-db`) is the only shared secret of a stack, and it is throwaway: rotate it after
+a leak or when the operator changes. The database image reads the Secret only when it initialises an empty data
+directory, so rotating means rebuilding the database: scale WordPress to 0, write the new password into `<site>-db`,
+delete the database pod (its data is an `emptyDir` in the `wp-test` layout; for a volume, delete the data too), wait
+for it to be Ready, then run `scripts/wp-public-reset` and scale up. The reset restores the data, so nothing is lost
+that the fixture holds. The WordPress admin password lives in the database: set it in the fixture, or with `wp user
+update` after the reset, and keep it out of Git. The operator's `stack-manager` token expires after an hour; issue a
+new one per operator and per session.
+
+## Tear down
+
+Take one site down: `kubectl -n wp-public scale deploy <site>-wordpress --replicas=0`, remove its route, then its
+stack objects (Deployment, StatefulSet, Services, Secrets, PVCs). The edge rules and DNS entries are removed by whoever
+holds the Cloudflare token. To remove the platform, follow the first section: stacks first, then the namespace and the
+four admission policies and bindings by hand.
