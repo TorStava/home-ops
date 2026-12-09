@@ -1,0 +1,38 @@
+groups:
+  - name: cluster-logs
+    rules:
+      # Thresholds come from 7 days of logs (see docs/logs.md, "Alerts on log lines"): every one of these counted
+      # zero, except error-level lines of the three apps (4 lines in 7 days, at most 2 in any 10 minutes).
+      # Alert text is static on purpose: it never repeats a log line or a label that could hold user data.
+      # The selectors leave out Loki and Grafana: they log queries, and this file's own expressions hold the words.
+      - alert: AuthentikFailedLoginBurst
+        expr: |-
+          sum(count_over_time({namespace="security", app="authentik"} |= "\"action\": \"login_failed\"" [10m])) >= 10
+        labels:
+          severity: warning
+          app: authentik
+        annotations:
+          summary: Many failed sign-ins in Authentik
+          description: Authentik logged 10 or more failed sign-ins in the last 10 minutes. That looks like password guessing. Read the login_failed events in Authentik (Events) or in Loki; the username in the log line is masked.
+      - alert: AppLogOutOfMemory
+        expr: sum(count_over_time({namespace=~".+", app!~"loki|grafana"} |~ "(?i)out of memory|OutOfMemory|oom.?kill" [10m])) > 0
+        labels:
+          severity: warning
+          app: cluster
+        annotations:
+          summary: A pod logged an out-of-memory message
+          description: Some pod logged an out-of-memory or OOM-kill message in the last 10 minutes. Find it in Loki with the search out of memory or OOM over the last hour, then check the container's memory limit and last restart reason.
+      - alert: AppPanicOrFatal
+        expr: sum by (app) (count_over_time({namespace="self-hosted", app=~"slektly|afterword|turvis"} |~ "(?i)panic|\\bfatal\\b" [10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: An app logged a panic or fatal line
+          description: Slektly, Afterword or Turvis (the app label on this alert says which) logged a panic or fatal line in the last 10 minutes. Read the pod log in Loki for the cause.
+      - alert: AppErrorBurst
+        expr: sum by (app) (count_over_time({namespace="self-hosted", app=~"slektly|afterword|turvis"} | detected_level=~"error|fatal|critical" [10m])) >= 10
+        labels:
+          severity: warning
+        annotations:
+          summary: An app logged a burst of error lines
+          description: Slektly, Afterword or Turvis (the app label on this alert says which) logged 10 or more error-level lines in the last 10 minutes. Read the pod log in Loki for the cause.

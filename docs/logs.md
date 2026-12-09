@@ -73,6 +73,18 @@ all severity `warning`, each firing on any matching line in the last hour:
 | `SlektlyRebuildFailed` | `rebuild failed, tried again later` |
 | `SlektlyNoticePassFailed` | `mail notice pass failed` |
 | `DirectGatewayErrorBurst` | one client address got over 30 answers with status 401 or 404 from the direct gateway in 10 minutes (`rules/direct-gateway.yaml`) |
+| `AuthentikFailedLoginBurst` | 10 or more `login_failed` events from Authentik in 10 minutes (`rules/cluster-logs.yaml`) |
+| `AppLogOutOfMemory` | any line with "out of memory", `OutOfMemory` or "oom kill" in any pod's log (Loki and Grafana left out) in 10 minutes |
+| `AppPanicOrFatal` | any line with `panic` or the word `fatal` in Slektly, Afterword or Turvis in 10 minutes |
+| `AppErrorBurst` | 10 or more error-level lines (`detected_level` error, fatal or critical) from one of those three apps in 10 minutes |
+
+The `cluster-logs.yaml` rules are all severity `warning` and look at the last 10 minutes. Thresholds come from 7 days of logs
+(Wed 2 Dec to Wed 9 Dec 2026), measured with the same expressions: failed Authentik sign-ins 0, out-of-memory lines 0,
+panic or fatal lines 0, error-level lines of the three apps 4 in the whole week (all Turvis, at most 2 in any 10 minutes).
+So the thresholds (10 for the bursts, any for panic/OOM) sit well above a healthy week. Re-measure with the count part of
+an expression in Grafana (Explore) over 7 days before changing one. A pod killed by the kernel for memory does not write
+that to its own log, so `AppLogOutOfMemory` only catches apps that report it themselves (JVM, Node, Postgres); the kernel
+kill itself is a restart reason in the Kubernetes metrics, not in Loki.
 
 Alert text is fixed. It never repeats a log line or a label that could hold user data, so read the log in Grafana
 (Explore, Loki) for the tree id or error code.

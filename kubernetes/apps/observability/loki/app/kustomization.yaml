@@ -37,3 +37,12 @@ configMapGenerator:
         loki_rule: "1"
       annotations:
         k8s-sidecar-target-directory: /rules/fake
+  - name: loki-rules-cluster-logs
+    files:
+      - cluster-logs.yaml=./rules/cluster-logs.yaml
+    options:
+      disableNameSuffixHash: true
+      labels:
+        loki_rule: "1"
+      annotations:
+        k8s-sidecar-target-directory: /rules/fake
