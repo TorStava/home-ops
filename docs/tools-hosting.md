@@ -50,8 +50,53 @@ Act first, tidy later. Fastest first:
    suspended:
    `flux suspend kustomization tools-<tool> -n flux-system` then
    `kubectl -n tools scale deployment <tool> --replicas=0`. The name then returns the gateway's error, not the tool.
-2. If the whole zone must go dark: `flux suspend kustomization tools-site -n flux-system` and scale `tools-site`
-   to 0, or remove the zone's listeners' routes by deleting the tool folders in a PR.
+2. **If the whole zone must go dark** (every tool, not only one), run this loop. Each tool has its own
+   Kustomization, HelmRelease, Deployment and HTTPRoute, so suspending `tools-site` alone leaves every tool
+   subdomain serving. Keep `tools-platform` as it is: it holds the NetworkPolicies and admission rules.
+
+   ```sh
+   # 1. Stop the reconcilers first, so nothing recreates what the next steps remove.
+   for ks in $(kubectl -n flux-system get kustomization -o json \
+       | jq -r '.items[] | select(.spec.targetNamespace=="tools" and .metadata.name!="tools-platform") | .metadata.name'); do
+     flux suspend kustomization "$ks" -n flux-system
+   done
+   flux suspend helmrelease --all -n tools
+   # 2. Remove the routes (the gateway then answers its no-route response) and stop the pods.
+   kubectl -n tools delete httproute --all
+   kubectl -n tools scale deployment --all --replicas=0
+   ```
+
+   The Kustomization list comes from `spec.targetNamespace`, so a tool added later is covered without edits here.
+   Suspending a Kustomization or HelmRelease sets `spec.suspend`, which git does not own, so the parent
+   `cluster-apps` Kustomization does not undo it. A tool added by a PR merged while the zone is dark would start
+   serving: hold merges to `kubernetes/apps/tools/` until step 3 is done.
+
+   **Verify nothing serves:**
+
+   ```sh
+   kubectl -n tools get httproute                                  # No resources found
+   kubectl -n tools get pods                                       # none Running
+   flux get kustomization -n flux-system | grep '^tools-'          # all SUSPENDED True except tools-platform
+   flux get helmrelease -n tools                                   # all SUSPENDED True
+   curl -sS -o /dev/null -w '%{http_code}\n' https://<tool>.example.com/   # the gateway error (404), not 200
+   ```
+
+   Check the landing page and one tool this way. A 404 or a connection error is right; a 200 is not.
+
+   **Bring it back** (after the incident is closed; skip tools you removed in step 3):
+
+   ```sh
+   for ks in $(kubectl -n flux-system get kustomization -o json \
+       | jq -r '.items[] | select(.spec.targetNamespace=="tools" and .spec.suspend==true) | .metadata.name'); do
+     flux resume kustomization "$ks" -n flux-system
+   done
+   flux resume helmrelease --all -n tools
+   kubectl -n tools scale deployment --all --replicas=1   # every tool runs one replica
+   ```
+
+   Resuming re-applies each HelmRelease and the chart recreates its HTTPRoute. If a route is still missing after
+   a few minutes, `flux reconcile helmrelease <tool> -n tools --force`. Then run the verify checks again,
+   expecting 200.
 3. **Make it permanent in git:** follow "Remove a tool" in a PR. Then `flux resume` is not needed (the Kustomization
    is gone); resume the others you suspended.
 4. If a credential or personal data was exposed, treat it as an incident: rotate the credential, and note the
