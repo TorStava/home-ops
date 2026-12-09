@@ -11,8 +11,9 @@ spec:
       app.kubernetes.io/name: *app
   components:
     - ../../../../components/gatus/guarded
-    - ../../../../components/volsync
+    - ../../../../components/gatus/internal
     - ../../../../components/keda/nfs-scaler
+    - ../../../../components/volsync
   dependsOn:
     - name: keda
       namespace: observability
