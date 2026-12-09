@@ -294,6 +294,8 @@ task talos:apply-node IP=? MODE=?
 
 > [!TIP]
 > Ensure the `talosVersion` and `kubernetesVersion` in `talenv.yaml` are up-to-date with the version you wish to upgrade to.
+>
+> `talosVersion` is the installer image the node is upgraded to. `talosContractVersion` is the machine-config version `talhelper genconfig` writes for; it stays at v1.13.12 until the patches move to the Talos 1.14 config documents, so do not bump it with `talosVersion`.
 
 ```sh
 # Upgrade node to a newer Talos version
