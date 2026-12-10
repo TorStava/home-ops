@@ -50,6 +50,13 @@ def test_repo_passes():
         ("      - --namespace=network\n", "", "--namespace"),
         ("      - --namespace=network\n", "      - --namespace=network\n      - --regex-domain-filter=.*\n", "regex-domain-filter"),
         ("      - --namespace=network\n", "      - --namespace=network\n      - --exclude-domains=mail\n", "exclude-domains"),
+        ("      - --zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}\n", "", "zone-id-filter"),
+        ("--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}", "--zone-id-filter=0123456789abcdef", "zone-id-filter"),
+        (
+            "      - --zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}\n",
+            "      - --zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}\n      - --zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}\n",
+            "zone-id-filter",
+        ),
     ],
 )
 def test_loosening_the_brtest_instance_fails(tree, old, new, needle):

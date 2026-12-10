@@ -30,7 +30,8 @@ VAR = "SECRET_DOMAIN_BRTEST"
 HOSTS = {f"wptest-a.${{{VAR}:-brtest.invalid}}", f"wptest-b.${{{VAR}:-brtest.invalid}}"}
 DNS_DIR = "kubernetes/apps/network/cloudflare-dns/app"
 BRTEST_RELEASE = "cloudflare-dns-brtest"
-FORBIDDEN_ARGS = ("--regex-domain-filter", "--exclude-domains", "--regex-domain-exclusion", "--zone-id-filter", "--domain-filter")
+FORBIDDEN_ARGS = ("--regex-domain-filter", "--exclude-domains", "--regex-domain-exclusion", "--domain-filter")
+ZONE_ID_ARG = "--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}"
 EDGE_EXAMPLE = "wptest-a.example.com wptest-b.example.com"
 
 
@@ -74,6 +75,11 @@ def check_external_dns(root: Path, problems: list[str]) -> None:
             args = [str(a) for a in values.get("extraArgs") or []]
             if not any(a.startswith("--namespace=") for a in args):
                 problems.append(f"{path}: {name} must pass --namespace=<ns> so it reads one namespace")
+            # v0.23 matches the zone NAME against domainFilters, so the two exact hosts never select a zone.
+            # The zone is picked by id instead; the exact-host filters still decide which records can change.
+            zone_args = [a for a in args if a.startswith("--zone-id-filter")]
+            if zone_args != [ZONE_ID_ARG]:
+                problems.append(f"{path}: {name} must pass exactly one {ZONE_ID_ARG}, got {zone_args}")
             for a in args:
                 if a.startswith(FORBIDDEN_ARGS):
                     problems.append(f"{path}: {name} must not pass {a.split('=')[0]} (it can widen the scope)")

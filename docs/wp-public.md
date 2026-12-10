@@ -45,7 +45,10 @@ That zone also carries a live site and its mail. Three conditions hold, each enf
    `default`) does not list the zone. A second instance, `cloudflare-dns-brtest`, does: `domainFilters` are the two
    exact hostnames (not the zone), `policy: upsert-only` (it never deletes), its own `txtOwnerId: brtest`, source
    `crd` only and `--namespace=network`, so its records come only from the reviewed `wp-public` DNSEndpoint. The
-   check fails on any regex, exclude, zone-id or `--domain-filter` argument that could widen it.
+   zone is selected by `--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST}` (external-dns v0.23 matches the zone name
+   against the domain filters, so the two hostnames alone would select no zone and nothing would be created); the
+   hostname filters still decide which records can change. The check requires exactly that one zone-id argument and
+   fails on any regex, exclude or `--domain-filter` argument that could widen it.
 2. **Edge: the rules match only the two hosts.** Both Cloudflare expressions start with
    `http.host in {<wptest-a> <wptest-b>}` and every path condition is ANDed to it. `wp-public-edge` refuses an apex,
    `www`, a third name, a wildcard, two zones or swapped names, so the apex and `www` are never in a rule.

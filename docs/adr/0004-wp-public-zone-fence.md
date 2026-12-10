@@ -15,6 +15,10 @@ The two public WordPress test sites live in a zone that also carries a live site
 - **A second external-dns for the zone**, not two more filters on the shared one. The shared instance is `sync` with
   owner `default` for every other zone, so it cannot be upsert-only or have its own owner. The second instance is
   `upsert-only`, owner `brtest`, source `crd` in one namespace. It cannot delete and cannot claim another owner's record.
+- **The zone is picked by id, the records by name.** external-dns v0.23 matches the zone name against the domain
+  filters, so two hostname filters alone select no zone and nothing is created (seen in the dry run). The instance
+  passes `--zone-id-filter` from a cluster variable (an object id, so not in the public repo); the exact-host filters
+  still decide which records can change.
 - **Enforced, not described.** `scripts/check-wp-public-zone-safety.py` runs in CI and fails when a filter widens, the
   policy loosens, the owner is shared, a source is added, a rule loses its host guard or the edge script accepts an
   apex or `www`.
