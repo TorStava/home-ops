@@ -31,7 +31,7 @@ spec:
           app:
             image:
               repository: ghcr.io/torstava/turvis-web
-              tag: sha-13e8527@sha256:222116b4643e811a1cec294f119727205a60217eb1a7abac1c28cc377539bc89
+              tag: sha-a61607c@sha256:1f06841ad159b12185b011af15a0f0bb057864a47fbd7885f1e8a5901b6fda8a
             env: &env
               # Kubernetes sets HOSTNAME to the pod's name, and Next.js listens on HOSTNAME.
               HOSTNAME: 0.0.0.0
@@ -162,7 +162,7 @@ spec:
           wait-for-web:
             image: &schedulerImage
               repository: ghcr.io/torstava/turvis-scheduler
-              tag: sha-13e8527@sha256:1f4062569745650a8c248d4a86331c30a639268bf7e245f9d03e301b542a39f7
+              tag: sha-a61607c@sha256:013a54c697ec03e94cf18c87936bc86bcb08df1cd79fdc5bf84493150d5e489f
             command:
               - node
               - -e
