@@ -19,6 +19,7 @@ scripts/tools-takedown status                       # read only
 
 - A tool is named by its Kustomization (`tools-foo`) or its HelmRelease (`foo`).
 - `tools-platform` holds the zone's policies. It is never taken down or restored.
+- `tools-edge` holds the zone's DNS record and certificate. It is not a tool: `down --zone` leaves it up.
 - `--dry-run` reads the cluster and prints the commands it would run, and changes nothing.
 - `--timeout <seconds>` (default 300) limits how long the script waits for reconciles and for the result. Use it on
   `down` and `up`.
@@ -31,8 +32,12 @@ scripts/tools-takedown status                       # read only
    - whether its Kustomization and HelmReleases are suspended;
    - the replicas of its Deployments and StatefulSets;
    - its HTTPRoutes and GRPCRoutes.
-2. Suspends the Kustomizations, then the HelmReleases, and waits for any reconcile in flight to finish.
-3. Reads the tools again and adds to the snapshot anything that appeared.
+2. Suspends the Kustomizations, then the HelmReleases, and waits for any reconcile in flight to finish. A tool whose
+   last reconcile failed does not hold this up. If a reconcile is still running at the timeout, `down` warns and
+   goes on, and step 5 decides the result.
+3. Reads the tools again and adds to the snapshot anything that appeared. Once a tool has been verified dark, or an
+   `up` has started on it, its snapshot is complete: anything found later is taken down but not recorded, so `up`
+   never brings back what was not there before the takedown.
 4. Scales the workloads to 0 and deletes the routes.
 5. Verifies that the tools are dark.
 
@@ -56,7 +61,8 @@ every recorded tool.
 - a DaemonSet, CronJob, Job, HPA or KEDA ScaledObject;
 - a Pod without an owner.
 
-Remove or fix the resource, or use the manual runbook.
+Remove or fix the resource, or use the manual runbook. If an earlier `down` was interrupted, the tools it recorded
+are still taken dark; only the tools not yet recorded are left alone, and the run exits 1 naming them.
 
 ## Snapshots
 
@@ -65,7 +71,15 @@ Snapshots are kept in `$TOOLS_TAKEDOWN_STATE`. If that is unset, they go in
 directory is inside a git work tree. `status` lists each snapshot, its phase and what the cluster shows now.
 
 A failed run keeps its snapshot. Run the same command again: it picks up from the same snapshot and never records
-over it. A tool whose Kustomization was removed from git while it was dark gets a notice from `up`, and its
+over it.
+
+`up` restores each tool on its own. When one tool fails (for example its reconcile fails), the others are still
+restored and their snapshots archived; the failed tool keeps its snapshot and is named at the end. It may already
+be partly serving, because its routes and replicas come back before the reconcile. Then either:
+
+- take it dark again while you look: `down <tool>`; or
+- find the cause (`flux get helmreleases -n tools`, `flux get kustomizations`, `kubectl -n tools describe
+  helmrelease <name>`), fix it, and run `up <tool>` again. `up --all` now covers only the failed tools. A tool whose Kustomization was removed from git while it was dark gets a notice from `up`, and its
 snapshot is archived.
 
 ## Exit codes
@@ -74,7 +88,7 @@ snapshot is archived.
 | --- | --- |
 | 0 | Done and verified. |
 | 2 | Refused before any change: usage, an unknown or ambiguous name, a resource that belongs to no tool, an invalid snapshot, or a state directory inside git. |
-| 1 | Failed or not verified after changes began. The snapshot is kept; run the command again. Also returned when a takedown finished but found resources that belong to no tool: `--zone` scales those workloads to 0 without recording them, and a single-tool `down` leaves them alone. |
+| 1 | Failed or not verified after changes began. The snapshot is kept; run the command again. Also returned when a takedown finished but found resources that belong to no tool: `--zone` scales those workloads to 0 without recording them, and a single-tool `down` leaves them alone. Also returned, with nothing changed and no snapshot written, when reading the cluster fails before any change (no connection, no permission): fix access and run again. |
 | 3 | Another run holds the lock. |
 
 ## Tests
