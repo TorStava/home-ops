@@ -35,3 +35,4 @@ secret.yaml
 !/docs/flux-reconcile-audit.md
 !/docs/immich-metrics.md
 !/docs/storage-inventory.md
+!/docs/security-context-audit.md
