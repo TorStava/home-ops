@@ -48,6 +48,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | coredns | kube-system | coredns | — | no | no | — |
 | gateway-api-crds | kube-system | — | — | no | no | — |
 | generic-device-plugin | kube-system | generic-device-plugin | — | no | no | — |
+| headlamp | kube-system | headlamp | internal | no | yes | — |
 | metrics-server | kube-system | — | — | no | no | — |
 | reloader | kube-system | — | — | no | no | — |
 | snapshot-controller | kube-system | — | — | no | no | — |
