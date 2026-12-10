@@ -35,6 +35,7 @@ A single-node home Kubernetes cluster (Talos Linux, Flux GitOps, Cilium), built 
 
 ## Where things are written down
 
+- `docs/apps.md`: generated app inventory; regenerate with `python3 scripts/gen-app-inventory.py` after app manifest changes.
 - `docs/README.md`: the index of every operator doc and ADR; add a line for a new doc (CI checks it, and relative Markdown links).
 - `docs/`: `adr/` (decisions), `logs.md` and `logs-backup.md` (logging), `fleet-status-page.md`, `immich-direct.md`, `wp-test.md`, `talos-reboot-investigation.md`.
 - `GLOSSARY.md`: access groups and other terms.

@@ -9,6 +9,8 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 
 ## Runbooks and operator notes
 
+- [App inventory](apps.md): generated app, route, backup, monitoring and dependency overview.
+
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
