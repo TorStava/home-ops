@@ -22,4 +22,3 @@ kubernetes/apps/self-hosted/turvis/app/helmrelease.yaml HelmRelease/turvis spec.
 kubernetes/apps/self-hosted/turvis/app/redirect.yaml HTTPRoute/turvis-apex spec
 kubernetes/apps/self-hosted/turvis/keycloak/helmrelease.yaml HelmRelease/turvis-keycloak spec.values.route.app
 kubernetes/apps/self-hosted/umami/app/helmrelease.yaml HelmRelease/umami spec.values.route.app
-kubernetes/apps/tools/site/app/helmrelease.yaml HelmRelease/tools-site spec.values.route.app

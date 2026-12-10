@@ -51,19 +51,6 @@ spec:
   commonName: "${SECRET_DOMAIN_TURVIS}"
   dnsNames: ["${SECRET_DOMAIN_TURVIS}", "*.${SECRET_DOMAIN_TURVIS}"]
 ---
-# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cert-manager.io/certificate_v1.json
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: "${SECRET_DOMAIN_TOOLS/./-}-production"
-spec:
-  secretName: "${SECRET_DOMAIN_TOOLS/./-}-production-tls"
-  issuerRef:
-    name: letsencrypt-production
-    kind: ClusterIssuer
-  commonName: "${SECRET_DOMAIN_TOOLS}"
-  dnsNames: ["${SECRET_DOMAIN_TOOLS}", "*.${SECRET_DOMAIN_TOOLS}"]
----
 # BackupRidge public test sites: two exact names, no wildcard, so the certificate cannot cover
 # the apex or any other host in that zone.
 apiVersion: cert-manager.io/v1
