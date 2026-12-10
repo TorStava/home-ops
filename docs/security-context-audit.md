@@ -4,9 +4,25 @@ State of pod and container `securityContext` for every HelmRelease under `kubern
 hardening, and the small batch hardened in the same change (issue #1372). Read from the manifests, not from
 live pods: a chart or image may add defaults the values do not show.
 
+**107 HelmReleases**: 84 take app-template values (one release, `default/echo`, names its chart source
+`echo` but that source is app-template) and 23 use an upstream chart. Every one is in a table below.
+
+Reproduce the list and the count (the script needs PyYAML, `pip install pyyaml`, or the repo's venv):
+
+```sh
+rg -l '^kind: HelmRelease$' kubernetes/apps | wc -l           # 107 files, one release each
+rg --no-filename '^kind: HelmRelease$' kubernetes/apps | wc -l # 107
+python3 scripts/securitycontext-inventory.py                   # one line per release: path, name, chart, user, seccomp, caps, rootfs, privileged
+python3 scripts/securitycontext-inventory.py --count
+```
+
+The script prints `upstream chart` instead of the context columns for a release whose values do not follow
+app-template. Release names written as `${APP}` (a Flux substitution) are listed by their folder path.
+
 Columns for the app-template apps: **user** is the pod-level `runAsNonRoot` and `runAsUser` (`unset` means
 the image decides, normally root); **seccomp** is `seccompProfile: RuntimeDefault` on the pod or a container;
-**caps** is `capabilities.drop: [ALL]`; **rootfs** is `readOnlyRootFilesystem`.
+**caps** is `capabilities.drop: [ALL]` on at least one container; **rootfs** is `readOnlyRootFilesystem` on at
+least one container. A `uid 0` value or a container-level `runAsUser` is noted in the last column.
 
 ## What was hardened
 
@@ -16,31 +32,69 @@ non-root user. No media, database, VPN, NFS or hostPath volume.
 | App | Change | Why it is safe |
 | --- | --- | --- |
 | `self-hosted/it-tools` | `runAsNonRoot: true`, `seccompProfile: RuntimeDefault` | Already ran as uid 1000 on port 8080 with a read-only root; static site, no state. |
-| `default/echo` | `seccompProfile: RuntimeDefault` | Already uid 65534, drop ALL, read-only root; no state. |
+| `default/echo` | `seccompProfile: RuntimeDefault`; listens on 8080 instead of 80 (Service stays on 80) | Already uid 65534, drop ALL, read-only root; no state. A non-root user without capabilities should not bind 80 (see Ports). |
 | `observability/blackbox-exporter` | `seccompProfile: RuntimeDefault` | Already uid 65534, drop ALL, read-only root; stateless prober. |
 | `observability/redfish-exporter` | `seccompProfile: RuntimeDefault` | Already uid 65534, drop ALL, read-only root; stateless exporter. |
 
 `RuntimeDefault` only blocks syscalls the container runtime's default profile already blocks, so an app that
 runs non-root with no extra capabilities is not expected to notice it.
 
+### Ports
+
+A non-root user with `drop: [ALL]` cannot bind a port below 1024 unless the node allows it. `default/echo`
+listened on 80 and only worked because the container runtime sets `net.ipv4.ip_unprivileged_port_start=0` in
+the pod network namespace (read live: `0`). That is not set by anything in this repo, so the app now listens
+on 8080 (`HTTP_PORT`, both probes) and its Service keeps port 80 with `targetPort: 8080`; the route and the
+`ServiceMonitor` still use the Service. The other three hardened apps already listen above 1024: it-tools 8080,
+blackbox-exporter 9115, redfish-exporter 9610. Other apps outside this batch (the Arr apps, qBittorrent,
+SABnzbd, Gatus, Paperless, Lidarr) already run non-root with `drop: [ALL]` on port 80 and depend on the same
+runtime default; they are unchanged.
+
 ### How a regression shows, and rollback
 
-- A blocked syscall or a non-root start failure shows as `CrashLoopBackOff` or `Error` on the new pod after the
-  HelmRelease upgrade, with the old pod still serving (one replica, `RollingUpdate`). A refused `runAsNonRoot`
-  shows as `CreateContainerConfigError` ("container has runAsNonRoot and image will run as root").
-- Probes: a failing readiness probe keeps the new pod `0/1`; `it-tools` and `echo` serve HTTP, the exporters
-  answer on their metrics port, so `Gatus`, `Prometheus` target `up == 0` or a Flux `HelmRelease` not Ready
-  are the next signals.
-- Check: `kubectl -n <ns> get pods` and `kubectl -n <ns> logs <pod>`; `flux get hr -n <ns> <app>`.
-- Rollback: revert the PR (or the single app's lines) and let Flux reconcile. Removing the added
-  `seccompProfile` (and `runAsNonRoot` for `it-tools`) restores the previous spec exactly. For an immediate
-  stop while the revert is reviewed: `flux suspend hr -n <ns> <app>`, then `helm rollback <app> -n <ns>`.
+What a failed rollout does depends on the app. Do not assume the old pod keeps serving.
 
-## Inventory: app-template apps
+| App | Strategy (live) | Probes (live) | A bad new pod means |
+| --- | --- | --- | --- |
+| `default/echo` | `RollingUpdate` 25% surge, 25% unavailable (one pod: surge 1, unavailable 0) | readiness and liveness `GET /healthz` on 8080 | New pod stays `0/1`; the old pod keeps serving until it is Ready. |
+| `observability/blackbox-exporter` | same | readiness and liveness `GET /` on 9115 | Same: old pod keeps serving. |
+| `observability/redfish-exporter` | `RollingUpdate`, surge `0%`, unavailable 1 | readiness and liveness `GET /metrics` on 9610 | **The old pod is removed first.** A bad new pod is an outage of the exporter: `up == 0` for its target until a fix or rollback. |
+| `self-hosted/it-tools` | `RollingUpdate` 25% / 25% (surge 1, unavailable 0) | **none** (no liveness, readiness or startup probe in the Deployment) | The new pod counts as Ready as soon as its container runs, so the old pod is removed even if the app does not answer. A crash shows as `CrashLoopBackOff`; a running but broken app shows nothing in Kubernetes. |
+
+Signals: a blocked syscall or a non-root start failure shows as `CrashLoopBackOff` or `Error`. A refused
+`runAsNonRoot` shows as `CreateContainerConfigError` ("container has runAsNonRoot and image will run as
+root"). The exporters also show in `Prometheus` as target `up == 0`, and a stuck upgrade shows as a Flux
+`HelmRelease` not Ready.
+
+Check after the HelmRelease upgrade:
+
+```sh
+kubectl -n <ns> get pods -l app.kubernetes.io/name=<app>      # READY 1/1, RESTARTS 0 after a minute
+kubectl -n <ns> rollout status deploy/<app> --timeout=120s
+kubectl -n <ns> logs deploy/<app>
+flux get hr -n <ns> <app>
+```
+
+`it-tools` has no probe, so test it over HTTP yourself and expect `200` (the static site returns its page on `/`):
+
+```sh
+kubectl -n self-hosted port-forward deploy/it-tools 8080:8080 &    # note the PID, kill it afterwards
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/
+```
+
+`redfish-exporter` has a gap in its metrics on every upgrade of this release (old pod first): plan the merge
+for that, and run the same port-forward and `curl` against `/metrics` on port 9610. For `echo`, use port 8080
+and path `/healthz`.
+
+Rollback: revert the PR (or the single app's lines) and let Flux reconcile. Removing the added
+`seccompProfile` (and `runAsNonRoot` for `it-tools`) restores the previous spec; for `echo` also restore
+`HTTP_PORT: 80` and the Service `port`/`targetPort` lines. For an immediate stop while the revert is reviewed:
+`flux suspend hr -n <ns> <app>`, then `helm rollback <app> -n <ns>`.
+
+## Inventory: app-template apps (84)
 
 Notes come from the values (volumes, sidecars, images); `unverified` rows were not run read-only or as another
-user. Charts outside app-template (cert-manager, CNPG, Cilium, Flux, Loki, kube-prometheus-stack, Authentik,
-Forgejo, Grafana and the other upstream charts) are listed below the table.
+user.
 
 Blocker codes: **root** the image or its entrypoint needs root (chown, s6, nginx on port 80);
 **media** touches media or NFS; **db** has a database or init job; **vpn** VPN sidecar;
@@ -49,7 +103,13 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 
 | App | user | seccomp | caps | rootfs | Blocker / note |
 | --- | --- | --- | --- | --- | --- |
+| `database/cnpg/barman-cloud` | nonroot 10001 | no | ALL | ro | -: seccomp only left (CNPG backup plugin, left alone) |
+| `database/cnpg/pgadmin` | nonroot 5050 | no | no | rw | db: pgAdmin; an init container runs as uid 0 to chown the PVC |
 | `database/dragonfly` | nonroot 1000 | no | ALL | ro | -: already hardened (seccomp only) |
+| `default/echo` | nonroot 65534 | yes | ALL | ro | done: seccomp added here; app moved to port 8080 (Service keeps 80) |
+| `downloads/bazarr/bazarr` | nonroot 568 | yes | ALL | ro | done earlier (hardened); NFS mount, git-sync sidecar |
+| `downloads/bazarr/bazarr-4k` | nonroot 568 | yes | ALL | ro | done earlier (hardened); NFS mount, git-sync sidecar |
+| `downloads/bazarr/subgen` | unset | no | no | rw | unverified: Whisper image, NFS media; user not checked |
 | `downloads/flaresolverr` | unset | no | no | rw | unverified: headless browser; needs a tested non-root uid and shm |
 | `downloads/jellyseerr` | unset | no | ALL | ro | media: Arr stack, config state; seccomp only left |
 | `downloads/lidarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
@@ -57,15 +117,18 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/plex-courses` | nonroot 568 | no | ALL | ro | media: NFS media mount |
 | `downloads/prowlarr` | nonroot 568 | no | ALL | ro | media: Arr stack, indexer state |
 | `downloads/qbittorrent` | nonroot 568 | no | ALL | ro | vpn: gluetun sidecar, NFS |
-| `downloads/radarr-4k` | nonroot 568 | no | ALL | ro | media: NFS media mount |
 | `downloads/radarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
+| `downloads/radarr-4k` | nonroot 568 | no | ALL | ro | media: NFS media mount |
 | `downloads/recyclarr` | nonroot 568 | no | ALL | ro | media: Arr stack config |
 | `downloads/sabnzbd` | nonroot 568 | no | ALL | ro | media: NFS downloads |
-| `downloads/sonarr-4k` | nonroot 568 | no | ALL | ro | media: NFS media mount |
 | `downloads/sonarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
+| `downloads/sonarr-4k` | nonroot 568 | no | ALL | ro | media: NFS media mount |
 | `downloads/tautulli` | nonroot 568 | no | ALL | ro | media: Plex stats state |
 | `downloads/tdarr` | unset | no | no | rw | media: runs as uid 0 with CHOWN, NFS |
+| `downloads/tdarr/inform` | uid 1000 | no | no | rw | unverified: image user not documented; state PVC |
+| `downloads/tdarr/node` | unset | no | no | rw | media: runs as uid 0 with CHOWN (container-level), NFS |
 | `downloads/tubearchivist` | unset | no | no | rw | media: NFS, CHOWN init, Elasticsearch |
+| `downloads/tubearchivist/elasticsearch` | nonroot 1000 | no | no | rw | db: Elasticsearch; seccomp and caps untested |
 | `home-automation/esphome` | unset | no | no | rw | unverified: image user not checked; config PVC |
 | `home-automation/node-red` | nonroot 1000 | no | no | rw | unverified: flow state and device nodes |
 | `immich-direct/photos-direct` | nonroot 1000 | yes | ALL | ro | -: already hardened |
@@ -99,6 +162,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/gods-eye-view` | nonroot 1000 | no | ALL | ro | -: seccomp only left |
 | `self-hosted/homebox` | nonroot 1000 | no | ALL | ro | -: seccomp only left (state PVC) |
 | `self-hosted/homepage` | unset | no | no | rw | unverified: needs tested uid and writable config |
+| `self-hosted/immich/pet-tagger` | unset | no | no | rw | unverified: image user not documented; model cache PVC |
 | `self-hosted/it-tools` | nonroot 1000 | yes | ALL | ro | done |
 | `self-hosted/jellyfin` | unset | no | no | rw | media: NFS, GPU |
 | `self-hosted/joplin` | nonroot 1001 | no | ALL | rw | db: Postgres |
@@ -117,22 +181,44 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/slektly` | nonroot 101 | yes | ALL | ro | -: hardened |
 | `self-hosted/tandoor` | nonroot 1000 | no | ALL | ro | db: Postgres |
 | `self-hosted/turvis` | nonroot 1000 | yes | ALL | ro | -: hardened |
+| `self-hosted/turvis/garage` | nonroot 1000 | yes | ALL | ro | done earlier (hardened); S3 store, state PVC |
+| `self-hosted/turvis/keycloak` | nonroot 1000 | yes | ALL | ro | done earlier (hardened); runAsGroup 0 as Keycloak's image expects |
+| `self-hosted/turvis/photos-backup` | nonroot 1000 | yes | ALL | ro | done earlier (hardened); rclone CronJob, no state |
 | `self-hosted/umami` | nonroot 1001 | no | ALL | rw | db: Postgres init container; seccomp only left |
 | `self-hosted/vikunja` | nonroot 1000 | no | ALL | rw | db: state; seccomp only left |
 | `self-hosted/watchstate` | nonroot 1000 | no | no | rw | media: Plex/Jellyfin sync state |
 
-## Inventory: upstream charts
+## Inventory: upstream charts (23)
 
-These set their context through the chart's own values. None was changed here; each needs its chart's
-documented values and a test run, not a blanket setting.
+These set their context through the chart's own values, which the script cannot read, so there is no context
+column: check the chart's rendered output (`flux-local build helmrelease`) before adding values. None was
+changed here. Every release is listed.
 
-| App | Note |
-| --- | --- |
-| `cert-manager`, `external-secrets`, `metrics-server`, `reloader`, `snapshot-controller`, `keda`, `volsync`, `flux-operator` | Controllers; the charts ship their own pod context. Check the rendered output before adding values. |
-| `cilium`, `openebs`, `node-exporter`, `coredns` | Privileged or hostPath by design (CNI, storage, host metrics, DNS on the node). Not candidates. |
-| `cnpg`, `dragonfly` (operator and clusters) | Databases: out of scope here. |
-| `loki`, `kube-prometheus-stack`, `grafana`, `authentik`, `forgejo` | Stateful; need per-chart values and a volume ownership check (`fsGroup`) first. |
-| `cloudflare-dns`, `pihole-external-dns` | Candidates for a later batch once the chart's values are read. |
+| App | Chart | Note |
+| --- | --- | --- |
+| `cert-manager/cert-manager` | cert-manager | Controller; the chart ships its own pod context. |
+| `external-secrets/external-secrets` | external-secrets | Controller; same. |
+| `kube-system/metrics-server` | metrics-server | Controller; same. |
+| `kube-system/reloader` | reloader | Controller; same. |
+| `kube-system/snapshot-controller` | snapshot-controller | Controller; same. |
+| `kube-system/gateway-api-crds` | gateway-api-crds | CRDs only, no pod. |
+| `observability/keda` | keda | Controller; same. |
+| `volsync-system/volsync` | volsync | Controller; same. |
+| `flux-system/flux-operator` | flux-operator | Controller; same. |
+| `flux-system/flux-instance` | flux-instance | Renders a FluxInstance, not a workload. |
+| `kube-system/cilium` | cilium | Privileged and hostPath by design (CNI). Not a candidate. |
+| `kube-system/coredns` | coredns | Cluster DNS on the node; left alone. |
+| `openebs-system/openebs` | openebs | Storage, privileged or hostPath by design. Not a candidate. |
+| `node-exporter/node-exporter` | node-exporter | Host metrics, hostPath and host network by design. Not a candidate. |
+| `database/cnpg` | cnpg | Operator; databases are out of scope here. |
+| `observability/loki` | loki | Stateful; needs per-chart values and a volume ownership check (`fsGroup`) first. |
+| `observability/kube-prometheus-stack` | kube-prometheus-stack | Stateful; same. |
+| `observability/grafana` | grafana | Stateful; same. |
+| `security/authentik` | authentik | Stateful, Postgres; same. |
+| `self-hosted/forgejo` | forgejo | Stateful; same. |
+| `self-hosted/immich/immich` | immich | Upstream chart; its values show no pod context (unset, no seccomp). Stateful: photo and machine-learning cache PVCs. |
+| `network/cloudflare-dns` | cloudflare-dns | Candidate for a later batch once the chart's values are read. |
+| `network/pihole-external-dns` | pihole-external-dns | Same. |
 
 ## Next batch
 

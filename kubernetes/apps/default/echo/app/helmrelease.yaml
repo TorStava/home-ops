@@ -29,7 +29,8 @@ spec:
               repository: ghcr.io/mendhak/http-https-echo
               tag: 43
             env:
-              HTTP_PORT: &port 80
+              # uid 65534 with ALL caps dropped cannot bind below 1024: listen on 8080, the Service keeps 80.
+              HTTP_PORT: &port 8080
               LOG_WITHOUT_NEWLINE: true
               LOG_IGNORE_PATH: /healthz
               PROMETHEUS_ENABLED: true
@@ -66,7 +67,8 @@ spec:
       app:
         ports:
           http:
-            port: *port
+            port: 80
+            targetPort: *port
     serviceMonitor:
       app:
         endpoints:
@@ -81,4 +83,4 @@ spec:
         rules:
           - backendRefs:
               - identifier: app
-                port: *port
+                port: 80
