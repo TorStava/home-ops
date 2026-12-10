@@ -79,7 +79,8 @@ real hostnames: the directory must not be inside a git work tree. A verified up 
 
 Exit codes: 0 done and verified; 2 refused before any change (usage, unknown or ambiguous name, unmatched
 resource in tools, invalid snapshot); 1 failed or not verified after changes began (the snapshot is kept, so a
-re-run resumes); 3 another run holds the lock.
+re-run resumes), or a cluster read failed before any change (nothing changed); 3 another run holds the lock.
+up restores each tool on its own: one that fails keeps its snapshot, the others are restored.
 
 If the script refuses, take the tool down by hand: docs/tools-hosting.md, "Takedown".
 """
@@ -165,7 +166,9 @@ def running(obj):
 
 
 def reconciling(obj):
-    return any(c.get("type") == "Reconciling" and c.get("status") == "True"
+    """A reconcile running now. Not ProgressingWithRetry: a failed reconcile waiting for its retry keeps
+    Reconciling=True, and a suspended object keeps it for good (the controllers return early without clearing it)."""
+    return any(c.get("type") == "Reconciling" and c.get("status") == "True" and c.get("reason") == "Progressing"
                for c in (obj.get("status") or {}).get("conditions") or [])
 
 
@@ -282,6 +285,8 @@ def validate(data, stem):
         return f"scope {data.get('scope')!r} is not one of {', '.join(SCOPES)}"
     if not isinstance(data.get("taken_at"), str):
         return "taken_at is missing"
+    if not isinstance(data.get("complete"), bool):
+        return "complete must be true or false"
     ks = data.get("kustomization")
     if not isinstance(ks, dict) or ks.get("name") != stem or not isinstance(ks.get("suspended"), bool):
         return "kustomization must be {name: <file name>, suspended: true|false}"
@@ -348,8 +353,10 @@ def write_snapshot(state, snap):
 
 
 def set_phase(state, snap, phase):
-    if snap["phase"] != phase:
-        snap["phase"] = phase
+    """Row 33: the prior state is complete once the tool was verified dark, or an up started on it."""
+    complete = snap["complete"] or phase in ("dark", "restoring")
+    if snap["phase"] != phase or snap["complete"] != complete:
+        snap["phase"], snap["complete"] = phase, complete
         write_snapshot(state, snap)
 
 
@@ -384,12 +391,23 @@ def new_snapshot(tool, scope):
         "taken_at": now_utc().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "scope": scope,
         "phase": "recorded",
+        "complete": False,
         "kustomization": {"name": tool.name, "suspended": suspended(tool.ks)},
         "helmreleases": [{"name": n, "suspended": suspended(o)} for n, o in sorted(tool.hrs.items())],
         "workloads": [{"kind": k, "name": n, "replicas": replicas(o), "found": "snapshot"}
                       for (k, n), o in sorted(tool.workloads.items())],
         "routes": [clean_route(o, "snapshot") for _, o in sorted(tool.routes.items())],
     }
+
+
+def unrecorded(snap, tool):
+    """What the tool has now and the snapshot lacks."""
+    hrs = {h["name"] for h in snap["helmreleases"]}
+    workloads = {(w["kind"], w["name"]) for w in snap["workloads"]}
+    routes = {(r["kind"], r["metadata"]["name"]) for r in snap["routes"]}
+    return ([f"HelmRelease {n}" for n in sorted(tool.hrs) if n not in hrs]
+            + [f"{k} {n}" for k, n in sorted(tool.workloads) if (k, n) not in workloads]
+            + [f"{k} {n}" for k, n in sorted(tool.routes) if (k, n) not in routes])
 
 
 def record_new(snap, tool):
@@ -552,13 +570,22 @@ def down(args, state, runner):
         say(f"notice: {name}: its Kustomization is gone; skipped. `up {name}` archives the snapshot.")
     scope = [name for name in scope if name in model.tools]
     new = [name for name in scope if name not in snaps]
+    refused = []
     if new and model.unmatched:
-        raise Refused(f"these resources in {NS} belong to no tool, or cannot be taken dark by scaling to 0:\n"
-                      f"{describe(model.unmatched)}\nNothing was changed. Take the tools down by hand: {RUNBOOK}.")
+        # Row 4: never snapshot a new tool while something in tools belongs to no tool. Row 35: tools already
+        # recorded by an earlier, partial run are still taken dark; only the new ones are left alone.
+        if not any(name in snaps for name in scope):
+            raise Refused(f"these resources in {NS} belong to no tool, or cannot be taken dark by scaling to 0:\n"
+                          f"{describe(model.unmatched)}\nNothing was changed. Take the tools down by hand: {RUNBOOK}.")
+        refused, new = new, []
+        scope = [name for name in scope if name in snaps]
     if not scope:
         raise Refused("no tool to take down. Nothing was changed.")
     scope_name = "zone" if args.zone else "tools"
     if runner.dry_run:
+        if refused:
+            say(f"Dry run: {', '.join(refused)} would be left live (not recorded): resources in {NS} belong to "
+                f"no tool:\n{describe(model.unmatched)}")
         say(f"Dry run: nothing is changed. down would snapshot {', '.join(new) or 'nothing new'} "
             f"(resuming {', '.join(sorted(snaps)) or 'none'}), then run:")
         for name in scope:
@@ -572,7 +599,7 @@ def down(args, state, runner):
                 runner.scale(kind, n, 0)
             for kind, n in sorted(model.tools[name].routes):
                 runner.delete_route(kind, n)
-        return 0
+        return 1 if refused else 0
 
     for name in new:
         snaps[name] = new_snapshot(model.tools[name], scope_name)
@@ -584,27 +611,37 @@ def down(args, state, runner):
 
     # Rows 7 to 9: suspend every Kustomization, then every HelmRelease; wait out reconciles in flight; re-read and
     # record what appeared. A HelmRelease that appeared is recorded before it is suspended, so loop until none does.
+    # Row 33: once a snapshot is complete, what appears is darkened the same way but not recorded.
     for name in scope:
         runner.suspend("kustomization", name)
-    to_suspend = sorted({(name, hr) for name in scope for hr in model.tools[name].hrs})
+    to_suspend = sorted({hr for name in scope for hr in model.tools[name].hrs})
+    done = set()
     for _ in range(5):
-        for _, hr in to_suspend:
+        for hr in to_suspend:
             runner.suspend("helmrelease", hr)
+        done |= set(to_suspend)
         problems = runner.wait("reconciles in flight", lambda: settled_problems(scope))
         if problems:
-            raise Failed("still reconciling after the timeout:\n  " + "\n  ".join(problems))
+            # Row 32: go on. Taking the tools dark is the job; the dark check (row 12) decides the exit code.
+            warn("warning: still reconciling after the timeout; scaling and deleting anyway:\n  "
+                 + "\n  ".join(problems))
         model = read_cluster()
         to_suspend = []
         for name in scope:
             tool = model.tools.get(name)
             if tool is None:
                 continue
-            before = {h["name"] for h in snaps[name]["helmreleases"]}
-            added = record_new(snaps[name], tool)
-            if added:
-                write_snapshot(state, snaps[name])
-                say(f"{name}: recorded after suspension: {', '.join(added)}")
-            to_suspend += [(name, hr) for hr in sorted(tool.hrs) if hr not in before]
+            if snaps[name]["complete"]:
+                late = unrecorded(snaps[name], tool)
+                if late:
+                    say(f"{name}: found after the snapshot was complete, taken down but not recorded (up leaves "
+                        f"them stopped or deleted): {', '.join(late)}")
+            else:
+                added = record_new(snaps[name], tool)
+                if added:
+                    write_snapshot(state, snaps[name])
+                    say(f"{name}: recorded after suspension: {', '.join(added)}")
+            to_suspend += [hr for hr in sorted(tool.hrs) if hr not in done]
         if not to_suspend:
             break
     else:
@@ -631,7 +668,14 @@ def down(args, state, runner):
         if name not in failed:
             set_phase(state, snaps[name], "dark")
     if problems:
-        raise Failed("not dark after the timeout; the snapshots are kept, run down again:\n  " + "\n  ".join(problems))
+        also = f"\nAlso not taken down, and not recorded: {', '.join(refused)} (resources belong to no tool)." \
+            if refused else ""
+        raise Failed("not dark after the timeout; the snapshots are kept, run down again:\n  " + "\n  ".join(problems)
+                     + also)
+    if refused:
+        raise Failed(f"{', '.join(scope)} dark. Not taken down, and not recorded: {', '.join(refused)}, because "
+                     f"these resources in {NS} belong to no tool:\n{describe(unmatched)}\nRemove or fix them and run "
+                     f"down again, or take {', '.join(refused)} down by hand: {RUNBOOK}.")
     if unmatched:
         what = "scaled to 0 (not recorded: up will not restore them)" if args.zone else "left alone (single-tool down)"
         raise Failed(f"{', '.join(scope)} dark, but these resources in {NS} belong to no tool; workloads were {what}:\n"
@@ -728,18 +772,32 @@ def up(args, state, runner):
         dest = archive(state, snaps[name])
         say(f"notice: {name}: its Kustomization is gone (removed from git while dark), so nothing is restored. "
             f"Snapshot archived to {dest}.")
-    for name in active:
-        converge(runner, model, snaps[name], notices)
-    for name in active:
-        resume(runner, model, snaps[name])
+
+    # Row 34: a step that fails for one tool stops that tool only; the others go on to the end.
+    failed = {}
+
+    def each(names, step):
+        for name in names:
+            if name in failed:
+                continue
+            try:
+                step(name)
+            except Failed as e:
+                failed[name] = str(e)
+                warn(f"{name}: {e}")
+
+    each(active, lambda name: converge(runner, model, snaps[name], notices))
+    each(active, lambda name: resume(runner, model, snaps[name]))
     model = read_cluster()
     for name in active:
-        if name not in model.tools:
-            raise Failed(f"{name}: its Kustomization disappeared during up; run up again.")
-        converge(runner, model, snaps[name], notices)
+        if name not in failed and name not in model.tools:
+            failed[name] = "its Kustomization disappeared during up"
+    each(active, lambda name: converge(runner, model, snaps[name], notices))
     model = read_cluster()
     problems = []
     for name in active:
+        if name in failed:
+            continue
         mine = restored_problems(model, snaps[name])
         if mine:
             problems += mine
@@ -747,8 +805,12 @@ def up(args, state, runner):
             say(f"restored: {name} (snapshot archived to {archive(state, snaps[name])})")
     for line in sorted(notices):
         say(line)
-    if problems:
-        raise Failed("not restored; the snapshots are kept, run up again:\n  " + "\n  ".join(problems))
+    if failed or problems:
+        lines = [f"{name}: {why}" for name, why in sorted(failed.items())] + problems
+        stuck = sorted(set(failed) | {p.split(":", 1)[0] for p in problems})
+        raise Failed(f"not restored: {', '.join(stuck)}; their snapshots are kept, and any other tool is restored. Fix the "
+                     f"cause and run `up {' '.join(stuck)}` again, or take them dark again with "
+                     f"`down {' '.join(stuck)}` while you look:\n  " + "\n  ".join(lines))
     return 0
 
 
