@@ -16,7 +16,7 @@
 # after SITE in namespace wp-public are touched, so the other site is not. A failed run leaves WordPress scaled to 0
 # (a half-restored site must not serve); running the command again is safe, every step starts from a clean state.
 #
-# Environment: WP_PUBLIC_HOSTS (the two public names, as for wp-public-edge; the site's URL comes from it),
+# Environment: WP_PUBLIC_HOSTS (the two public names; the site's URL comes from it),
 #   WP_PUBLIC_RESET_IMAGE (a wordpress:cli image), WP_PUBLIC_REPLICAS (1), WP_PUBLIC_RESET_TIMEOUT (seconds, 1800),
 #   WP_PUBLIC_HTML_PVC (only SITE-html is accepted, and it must be mounted by the site's Deployment). The namespace is fixed. Needs kubectl with a stack-manager kubeconfig, jq, curl and envsubst.
 # Fixture URLs may carry a signed token: past this script's own arguments they travel in a Secret (built on stdin,
@@ -82,12 +82,12 @@ content_kind="$(kind_of "$content")"
 plugin_kind=""
 [ -z "$plugin" ] || plugin_kind="$(kind_of "$plugin")"
 
-# The site URL comes from the same host list as wp-public-edge: the name that starts with "<site>.".
+# The site URL comes from the host list: the name that starts with "<site>.".
 host=""
 for h in ${WP_PUBLIC_HOSTS:-}; do
   case "$h" in "$site".*) host="$h" ;; esac
 done
-[[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || die "WP_PUBLIC_HOSTS must list '$site.<zone>' (as for wp-public-edge)"
+[[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || die "WP_PUBLIC_HOSTS must list '$site.<zone>'"
 to_url="https://$host"
 
 pvc="${WP_PUBLIC_HTML_PVC:-$site-html}"
