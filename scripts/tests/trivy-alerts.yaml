@@ -1,0 +1,37 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'trivy_image_vulnerabilities{namespace="self-hosted",k8s_label_app_kubernetes_io_instance="turvis",severity="Critical",container_name="app"}'
+        values: '1+0x19 0+0x10'
+      - series: 'trivy_image_vulnerabilities{namespace="self-hosted",k8s_label_app_kubernetes_io_instance="turvis",severity="Critical",container_name="worker"}'
+        values: '2+0x19 0+0x10'
+      - series: 'trivy_image_vulnerabilities{namespace="self-hosted",k8s_label_app_kubernetes_io_instance="slektly",severity="High"}'
+        values: '20+0x30'
+      - series: 'trivy_image_vulnerabilities{namespace="self-hosted",k8s_label_app_kubernetes_io_instance="afterword",severity="Critical"}'
+        values: '0+0x30'
+      - series: 'trivy_image_vulnerabilities{namespace="self-hosted",k8s_label_app_kubernetes_io_instance="other",severity="Critical"}'
+        values: '5+0x30'
+      - series: 'trivy_image_vulnerabilities{namespace="security",k8s_label_app_kubernetes_io_instance="afterword",severity="Critical"}'
+        values: '5+0x30'
+      - series: 'trivy_image_vulnerabilities{namespace="self-hosted",severity="Critical"}'
+        values: '5+0x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: TrivyProductionCriticalVulnerability
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TrivyProductionCriticalVulnerability
+        exp_alerts:
+          - exp_labels:
+              namespace: self-hosted
+              k8s_label_app_kubernetes_io_instance: turvis
+              severity: warning
+            exp_annotations:
+              summary: "Critical image vulnerability in turvis"
+              description: "At least one image report in self-hosted has shown a critical vulnerability for 15 minutes. Check VulnerabilityReport for the affected image and available fixes."
+      - eval_time: 20m
+        alertname: TrivyProductionCriticalVulnerability
+        exp_alerts: []
