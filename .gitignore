@@ -34,3 +34,4 @@ secret.yaml
 !/docs/cert-expiry.md
 !/docs/flux-reconcile-audit.md
 !/docs/immich-metrics.md
+!/docs/storage-inventory.md
