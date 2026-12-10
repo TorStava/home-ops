@@ -16,5 +16,5 @@
 tools:
   - name: Tekst-rens
     host: tekstrens
-    description: Lim inn rotete tekst, se hver endring og kopier ren tekst. Teksten forlater ikke nettleseren.
+    description: Paste messy text, see each change and copy clean text. The text never leaves your browser.
     icon: "✂️"
