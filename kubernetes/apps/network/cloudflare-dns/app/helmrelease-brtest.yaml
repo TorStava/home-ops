@@ -1,0 +1,59 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/fluxcd-community/flux2-schemas/main/helmrelease-helm-v2.json
+# A second external-dns for ONE shared zone (BackupRidge test zone) that also carries a live site and mail.
+# It is fenced in on purpose (docs/wp-public.md, "Zone safety"):
+#   - domainFilters: the two exact test hostnames, never the zone, so no other name in the zone is in scope;
+#   - policy upsert-only: it can create and update, never delete;
+#   - its own txtOwnerId, so it never claims or deletes a record the main instance (owner "default") owns;
+#   - sources: crd only, one namespace, so the records come only from the reviewed DNSEndpoint in git.
+# scripts/check-wp-public-zone-safety.py fails CI if any of this is loosened.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app cloudflare-dns-brtest
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: cloudflare-dns
+  driftDetection:
+    mode: enabled
+  install:
+    disableSchemaValidation: true # Ref: https://github.com/kubernetes-sigs/external-dns/issues/5206
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    disableSchemaValidation: true # Ref: https://github.com/kubernetes-sigs/external-dns/issues/5206
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    fullnameOverride: *app
+    provider: cloudflare
+    env:
+      - name: &name CF_API_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: &secret cloudflare-dns-secret
+            key: *name
+    extraArgs:
+      - --cloudflare-dns-records-per-page=1000
+      - --cloudflare-proxied
+      - --crd-source-apiversion=externaldns.k8s.io/v1alpha1
+      - --crd-source-kind=DNSEndpoint
+      - --namespace=network
+      - --zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}
+      - --annotation-prefix=external-dns.alpha.kubernetes.io/
+    triggerLoopOnEvent: true
+    policy: upsert-only
+    sources: ["crd"]
+    txtPrefix: k8s.
+    txtOwnerId: brtest
+    domainFilters:
+      - "wptest-a.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
+      - "wptest-b.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
+    serviceMonitor:
+      enabled: true
+    podAnnotations:
+      secret.reloader.stakater.com/reload: *secret
