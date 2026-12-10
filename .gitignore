@@ -47,3 +47,4 @@ secret.yaml
 !/docs/README.md
 !/docs/tools-hosting.md
 !/docs/design.md
+!/docs/actions-runners.md

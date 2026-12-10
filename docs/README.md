@@ -11,6 +11,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 
 - [App inventory](apps.md): generated app, route, backup, monitoring and dependency overview.
 
+- [Self-hosted Actions runners](actions-runners.md): ARC controller, runner scale sets, limits, egress and how to add a repository.
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
