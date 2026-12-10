@@ -18,6 +18,7 @@ To check the actual checkout after changing manifests, run:
 python3 scripts/check-authentik-blueprints.py
 python3 scripts/check-external-routes.py
 python3 scripts/check-markdown-links.py
+python3 scripts/check-cluster-secret-keys.py
 ```
 
 `check-markdown-links.py` needs only Python. It fails on a relative link in a tracked
