@@ -6,8 +6,15 @@ configuration or the ShellCheck configuration changes. Run the same checks local
 
 ```sh
 git ls-files -z '*.yaml' '*.yml' | xargs -0 -r yamllint -c .yamllint.yaml
-git ls-files -z 'scripts/*.sh' 'bootstrap/*.sh' | xargs -0 -r shellcheck
+while IFS= read -r -d '' file; do
+  if [[ "$file" == *.sh ]] || head -n 1 "$file" | grep -Eq '^#!.*/(env +)?(ba|da|k|z)?sh([[:space:]]|$)'; then
+    shellcheck "$file" || exit 1
+  fi
+done < <(git ls-files -z scripts/ bootstrap/)
 ```
+
+Run the shell check in Bash. It includes `.sh` files and shell scripts with a
+shebang, including extensionless scripts.
 
 The YAML configuration relaxes rules that conflict with existing files while
 retaining syntax, duplicate-key, indentation and whitespace checks. Flux Local

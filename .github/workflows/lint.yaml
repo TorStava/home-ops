@@ -11,6 +11,7 @@ on:
       - 'scripts/**'
       - 'bootstrap/**'
       - '.shellcheckrc'
+      - '.yamllint.yaml'
 
 permissions:
   contents: read
@@ -22,6 +23,7 @@ concurrency:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,4 +32,9 @@ jobs:
       - name: Lint YAML
         run: git ls-files -z '*.yaml' '*.yml' | xargs -0 -r yamllint -c .yamllint.yaml
       - name: Lint shell scripts
-        run: git ls-files -z 'scripts/*.sh' 'bootstrap/*.sh' | xargs -0 -r shellcheck
+        run: |
+          while IFS= read -r -d '' file; do
+            if [[ "$file" == *.sh ]] || head -n 1 "$file" | grep -Eq '^#!.*/(env +)?(ba|da|k|z)?sh([[:space:]]|$)'; then
+              shellcheck "$file" || exit 1
+            fi
+          done < <(git ls-files -z scripts/ bootstrap/)
