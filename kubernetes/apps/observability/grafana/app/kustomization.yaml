@@ -8,6 +8,7 @@ resources:
   - ./helmrelease.yaml
   - ./ocirepository.yaml
 # Dashboards loaded by the Grafana sidecar (label grafana_dashboard, folder from grafana_folder).
+# Flux substitution is off per ConfigMap: the JSON holds Grafana variables in ${...} form.
 # Upstream JSON, pinned in docs/observability-coverage.md. Flux applies server-side, so the
 # largest file (about 280 KB) is far below the 1 MiB object limit.
 configMapGenerator:
@@ -19,6 +20,7 @@ configMapGenerator:
       labels:
         grafana_dashboard: "1"
       annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
         grafana_folder: Kubernetes
   - name: grafana-dashboard-flux-control-plane
     files:
@@ -28,6 +30,7 @@ configMapGenerator:
       labels:
         grafana_dashboard: "1"
       annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
         grafana_folder: Kubernetes
   - name: grafana-dashboard-external-secrets
     files:
@@ -37,6 +40,7 @@ configMapGenerator:
       labels:
         grafana_dashboard: "1"
       annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
         grafana_folder: Kubernetes
   - name: grafana-dashboard-cilium-agent
     files:
@@ -46,6 +50,7 @@ configMapGenerator:
       labels:
         grafana_dashboard: "1"
       annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
         grafana_folder: Network
   - name: grafana-dashboard-cloudnative-pg
     files:
@@ -55,4 +60,5 @@ configMapGenerator:
       labels:
         grafana_dashboard: "1"
       annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
         grafana_folder: Data
