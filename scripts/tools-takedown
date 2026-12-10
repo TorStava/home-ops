@@ -410,8 +410,9 @@ def unrecorded(snap, tool):
             + [f"{k} {n}" for k, n in sorted(tool.routes) if (k, n) not in routes])
 
 
-def record_new(snap, tool):
-    """Row 9: add what the snapshot lacks, with its live values. A recorded entry is never changed."""
+def record_new(snap, tool, routes):
+    """Rows 9 and 33: add what the snapshot lacks, with its live values; routes only while `routes` is true.
+    A recorded entry is never changed."""
     added = []
     hrs = {h["name"] for h in snap["helmreleases"]}
     for name, obj in sorted(tool.hrs.items()):
@@ -423,9 +424,9 @@ def record_new(snap, tool):
         if (kind, name) not in workloads:
             snap["workloads"].append({"kind": kind, "name": name, "replicas": replicas(obj), "found": "after-suspend"})
             added.append(f"{kind} {name}")
-    routes = {(r["kind"], r["metadata"]["name"]) for r in snap["routes"]}
-    for key, obj in sorted(tool.routes.items()):
-        if key not in routes:
+    recorded = {(r["kind"], r["metadata"]["name"]) for r in snap["routes"]}
+    for key, obj in sorted(tool.routes.items() if routes else ()):
+        if key not in recorded:
             snap["routes"].append(clean_route(obj, "after-suspend"))
             added.append(f"{key[0]} {key[1]}")
     return added
@@ -609,9 +610,32 @@ def down(args, state, runner):
         if snaps[name]["phase"] == "restoring":
             set_phase(state, snaps[name], "recorded")
 
-    # Rows 7 to 9: suspend every Kustomization, then every HelmRelease; wait out reconciles in flight; re-read and
-    # record what appeared. A HelmRelease that appeared is recorded before it is suspended, so loop until none does.
-    # Row 33: once a snapshot is complete, what appears is darkened the same way but not recorded.
+    # Rows 9 and 33: record what the snapshot lacks with its live values, from this first read and from every
+    # re-read, before it is suspended, scaled or deleted; so a HelmRelease is never recorded with this run's own
+    # suspend. Once a snapshot is complete, a route it lacks is deleted but not recorded: up creates recorded routes,
+    # so recording one would restore what an interrupted up made as if it had been there before. HelmReleases and
+    # workloads are still recorded: up resumes and scales only what is recorded, and Flux created them.
+    noticed = {name: set() for name in scope}
+
+    def take_stock(model):
+        for name in scope:
+            tool = model.tools.get(name)
+            if tool is None:
+                continue
+            added = record_new(snaps[name], tool, routes=not snaps[name]["complete"])
+            if added:
+                write_snapshot(state, snaps[name])
+                say(f"{name}: added to the snapshot with their live values: {', '.join(added)}")
+            late = [r for r in unrecorded(snaps[name], tool) if r not in noticed[name]]
+            if late:
+                noticed[name].update(late)
+                say(f"{name}: found after the snapshot was complete, deleted but not recorded (up leaves them "
+                    f"deleted): {', '.join(late)}")
+
+    take_stock(model)
+
+    # Rows 7 and 8: suspend every Kustomization, then every HelmRelease; wait out reconciles in flight; re-read and
+    # take stock. A HelmRelease that appeared is recorded before it is suspended, so loop until none does.
     for name in scope:
         runner.suspend("kustomization", name)
     to_suspend = sorted({hr for name in scope for hr in model.tools[name].hrs})
@@ -626,22 +650,9 @@ def down(args, state, runner):
             warn("warning: still reconciling after the timeout; scaling and deleting anyway:\n  "
                  + "\n  ".join(problems))
         model = read_cluster()
-        to_suspend = []
-        for name in scope:
-            tool = model.tools.get(name)
-            if tool is None:
-                continue
-            if snaps[name]["complete"]:
-                late = unrecorded(snaps[name], tool)
-                if late:
-                    say(f"{name}: found after the snapshot was complete, taken down but not recorded (up leaves "
-                        f"them stopped or deleted): {', '.join(late)}")
-            else:
-                added = record_new(snaps[name], tool)
-                if added:
-                    write_snapshot(state, snaps[name])
-                    say(f"{name}: recorded after suspension: {', '.join(added)}")
-            to_suspend += [hr for hr in sorted(tool.hrs) if hr not in done]
+        take_stock(model)
+        to_suspend = [hr for name in scope if name in model.tools for hr in sorted(model.tools[name].hrs)
+                      if hr not in done]
         if not to_suspend:
             break
     else:
@@ -672,12 +683,13 @@ def down(args, state, runner):
             if refused else ""
         raise Failed("not dark after the timeout; the snapshots are kept, run down again:\n  " + "\n  ".join(problems)
                      + also)
+    what = "scaled to 0 (not recorded: up will not restore them)" if args.zone else "left alone (single-tool down)"
     if refused:
         raise Failed(f"{', '.join(scope)} dark. Not taken down, and not recorded: {', '.join(refused)}, because "
-                     f"these resources in {NS} belong to no tool:\n{describe(unmatched)}\nRemove or fix them and run "
-                     f"down again, or take {', '.join(refused)} down by hand: {RUNBOOK}.")
+                     f"these resources in {NS} belong to no tool; workloads among them were {what}:\n"
+                     f"{describe(unmatched)}\nRemove or fix them and run down again, or take {', '.join(refused)} "
+                     f"down by hand: {RUNBOOK}.")
     if unmatched:
-        what = "scaled to 0 (not recorded: up will not restore them)" if args.zone else "left alone (single-tool down)"
         raise Failed(f"{', '.join(scope)} dark, but these resources in {NS} belong to no tool; workloads were {what}:\n"
                      f"{describe(unmatched)}\nCheck them by hand: {RUNBOOK}.")
     say(f"dark: {', '.join(scope)}")
