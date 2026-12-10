@@ -28,7 +28,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install yamllint
-        run: pipx install yamllint==1.37.1
+        run: |
+          pipx install --force yamllint==1.37.1
+          test "$(yamllint --version)" = 'yamllint 1.37.1'
       - name: Lint YAML
         run: git ls-files -z '*.yaml' '*.yml' | xargs -0 -r yamllint -c .yamllint.yaml
       - name: Lint shell scripts
