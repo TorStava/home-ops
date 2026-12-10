@@ -13,7 +13,7 @@ script's own re-reads see the effect of its commands. The file holds:
   is still pending after the script exits with run_pending() (a delayed reconcile).
 - fail_once: substrings of a write command line; the first write that matches fails and the entry is dropped.
 - triggers: a reconcile in flight. On the first write that matches `on`, the trigger arms and marks `object`
-  Reconciling=True. After `reads` more reads of Kustomizations or HelmReleases it fires: `creates` are added or
+  Reconciling=True with reason Progressing (a reconcile running now). After `reads` more reads of Kustomizations or HelmReleases it fires: `creates` are added or
   replaced, `sets` change one field, and Reconciling clears. `reads: 0` fires before the matching write is applied.
 
 Every call is appended to the log file with its arguments, stdin, whether it writes, and for writes a copy of
@@ -87,10 +87,10 @@ def set_replicas(obj, n):
     obj.setdefault("status", {})["replicas"] = n
 
 
-def set_condition(obj, ctype, status):
+def set_condition(obj, ctype, status, reason=None):
     conds = obj.setdefault("status", {}).setdefault("conditions", [])
     conds[:] = [c for c in conds if c.get("type") != ctype]
-    conds.append({"type": ctype, "status": status})
+    conds.append({"type": ctype, "status": status, **({"reason": reason} if reason else {})})
 
 
 def upsert(cluster, obj):
@@ -302,7 +302,7 @@ def main(tool):
                 if trig.get("object"):
                     obj = find(cluster, *trig["object"])
                     if obj is not None:
-                        set_condition(obj, "Reconciling", "True")
+                        set_condition(obj, "Reconciling", "True", "Progressing")
                 if trig.get("reads", 0) <= 0:
                     fire(cluster, trig)
     try:

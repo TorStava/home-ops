@@ -53,6 +53,8 @@ def owner_labels(hr=None, ks=None):
 def ks_obj(name, suspend=False, target="tools", ns="flux-system"):
     spec = {"interval": "1h", "path": f"./kubernetes/apps/tools/{name}/app", "prune": True, "wait": False,
             "targetNamespace": target, "sourceRef": {"kind": "GitRepository", "name": "flux-system"}}
+    if target is None:
+        del spec["targetNamespace"]
     if suspend:
         spec["suspend"] = True
     return {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
@@ -318,9 +320,13 @@ def _name_mismatch(s):
     s["tool"] = "tools-other"
 
 
+def _bad_complete(s):
+    s["complete"] = "yes"
+
+
 INVALID = {"missing": _drop_kustomization, "corrupt": None, "wrong-version": _wrong_version,
            "bad-replicas": _bad_replicas, "route-outside-tools": _route_outside_tools,
-           "name-mismatch": _name_mismatch}
+           "name-mismatch": _name_mismatch, "bad-complete": _bad_complete}
 
 
 @pytest.mark.parametrize("command", [["down", "live"], ["down", "--zone"], ["up", "live"]], ids=lambda c: "-".join(c))
@@ -340,6 +346,16 @@ def test_invalid_snapshot_refused_before_any_change(env, case, command):
     assert "tools-live.json" in p.stderr
     assert_nothing_changed(env, before, ["tools-live.json"])
     assert path.read_bytes() == data
+
+
+def test_cluster_read_failure_exits_1_before_any_change(env):
+    """Exit codes: a read that fails before any change is exit 1 (not 2), with nothing changed."""
+    (env.bin / "kubectl").write_text("#!/bin/sh\necho 'Unable to connect to the server' >&2\nexit 1\n")
+    before = env.cluster()
+    for args in (["down", "--zone"], ["up", "--all"], ["status"]):
+        p = env.run(*args, check=1)
+        assert "Unable to connect" in p.stderr
+    assert_nothing_changed(env, before)
 
 
 # Row 3: an unknown or ambiguous name
@@ -429,26 +445,51 @@ def test_names_follow_owner_labels(env):
 
 
 def test_fixture_names_match_repo_manifests():
-    tools = REPO / "kubernetes" / "apps" / "tools"
+    tools = Path(os.environ.get("TOOLS_TAKEDOWN_APPS") or REPO / "kubernetes" / "apps" / "tools")
     if not (tools / "kustomization.yaml").exists():
         pytest.skip("kubernetes/apps/tools/ is not in this checkout yet (re-lands with #1444)")
     yaml = pytest.importorskip("yaml")
-    found = {}
+    found, no_target = {}, {}
     for ks_file in tools.glob("*/ks.yaml"):
         for doc in yaml.safe_load_all(ks_file.read_text()):
             if doc and doc.get("kind") == "Kustomization":
-                assert doc["spec"]["targetNamespace"] == "tools", ks_file
                 hrs = []
                 for hr_file in (ks_file.parent / "app").glob("helmrelease.yaml"):
                     hrs += [d["metadata"]["name"] for d in yaml.safe_load_all(hr_file.read_text())
                             if d and d.get("kind") == "HelmRelease"]
-                found[doc["metadata"]["name"]] = hrs
+                target = (doc.get("spec") or {}).get("targetNamespace")
+                if target is None:
+                    no_target[doc["metadata"]["name"]] = hrs  # not a tool: the script never reads it
+                else:
+                    assert target == "tools", ks_file
+                    found[doc["metadata"]["name"]] = hrs
+    # tools-edge (DNS record and certificate) is the one Kustomization without targetNamespace, with no HelmRelease.
+    assert no_target in ({}, {"tools-edge": []})
     assert found.get("tools-platform") == []
     assert found.get("tools-site") == ["tools-site"]
     for ks, hrs in found.items():
         assert ks.startswith("tools-"), ks
         if ks not in ("tools-platform", "tools-site"):
             assert hrs == [ks.removeprefix("tools-")], ks
+
+
+def test_zone_down_leaves_tools_edge_alone(env):
+    """tools-edge has no targetNamespace and no HelmRelease: it is not a tool, and DNS and the certificate stay up."""
+    def setup(c):
+        c["objects"].append(ks_obj("tools-edge", target=None))
+        c["objects"].append(plain_obj("DNSEndpoint", "tools", "externaldns.k8s.io/v1alpha1",
+                                      owner_labels(ks="tools-edge")))
+    env.edit(setup)
+    env.run("down", "--zone", check=0)
+    out = env.run("status", check=0).stdout
+    env.run("up", "--all", check=0)
+    assert not any("tools-edge" in line for line in env.lines())
+    assert "tools-edge" not in out
+    assert not env.obj("Kustomization", "tools-edge", "flux-system")["spec"].get("suspend")
+    assert env.obj("DNSEndpoint", "tools") is not None
+    assert not (env.state / "tools-edge.json").exists()
+    assert not any(n.startswith("tools-edge") for n in env.archived())
+    env.run("down", "tools-edge", check=2)
 
 
 # Row 7: suspend Flux first
@@ -478,6 +519,40 @@ def test_waits_out_inflight_reconcile(env):
     workloads = {w["name"]: w for w in env.snap("tools-live")["workloads"]}
     assert workloads["live-late"] == {"kind": "Deployment", "name": "live-late", "replicas": 2,
                                       "found": "after-suspend"}
+
+
+# Row 32: a failing tool goes dark
+
+FAILING = [{"type": "Ready", "status": "False", "reason": "InstallFailed"},
+           {"type": "Reconciling", "status": "True", "reason": "ProgressingWithRetry"}]
+
+
+@pytest.mark.parametrize("kind,args", [("HelmRelease", ["down", "live"]), ("Kustomization", ["down", "--zone"])],
+                         ids=["helmrelease", "kustomization-zone"])
+def test_failing_tool_goes_dark(env, kind, args):
+    """A failed reconcile leaves Reconciling=True/ProgressingWithRetry, and a suspended object keeps it."""
+    def setup(c):
+        obj = fake.find(c, kind, "tools" if kind == "HelmRelease" else "flux-system",
+                        "live" if kind == "HelmRelease" else "tools-live")
+        obj["status"]["conditions"] = copy.deepcopy(FAILING)
+    env.edit(setup)
+    before = states(env, BASE_TOOLS)
+    p = env.run(*args, "--timeout", "30", check=0)
+    assert "still reconciling" not in p.stderr  # not a reconcile in flight: no wait at all (row 8)
+    for tool in (BASE_TOOLS if "--zone" in args else ["live"]):
+        assert_dark(env, tool)
+    env.run("up", "--all", check=0)
+    assert states(env, BASE_TOOLS) == before
+
+
+def test_inflight_reconcile_past_the_timeout_still_goes_dark(env):
+    """A reconcile still running (reason Progressing) at the timeout: down scales and deletes anyway, and the dark
+    check decides the exit code."""
+    env.edit(lambda c: fake.find(c, "HelmRelease", "tools", "live")["status"]["conditions"].append(
+        {"type": "Reconciling", "status": "True", "reason": "Progressing"}))
+    p = env.run("down", "live", "--timeout", "1", check=0)
+    assert "HelmRelease live" in p.stderr and "reconciling" in p.stderr.lower()
+    assert_dark(env, "live")
 
 
 # Row 9: re-read after suspension
@@ -595,6 +670,7 @@ def test_retry_keeps_snapshot_bytes(env):
     for name, data in first.items():
         old, new = json.loads(data), json.loads((env.state / name).read_text())
         assert old.pop("phase") == "recorded" and new.pop("phase") == "dark"
+        assert old.pop("complete") is False and new.pop("complete") is True
         assert old == new
 
 
@@ -603,13 +679,63 @@ def test_down_after_interrupted_up(env):
     env.run("down", "--zone", check=0)
     env.edit(lambda c: c["fail_once"].append("flux reconcile helmrelease"))
     env.run("up", "--all", check=1)
-    assert any(env.snap(ks_name_of(t))["phase"] == "restoring" for t in BASE_TOOLS)
+    assert env.snapshot_files() == ["tools-live.json"]  # the others are restored and archived (row 34)
+    assert env.snap("tools-live")["phase"] == "restoring"
     env.run("down", "--zone", check=0)
     for tool in BASE_TOOLS:
         assert_dark(env, tool)
         assert env.snap(ks_name_of(tool))["phase"] == "dark"
     env.run("up", "--all", check=0)
     assert states(env, BASE_TOOLS) == before
+
+
+def test_down_after_interrupted_up_records_nothing_the_restore_created(env):
+    """Row 33: a route Helm recreated during an interrupted up is taken down, not recorded as prior state."""
+    def setup(c):
+        add_tool(c, "routeless", route=False)
+        c["upgrade"] = ["routeless"]
+    env.edit(setup)
+    env.run("down", "routeless", check=0)
+    assert env.snap("tools-routeless")["complete"] is True
+    env.edit(lambda c: c["fail_once"].append("kubectl delete"))
+    env.run("up", "routeless", check=1)
+    assert env.obj("HTTPRoute", "routeless") is not None  # the reconcile's Helm upgrade recreated it
+    p = env.run("down", "routeless", check=0)
+    assert "recorded after suspension" not in p.stdout
+    assert "not recorded" in p.stdout and "HTTPRoute routeless" in p.stdout
+    assert_dark(env, "routeless")
+    assert env.snap("tools-routeless")["routes"] == []
+    env.run("up", "routeless", check=0)
+    assert env.tool_state("routeless") == {"ks": False, "hr": False, "replicas": 1, "running": 1, "route": False}
+
+
+def test_snapshot_complete_only_once_dark_or_up_started(env):
+    env.edit(lambda c: c["fail_once"].append("kubectl scale"))
+    env.run("down", "live", check=1)
+    assert env.snap("tools-live")["complete"] is False  # not yet verified dark: a re-run still records
+    env.edit(_late_objects)
+    env.run("down", "live", check=0)
+    s = env.snap("tools-live")
+    assert s["complete"] is True and "live-late" in [w["name"] for w in s["workloads"]]
+
+
+def test_up_started_completes_a_snapshot_never_verified_dark(env):
+    """Row 33: a down that never got dark, then an interrupted up: the route the up's reconcile made is not recorded."""
+    def setup(c):
+        add_tool(c, "routeless", route=False)
+        c["upgrade"] = ["routeless"]
+        c["fail_once"].append("kubectl scale")
+    env.edit(setup)
+    env.run("down", "routeless", check=1)
+    assert env.snap("tools-routeless")["complete"] is False
+    env.edit(lambda c: c["fail_once"].append("kubectl delete"))
+    env.run("up", "routeless", check=1)
+    assert env.snap("tools-routeless")["complete"] is True
+    assert env.obj("HTTPRoute", "routeless") is not None
+    env.run("down", "routeless", check=0)
+    assert env.snap("tools-routeless")["routes"] == []
+    env.run("up", "routeless", check=0)
+    assert env.tool_state("routeless")["route"] is False
 
 
 # Row 14: a tool merged while the zone is dark
@@ -623,6 +749,40 @@ def test_zone_down_rerun_darkens_new_tool(env):
     assert_dark(env, "newtool")
     assert env.snap("tools-newtool")["scope"] == "zone"
     assert {n: env.snap(n.removesuffix(".json")) for n in old} == old
+
+
+def test_zone_down_rerun_resumes_recorded_and_refuses_only_new_tool(env):
+    """Row 35: after a partial down, a new tool and an unmatched resource refuse the new tool, not the recorded."""
+    env.edit(lambda c: c["fail_once"].append("kubectl scale"))
+    env.run("down", "--zone", check=1)
+    recorded = env.snapshot_files()
+    data = {n: (env.state / n).read_bytes() for n in recorded}
+
+    def setup(c):
+        add_tool(c, "newtool")
+        c["objects"].append(workload_obj("stray"))
+    env.edit(setup)
+    p = env.run("down", "--zone", check=1)
+    assert "tools-newtool" in p.stderr and "stray" in p.stderr and RUNBOOK in p.stderr
+    for tool in BASE_TOOLS:
+        assert_dark(env, tool)
+    assert env.tool_state("newtool") == {"ks": False, "hr": False, "replicas": 1, "running": 1, "route": True}
+    assert not any("newtool" in line for line in env.lines())
+    assert env.snapshot_files() == recorded
+    for n in recorded:
+        old, new = json.loads(data[n]), env.snap(n.removesuffix(".json"))
+        assert (old.pop("phase"), old.pop("complete")) == ("recorded", False)
+        assert (new.pop("phase"), new.pop("complete")) == ("dark", True)
+        assert old == new
+
+
+def test_down_new_tool_with_unmatched_still_refused_before_any_change(env):
+    env.run("down", "live", check=0)
+    env.edit(lambda c: c["objects"].append(workload_obj("stray")))
+    before, files = env.cluster(), env.snapshot_files()
+    env.clear_log()
+    env.run("down", "other", check=2)
+    assert_nothing_changed(env, before, files)
 
 
 def test_status_flags_live_tool_under_zone_takedown(env):
@@ -711,6 +871,24 @@ def test_failed_reconcile_keeps_state(env):
     assert "tools-live.json" in env.snapshot_files()
     assert env.snap("tools-live")["phase"] == "restoring"
     assert not any(name.startswith("tools-live-") for name in env.archived())
+
+
+def test_up_all_restores_the_others_when_one_reconcile_fails(env):
+    """Row 34: one tool's failed reconcile does not block the rest, on the first run or a re-run."""
+    before = states(env, BASE_TOOLS)
+    env.run("down", "--zone", check=0)
+    env.edit(lambda c: c["fail_once"].extend(["flux reconcile helmrelease live"] * 2))
+    for _ in range(2):
+        p = env.run("up", "--all", check=1)
+        assert "tools-live" in p.stderr and "kept" in p.stderr
+        assert "tools-other" not in p.stderr and "tools-site" not in p.stderr
+        assert states(env, ["other", "tools-site"]) == {t: before[t] for t in ("other", "tools-site")}
+        assert env.snapshot_files() == ["tools-live.json"]
+        assert env.snap("tools-live")["phase"] == "restoring"
+    assert sorted(n.rsplit("-", 1)[0] for n in env.archived()) == ["tools-other", "tools-site"]
+    env.run("up", "--all", check=0)
+    assert states(env, BASE_TOOLS) == before
+    assert env.snapshot_files() == []
 
 
 def test_kustomization_reconcile_with_suspended_helmrelease_is_not_a_failure(env):
@@ -823,7 +1001,7 @@ def test_partial_up_retried(env, pattern):
     env.run("down", "--zone", check=0)
     env.edit(lambda c: c["fail_once"].append(pattern))
     env.run("up", "--all", check=1)
-    assert len(env.snapshot_files()) == 3
+    assert env.snapshot_files() == ["tools-live.json"]  # the one that failed; the others are restored (row 34)
     env.run("up", "--all", check=0)
     assert states(env, BASE_TOOLS) == before
     assert env.snapshot_files() == []
@@ -923,7 +1101,11 @@ def test_dry_run_writes_nothing(env):
     assert env.writes() == []
     assert (env.state / "tools-live.json").read_bytes() == data
     env.edit(lambda c: c["objects"].append(workload_obj("stray")))
-    env.run("down", "--zone", "--dry-run", check=2)
+    env.run("down", "other", "--dry-run", check=2)
+    out = env.run("down", "--zone", "--dry-run", check=1).stdout  # row 35: live resumes, the new ones are refused
+    assert "tools-other, tools-site would be left live" in out
+    assert env.writes() == []
+    assert (env.state / "tools-live.json").read_bytes() == data
 
 
 def test_dry_run_prints_planned_commands(env):
