@@ -1,0 +1,76 @@
+# promtool fixtures; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # Last backup at the epoch: older than 36h once the test passes 36h (+15m).
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",job="old"}'
+        values: '0x2300'
+      - series: 'cnpg_collector_up{namespace="db",job="old"}'
+        values: '1x2300'
+      # Backing up right now: never stale.
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="db",job="recent"}'
+        values: '0+60x2300'
+      - series: 'cnpg_collector_up{namespace="db",job="recent"}'
+        values: '1x2300'
+      # WAL archiving: failed_count grows for the whole window / stays flat / grows for 5 minutes.
+      - series: 'cnpg_pg_stat_archiver_failed_count{namespace="db",pod="failing-1"}'
+        values: '0+1x60'
+      - series: 'cnpg_pg_stat_archiver_failed_count{namespace="db",pod="flat-1"}'
+        values: '7x60'
+      - series: 'cnpg_pg_stat_archiver_failed_count{namespace="db",pod="blip-1"}'
+        values: '0 1 2 3 4 5 5x54'
+    alert_rule_test:
+      - eval_time: 30h
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      # 36h is 2160m; condition true after it, plus the 15m for.
+      - eval_time: 2200m
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: db, job: old}
+            exp_annotations:
+              summary: A CNPG cluster has no completed base backup for over 36 hours
+              description: >-
+                The last completed barman base backup of cluster old is older than
+                36 hours (or there never was one, or the plugin exports no metric). Check the
+                ScheduledBackup and the latest Backup resources, the plugin sidecar logs and the
+                object store credentials.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md
+      - eval_time: 29m
+        alertname: CNPGWalArchiveFailing
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: CNPGWalArchiveFailing
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: db, pod: failing-1}
+            exp_annotations:
+              summary: WAL archiving of a CNPG cluster has been failing for 30 minutes
+              description: >-
+                Pod failing-1 in db keeps failing to archive WAL to the
+                object store. Point-in-time recovery has a gap and WAL accumulates on the volume.
+                Check the plugin sidecar logs and the object store credentials and reachability.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md
+
+  # A cluster that is up but whose plugin exports no backup metric at all counts as stale.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_collector_up{namespace="db",job="nometric"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CNPGBackupStale
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: CNPGBackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: db, job: nometric}
+            exp_annotations:
+              summary: A CNPG cluster has no completed base backup for over 36 hours
+              description: >-
+                The last completed barman base backup of cluster nometric is older than
+                36 hours (or there never was one, or the plugin exports no metric). Check the
+                ScheduledBackup and the latest Backup resources, the plugin sidecar logs and the
+                object store credentials.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md

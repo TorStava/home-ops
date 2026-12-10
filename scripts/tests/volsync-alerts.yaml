@@ -1,0 +1,86 @@
+# promtool fixtures for volsync-prometheusrule.yaml; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  # VolSyncMoverFailing: a Failed mover result, or a failed volsync-src pod, for 30 minutes.
+  - interval: 1m
+    input_series:
+      # Failing for the whole window: fires.
+      - series: 'volsync_replicationsource_mover_result{namespace="test",name="failing",result="Failed"}'
+        values: '1x50'
+      # Healthy: result series is 0, never fires.
+      - series: 'volsync_replicationsource_mover_result{namespace="test",name="healthy",result="Failed"}'
+        values: '0x50'
+      # Failed for only 10 minutes, then recovered: never reaches 30 minutes.
+      - series: 'volsync_replicationsource_mover_result{namespace="test",name="brief",result="Failed"}'
+        values: '1x10 0x40'
+      # Failed pods that are replaced each retry leave one-sample gaps: still fires.
+      - series: 'kube_pod_status_phase{namespace="test",pod="volsync-src-gappy-abcde",phase="Failed"}'
+        values: '1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _ 1 _'
+      # A pod that is not in the Failed phase (StateSet emits 0): never fires.
+      - series: 'kube_pod_status_phase{namespace="test",pod="volsync-src-quiet-abcde",phase="Failed"}'
+        values: '0x50'
+      # A failed pod that is not a mover pod: never fires.
+      - series: 'kube_pod_status_phase{namespace="test",pod="other-abcde",phase="Failed"}'
+        values: '1x50'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: VolSyncMoverFailing
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: VolSyncMoverFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: test, name: failing}
+            exp_annotations: &moverAnnotations
+              summary: A VolSync backup keeps failing
+              description: >-
+                The VolSync mover of this ReplicationSource has been failing for 30 minutes, so no
+                backup is completing. Read the logs of the volsync-src pod. If restic says the
+                repository is already locked (a stale lock, for example after a node reboot killed
+                the mover), set spec.restic.unlock on the ReplicationSource to a new string; the next
+                sync removes the lock.
+          - exp_labels: {severity: warning, namespace: test, name: gappy}
+            exp_annotations: *moverAnnotations
+      - eval_time: 49m
+        alertname: VolSyncMoverFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: test, name: failing}
+            exp_annotations: *moverAnnotations
+          - exp_labels: {severity: warning, namespace: test, name: gappy}
+            exp_annotations: *moverAnnotations
+
+  # VolSyncBackupStale: a scheduled ReplicationSource with no sync for over 26 hours (plus 15m).
+  - interval: 1m
+    input_series:
+      # Last sync at the epoch, scheduled: stale after 26h, fires after another 15m.
+      - series: 'volsync_replicationsource_last_sync_timestamp_seconds{namespace="test",name="stale"}'
+        values: '0x1700'
+      - series: 'volsync_replicationsource_trigger_info{namespace="test",name="stale",schedule="0 * * * *"}'
+        values: '1x1700'
+      # Syncing right now (timestamp follows the clock): never stale.
+      - series: 'volsync_replicationsource_last_sync_timestamp_seconds{namespace="test",name="fresh"}'
+        values: '0+60x1700'
+      - series: 'volsync_replicationsource_trigger_info{namespace="test",name="fresh",schedule="0 * * * *"}'
+        values: '1x1700'
+      # Old sync but no schedule (manual trigger): not alerted.
+      - series: 'volsync_replicationsource_last_sync_timestamp_seconds{namespace="test",name="manual"}'
+        values: '0x1700'
+      - series: 'volsync_replicationsource_trigger_info{namespace="test",name="manual",schedule=""}'
+        values: '1x1700'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: VolSyncBackupStale
+        exp_alerts: []
+      # Stale since 26h, but not yet for 15 minutes.
+      - eval_time: 1570m
+        alertname: VolSyncBackupStale
+        exp_alerts: []
+      - eval_time: 1590m
+        alertname: VolSyncBackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: test, name: stale}
+            exp_annotations:
+              summary: A VolSync backup has not completed for over 26 hours
+              description: >-
+                This scheduled ReplicationSource has not finished a backup in over 26 hours. Check
+                the ReplicationSource status and the volsync-src pod, and the VolSync controller.

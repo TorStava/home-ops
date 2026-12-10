@@ -29,9 +29,9 @@ tasks:
 
   default: task --list
 
-  test-flux-alerts:
-    desc: Test the Flux readiness alert with promtool
-    cmd: python3 {{.SCRIPTS_DIR}}/test-flux-alerts.py
+  test-alert-rules:
+    desc: Unit-test the custom PrometheusRules with promtool
+    cmd: python3 {{.SCRIPTS_DIR}}/test-alert-rules.py
 
   reconcile:
     desc: Force Flux to pull in changes from your Git repository

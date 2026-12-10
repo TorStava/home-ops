@@ -1,0 +1,22 @@
+# promtool fixtures; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # Last sync at the epoch: over 60s old, fires after 5m.
+      - series: 'external_dns_controller_last_sync_timestamp_seconds{job="stale"}'
+        values: '0x30'
+      # Syncing right now: never fires.
+      - series: 'external_dns_controller_last_sync_timestamp_seconds{job="fresh"}'
+        values: '0+60x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ExternalDNSStale
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ExternalDNSStale
+        exp_alerts:
+          - exp_labels: {severity: critical, job: stale}
+            exp_annotations:
+              summary: ExternalDNS (stale) has not synced successfully in the last five minutes

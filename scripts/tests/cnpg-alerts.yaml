@@ -1,0 +1,124 @@
+# promtool fixtures for the CloudNativePG rules; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  # Threshold alerts: one series above the threshold (fires), one below (silent).
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_backends_max_tx_duration_seconds{pod="slow-1"}'
+        values: '301x10'
+      - series: 'cnpg_backends_max_tx_duration_seconds{pod="quick-1"}'
+        values: '300x10'
+      - series: 'cnpg_backends_waiting_total{pod="waiting-1"}'
+        values: '301x10'
+      - series: 'cnpg_backends_waiting_total{pod="idle-1"}'
+        values: '5x10'
+      - series: 'cnpg_pg_database_xid_age{pod="old-1"}'
+        values: '150000001x10'
+      - series: 'cnpg_pg_database_xid_age{pod="young-1"}'
+        values: '1000x10'
+      - series: 'cnpg_pg_stat_database_deadlocks{pod="locked-1"}'
+        values: '11x10'
+      - series: 'cnpg_pg_stat_database_deadlocks{pod="calm-1"}'
+        values: '10x10'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: LongRunningTransaction
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: LongRunningTransaction
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: slow-1}
+            exp_annotations:
+              description: Pod slow-1 is taking more than 5 minutes (300 seconds) for a query.
+              summary: A query is taking longer than 5 minutes.
+      - eval_time: 2m
+        alertname: BackendsWaiting
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: waiting-1}
+            exp_annotations:
+              description: Pod waiting-1 has been waiting for longer than 5 minutes
+              summary: If a backend is waiting for longer than 5 minutes
+      - eval_time: 2m
+        alertname: PGDatabase
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: old-1}
+            exp_annotations:
+              description: Over 150,000,000 transactions from frozen xid on pod old-1
+              summary: Number of transactions from the frozen XID to the current one
+      - eval_time: 2m
+        alertname: DatabaseDeadlockConflicts
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: locked-1}
+            exp_annotations:
+              description: There are over 10 deadlock conflicts in locked-1
+              summary: Checks the number of database conflicts
+
+  # PGReplication: lag over 500s for 5 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_replication_lag{pod="behind-2"}'
+        values: '501x20'
+      - series: 'cnpg_pg_replication_lag{pod="synced-2"}'
+        values: '0.2x20'
+      # Spikes for 3 minutes, then recovers.
+      - series: 'cnpg_pg_replication_lag{pod="spike-2"}'
+        values: '900x3 0x17'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PGReplication
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PGReplication
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: behind-2}
+            exp_annotations:
+              description: Standby is lagging behind by over 500s (8.3mins)
+              summary: The standby is lagging behind the primary
+
+  # LastFailedArchiveTime: the last-failed timestamp moved within 5 minutes.
+  - interval: 1m
+    input_series:
+      # A new failure every minute.
+      - series: 'cnpg_pg_stat_archiver_last_failed_time{pod="archiving-1"}'
+        values: '1000+60x20'
+      # Constant (-1 means it never failed).
+      - series: 'cnpg_pg_stat_archiver_last_failed_time{pod="clean-1"}'
+        values: '-1x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: LastFailedArchiveTime
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LastFailedArchiveTime
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: archiving-1}
+            exp_annotations:
+              description: Archiving failed for archiving-1
+              summary: Checks the last time archiving failed. Will be -1 when it has not failed.
+
+  # DatabaseFailedBackup: the latest failure is newer than the latest success, for 5 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{cluster="failed"}'
+        values: '2000x20'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="failed"}'
+        values: '1000x20'
+      # Failed once, then a later success: recovered, silent.
+      - series: 'barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{cluster="recovered"}'
+        values: '1000x20'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{cluster="recovered"}'
+        values: '2000x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DatabaseFailedBackup
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: DatabaseFailedBackup
+        exp_alerts:
+          - exp_labels: {cluster: failed}
+            exp_annotations:
+              description: >-
+                Fires when the latest failed backup is newer than the latest successful backup (barman-cloud plugin metrics).
+                The old cnpg_collector_last_failed_backup_timestamp gauge is not cleared after recovery, so `> 0` was a false positive.
+              summary: Database backup failed after the last successful backup
