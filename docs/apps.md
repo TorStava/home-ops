@@ -6,6 +6,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 
 | App | Namespace | Image | Route gateway | VolSync | Gatus | Depends on |
 | --- | --- | --- | --- | --- | --- | --- |
+| platform | builders | — | — | no | no | — |
 | cert-manager | cert-manager | — | — | no | no | — |
 | cnpg | database | pgadmin4, plugin-barman-cloud | internal | yes | yes | database/cnpg-crds, openebs-system/openebs, volsync-system/volsync |
 | dragonfly | database | operator | — | no | no | database/dragonfly, database/dragonfly-crds |

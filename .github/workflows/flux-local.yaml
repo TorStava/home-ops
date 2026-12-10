@@ -49,6 +49,14 @@ jobs:
             name: cluster-secrets
           type: Opaque
           stringData:
+            BUILDERS_GITHUB_CONTENT_DOMAIN: "0.example.com"
+            BUILDERS_GITHUB_DOMAIN: "1.example.com"
+            BUILDERS_OPENAI_DOMAIN: "2.example.com"
+            BUILDERS_NPM_DOMAIN: "3.example.com"
+            BUILDERS_PACKAGIST_DOMAIN: "4.example.com"
+            BUILDERS_DOCKER_DOMAIN: "5.example.com"
+            BUILDERS_GHCR_DOMAIN: "6.example.com"
+            BUILDERS_QUAY_DOMAIN: "7.example.com"
             ADMIN_API_PASSWORD: "test-password"
             ADMIN_PASSWORD: "test-password"
             AUTH_SVC: "test-auth-svc"
@@ -167,6 +175,14 @@ jobs:
             name: cluster-secrets
           type: Opaque
           stringData:
+            BUILDERS_GITHUB_CONTENT_DOMAIN: "0.example.com"
+            BUILDERS_GITHUB_DOMAIN: "1.example.com"
+            BUILDERS_OPENAI_DOMAIN: "2.example.com"
+            BUILDERS_NPM_DOMAIN: "3.example.com"
+            BUILDERS_PACKAGIST_DOMAIN: "4.example.com"
+            BUILDERS_DOCKER_DOMAIN: "5.example.com"
+            BUILDERS_GHCR_DOMAIN: "6.example.com"
+            BUILDERS_QUAY_DOMAIN: "7.example.com"
             ADMIN_API_PASSWORD: "test-password"
             ADMIN_PASSWORD: "test-password"
             AUTH_SVC: "test-auth-svc"
