@@ -130,6 +130,22 @@ def test_the_main_instance_args_and_env_are_pinned(tree, old, new):
     assert problems(tree), "main instance args/env change passed"
 
 
+def test_the_main_instance_without_filters_and_owner_fails(tree):
+    edit(tree, f"{DNS}/helmrelease.yaml", _main_filters_block(tree), "")
+    edit(tree, f"{DNS}/helmrelease.yaml", "    txtOwnerId: default\n", "")
+    assert any("reviewed non-empty zone list" in p for p in problems(tree)), problems(tree)
+
+
+def test_renaming_the_main_instance_fails(tree):
+    edit(tree, f"{DNS}/helmrelease.yaml", "name: &app cloudflare-dns\n", "name: &app cloudflare-dns-x\n")
+    assert any("no external-dns HelmRelease named cloudflare-dns" in p for p in problems(tree)), problems(tree)
+
+
+def test_a_new_main_instance_values_key_fails(tree):
+    edit(tree, f"{DNS}/helmrelease.yaml", "    txtOwnerId: default\n", "    txtOwnerId: default\n    excludeDomains: [mail.example.com]\n")
+    assert any("values keys" in p for p in problems(tree)), problems(tree)
+
+
 def test_missing_brtest_instance_fails(tree):
     (tree / DNS / BR).unlink()
     assert any("no external-dns HelmRelease" in p for p in problems(tree))

@@ -73,17 +73,21 @@ def docs(path: Path):
 
 def check_external_dns(root: Path, problems: list[str]) -> None:
     found = []
+    main_found = []
     for path in sorted((root / DNS_DIR).glob("*.yaml")):
         for d in docs(path):
             if d.get("kind") != "HelmRelease":
                 continue
             values = (d.get("spec") or {}).get("values") or {}
-            if "domainFilters" not in values and "txtOwnerId" not in values:
-                continue
             name = d["metadata"]["name"]
+            if name != MAIN_RELEASE and "domainFilters" not in values and "txtOwnerId" not in values:
+                continue
             filters = values.get("domainFilters") or []
             mentions = [f for f in filters if VAR in str(f)]
             if name == MAIN_RELEASE:
+                main_found.append(name)
+                if set(values) != ALLOWED_VALUE_KEYS:
+                    problems.append(f"{path}: {name} values keys must be exactly the reviewed set; unexpected {sorted(set(values) - ALLOWED_VALUE_KEYS)}, missing {sorted(ALLOWED_VALUE_KEYS - set(values))}")
                 if set(map(str, filters)) != MAIN_FILTERS or len(filters) != len(MAIN_FILTERS):
                     problems.append(f"{path}: {name} domainFilters must be exactly the reviewed non-empty zone list, got {len(filters)} entries (missing {sorted(MAIN_FILTERS - set(map(str, filters)))}, unexpected {sorted(set(map(str, filters)) - MAIN_FILTERS)})")
                 margs = values.get("extraArgs")
@@ -134,6 +138,8 @@ def check_external_dns(root: Path, problems: list[str]) -> None:
             for a in args:
                 if a.startswith(FORBIDDEN_ARGS):
                     problems.append(f"{path}: {name} must not pass {a.split('=')[0]} (it can widen the scope)")
+    if not main_found:
+        problems.append(f"{DNS_DIR}: no external-dns HelmRelease named {MAIN_RELEASE} (its zone list is pinned)")
     if not found:
         problems.append(f"{DNS_DIR}: no external-dns HelmRelease named {BRTEST_RELEASE}")
     for other in (root / DNS_DIR).glob("*.yaml"):
