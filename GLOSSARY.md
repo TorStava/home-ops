@@ -40,6 +40,9 @@ The Cloudflare block on `/xmlrpc.php` and the per-IP limit on `/wp-login.php` an
 **Zone fence** (wp-public):
 The set of limits that keep the shared BackupRidge test zone reachable only through `wptest-a` and `wptest-b`: exact-host external-dns filters on a dedicated `upsert-only` instance with its own owner id, host-guarded edge rules, and `scripts/check-wp-public-zone-safety.py` (`docs/adr/0004-wp-public-zone-fence.md`).
 
+**etcd snapshot**:
+A point-in-time backup of Kubernetes API state. The Talos backup job encrypts it before uploading it to object storage. Persistent volume and database contents use their own backups.
+
 ## Monitoring
 
 **Gateway certificate probe**:
