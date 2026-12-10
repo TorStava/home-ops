@@ -1,0 +1,44 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Lint
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '**.yaml'
+      - '**.yml'
+      - 'scripts/**'
+      - 'bootstrap/**'
+      - '.shellcheckrc'
+      - '.yamllint.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install yamllint
+        run: |
+          python3 -m venv "$RUNNER_TEMP/yl"
+          "$RUNNER_TEMP/yl/bin/pip" install --quiet yamllint==1.37.1
+          test "$("$RUNNER_TEMP/yl/bin/yamllint" --version)" = 'yamllint 1.37.1'
+          echo "$RUNNER_TEMP/yl/bin" >> "$GITHUB_PATH"
+      - name: Lint YAML
+        run: git ls-files -z '*.yaml' '*.yml' | xargs -0 -r yamllint -c .yamllint.yaml
+      - name: Lint shell scripts
+        run: |
+          while IFS= read -r -d '' file; do
+            if [[ "$file" == *.sh ]] || head -n 1 "$file" | grep -Eq '^#!.*/(env +)?(ba|da|k|z)?sh([[:space:]]|$)'; then
+              shellcheck "$file" || exit 1
+            fi
+          done < <(git ls-files -z scripts/ bootstrap/)

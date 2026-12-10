@@ -14,6 +14,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
+- [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
 - [Alert rule tests](alert-rule-tests.md): promtool unit tests for the custom PrometheusRules, and how to add one.
 - [Flux Kustomization audit](flux-reconcile-audit.md): timeouts, health checks and dependsOn per Kustomization, and what was left.
 - [Fleet status page](fleet-status-page.md): the self-contained HTML page about the agents' work.
