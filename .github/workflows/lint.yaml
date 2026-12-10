@@ -29,8 +29,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install yamllint
         run: |
-          pipx install --force yamllint==1.37.1
-          test "$(yamllint --version)" = 'yamllint 1.37.1'
+          python3 -m venv "$RUNNER_TEMP/yl"
+          "$RUNNER_TEMP/yl/bin/pip" install --quiet yamllint==1.37.1
+          test "$("$RUNNER_TEMP/yl/bin/yamllint" --version)" = 'yamllint 1.37.1'
+          echo "$RUNNER_TEMP/yl/bin" >> "$GITHUB_PATH"
       - name: Lint YAML
         run: git ls-files -z '*.yaml' '*.yml' | xargs -0 -r yamllint -c .yamllint.yaml
       - name: Lint shell scripts
