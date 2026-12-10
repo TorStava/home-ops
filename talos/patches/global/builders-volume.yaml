@@ -1,0 +1,10 @@
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: builders
+provisioning:
+  diskSelector:
+    match: disk.wwid == 'naa.5002538e014340d9'
+  minSize: 8GiB
+  grow: true
+filesystem:
+  type: xfs

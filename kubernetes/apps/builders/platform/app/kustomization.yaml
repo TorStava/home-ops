@@ -4,3 +4,4 @@ resources:
   - ./limits.yaml
   - ./rbac.yaml
   - ./network.yaml
+  - ./storage.yaml

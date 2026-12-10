@@ -1,0 +1,42 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: builders-local
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Retain
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: builders-work
+spec:
+  capacity:
+    storage: 8Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: builders-local
+  claimRef:
+    namespace: builders
+    name: builders-work
+  local:
+    path: /var/mnt/builders/work
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: builders-disk
+              operator: In
+              values: ['true']
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: builders-work
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: builders-local
+  resources:
+    requests:
+      storage: 8Gi
+  volumeName: builders-work
