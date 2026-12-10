@@ -156,5 +156,5 @@ def test_strip_drops_helm_pull_noise_only():
         "    config.kubernetes.io/index: '0'\n    internal.config.kubernetes.io/index: '0'\n"
     )
     out = kc.strip_blank_documents(f"kind: A\n---\n{noise}---\n{noise}extra: 1\n")
-    assert "Pulled" not in out.split("extra")[0] and "extra: 1" in out
-    assert out.count("Pulled:") == 1
+    # The pure noise document goes; the one with an extra key stays.
+    assert out.count("Pulled:") == 1 and "extra: 1" in out and "kind: A" in out
