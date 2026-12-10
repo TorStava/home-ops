@@ -5,11 +5,11 @@ metadata:
 spec:
   hard:
     requests.ephemeral-storage: 100Gi
-    limits.ephemeral-storage: 100Gi
-    requests.cpu: "40"
+    limits.ephemeral-storage: 400Gi
+    requests.cpu: "48"
     requests.memory: 200Gi
-    limits.cpu: "40"
-    limits.memory: 200Gi
+    limits.cpu: "96"
+    limits.memory: 240Gi
     pods: "200"
 ---
 apiVersion: v1
