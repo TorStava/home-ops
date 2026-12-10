@@ -60,33 +60,38 @@ Act first, tidy later. Fastest first:
    scripts/tools-takedown down                      # add --hold <tool> for each tool under investigation
    ```
 
-   `down` first records one line per tool in `~/tools-takedown-state/tools.tsv` (override with `TOOLS_STATE`):
-   Kustomization, HelmRelease, Deployment, Kustomization suspended, HelmRelease suspended, replicas, and an action.
-   The three names are read from the cluster, never assumed equal (the template names the Kustomization
-   `tools-<tool>` but the HelmRelease and Deployment `<tool>`): a HelmRelease belongs to the Kustomization in its
-   `kustomize.toolkit.fluxcd.io/name` label, a Deployment to the HelmRelease in its `helm.toolkit.fluxcd.io/name`
-   label. A tool with more than one of either makes the script stop before it changes anything. `--hold` takes any
-   of a tool's three names and rejects a name that matches no tool. It then stops **every** tool,
-   held or not: it suspends each Kustomization and HelmRelease that is still active, deletes every HTTPRoute, and
-   scales every Deployment to 0 (after the suspensions, whatever replicas the snapshot recorded: a tool recorded
-   at 0 with an active HelmRelease may have been reconciled back up in between). A tool left with an active reconciler could have its route
-   recreated, and one left with pods would keep serving, so the zone is dark whatever each tool's prior state.
-   It refuses to run if a state file already exists, so a second run cannot overwrite the record with the
-   already-dark state. Add `--dry-run` to print the commands only.
+   `down` works in four steps:
 
-   The prior state is kept per component. `up` restores only what was active before:
+   1. **Snapshot** (saved in `~/tools-takedown-state/`, override with `TOOLS_STATE`): per tool, whether its
+      Kustomization and HelmRelease were suspended, the replicas of each Deployment and StatefulSet, and a copy of
+      its HTTPRoutes.
+   2. **Suspend** every Kustomization and HelmRelease that is not already suspended.
+   3. **Scale to 0 every Deployment and StatefulSet in the namespace**, listed again after the suspensions, so one
+      created after the snapshot is stopped too (and recorded, so `up` can restore it).
+   4. **Delete every HTTPRoute.**
 
-   | Before the takedown | `down` does | After `up` |
-   | --- | --- | --- |
-   | live | suspends both, scales to 0 | both resumed, recorded replicas |
-   | scaled to 0, HelmRelease active | suspends both, scales to 0 | Kustomization resumed, HelmRelease **still suspended**, stays at 0 |
-   | HelmRelease suspended only | suspends the Kustomization, scales to 0 | Kustomization resumed, HelmRelease still suspended, recorded replicas |
-   | Kustomization suspended only | suspends the HelmRelease, scales to 0 | HelmRelease resumed, Kustomization still suspended, recorded replicas |
-   | suspended and scaled to 0 | nothing | unchanged |
-   | named with `--hold` (under investigation) | stopped like the rest | nothing: stays down |
+   A tool is a Kustomization with `targetNamespace: tools` (not `tools-platform`). Everything else belongs to it by
+   Flux's owner labels, never by name: a HelmRelease by `kustomize.toolkit.fluxcd.io/name`, a Deployment,
+   StatefulSet or HTTPRoute by `helm.toolkit.fluxcd.io/name`. If a HelmRelease, workload or route cannot be matched
+   to a tool, or a tool has two HelmReleases, `down` stops with an error **before changing anything** (exit 1). A
+   workload that appears unmatched only at step 3 is still scaled to 0, then the script exits 1 and names it: it
+   will not come back with `up`. `--hold` takes the tool's Kustomization, HelmRelease or any workload name and
+   rejects a name that matches nothing. `down` refuses to run if a state file already exists, so a second run
+   cannot overwrite the record with the already-dark state. Add `--dry-run` to print the commands only (nothing is
+   saved).
 
-   `--hold` only decides what `up` does. A held tool is still suspended, unrouted and scaled to 0 during the
-   takedown.
+   `up` restores only what the snapshot proves:
+
+   | Snapshot | After `up` |
+   | --- | --- |
+   | Kustomization / HelmRelease not suspended | resumed |
+   | Kustomization / HelmRelease already suspended | still suspended |
+   | workload with N replicas | scaled to N (after the resumes: a resumed HelmRelease reapplies the chart's count) |
+   | HTTPRoute existed | re-applied from the snapshot, **whatever the HelmRelease state** (also when it stays suspended) |
+   | no route before | none |
+   | named with `--hold` | nothing: stays suspended, at 0, without a route |
+
+   A workload recorded at 0 is scaled back to 0 and listed; check that its HelmRelease did not scale it up again.
 
    The tool list comes from `spec.targetNamespace`, so a tool added later is covered without edits. A tool
    added by a PR merged while the zone is dark would start serving: hold merges to `kubernetes/apps/tools/`
@@ -107,26 +112,16 @@ Act first, tidy later. Fastest first:
 
    A 404 or a connection error is right; a 200 is not.
 
-   **Bring it back** (after the incident is closed). To keep a tool down, edit its line in
-   `~/tools-takedown-state/tools.tsv` and change `down` to `held`; delete the line of a tool you removed in
-   step 3. Only lines with `down` come back:
+   **Bring it back** (after the incident is closed). To keep a tool down, edit its `tool` row in
+   `~/tools-takedown-state/tools.tsv` and change `down` to `held`; delete the rows of a tool you removed in
+   step 3. Only `down` tools come back:
 
    ```sh
    scripts/tools-takedown up                        # --dry-run first to read the commands
    ```
 
-   It resumes each Kustomization, and each HelmRelease of a tool that had replicas, then scales those tools to
-   their recorded count last, because a resumed HelmRelease reapplies the chart's default. A tool recorded at 0
-   keeps its HelmRelease suspended, since resuming would start it serving again; `up` lists it, and you run
-   `flux resume helmrelease <tool> -n tools` (then scale it to 0 again if you want it stopped) when you want it
-   managed again. It prints the held tools it left down and moves
-   the state file to `tools.tsv.restored`.
-
-   Resuming re-applies each HelmRelease and the chart recreates its HTTPRoute. If a route is still missing after
-   a few minutes, `flux reconcile helmrelease <tool> -n tools --force` for a restored tool only (never a held
-   one), then scale it to its recorded count again with `kubectl -n tools scale deployment <tool> --replicas=<n>`.
-   Then run the verify checks again,
-   expecting 200.
+   It prints the held tools it left down, then moves the state to `tools.tsv.restored` and `routes.restored/`.
+   Then run the verify checks again, expecting 200.
 3. **Make it permanent in git:** follow "Remove a tool" in a PR. Then `flux resume` is not needed (the Kustomization
    is gone); resume the others you suspended.
 4. If a credential or personal data was exposed, treat it as an incident: rotate the credential, and note the
@@ -134,5 +129,5 @@ Act first, tidy later. Fastest first:
 
 A manual step after merge, if you suspended something: run `scripts/tools-takedown up` (it skips the tools you
 removed from the state file or marked `held`). Tests: `python3 -m pytest scripts/tests/test_tools_takedown.py`
-(fixtures rendered from `kubernetes/apps/tools/_template`, including the mixed cases; they check the end state:
-routes gone, replicas 0, and only what was active before restored).
+(fixtures rendered from `kubernetes/apps/tools/_template`: mixed prior states, unlabelled resources, a workload
+created after the snapshot, StatefulSets; they check the cluster end state after both `down` and `up`).

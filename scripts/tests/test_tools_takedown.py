@@ -1,7 +1,8 @@
 """scripts/tools-takedown over fixtures rendered from the real tool template (no cluster).
 
-The fixture is built from kubernetes/apps/tools/_template/{ks,helmrelease}.yaml.tmpl, so a rename in the template
-that the script does not follow fails here. Flux's owner labels are added as Flux adds them.
+The Kustomization and HelmRelease come from kubernetes/apps/tools/_template, so a rename in the template that the
+script does not follow fails here. Flux's owner labels are added as Flux adds them. flux and kubectl are stubs
+that log their arguments; `Cluster` replays that log onto the fixture, and the tests assert the end state.
 """
 import json
 import os
@@ -20,7 +21,6 @@ CHART_REPLICAS = 2  # what a resumed HelmRelease reapplies
 
 
 def render(name):
-    """The Kustomization and HelmRelease of tool <name>, from the template."""
     out = []
     for f in ("ks", "helmrelease"):
         text = (TEMPLATE / f"{f}.yaml.tmpl").read_text().replace("__TOOL__", name).replace("__OWNER_REPO__", name)
@@ -28,60 +28,67 @@ def render(name):
     return out
 
 
+def helm_owned(name, hr_name, kind=None, spec=None):
+    o = {"metadata": {"name": name, "labels": {"helm.toolkit.fluxcd.io/name": hr_name}}, "spec": spec or {}}
+    if kind:
+        o["kind"] = kind
+    return o
+
+
 def fixture(tmp_path, tools):
-    """tools: name -> (ks_suspended, hr_suspended, replicas)."""
+    """tools: name -> (ks_suspended, hr_suspended, replicas, has_route)."""
     d = tmp_path / "fx"
     d.mkdir()
     ks_items = [{"metadata": {"name": "tools-platform"}, "spec": {"targetNamespace": "tools"}}]
-    hr_items, dep_items = [], []
-    for n, (k, h, r) in tools.items():
+    hr_items, wl_items, routes = [], [], []
+    for n, (k, h, r, has_route) in tools.items():
         ks, hr = render(n)
         ks["spec"]["suspend"] = k
         hr["spec"]["suspend"] = h
-        hr["metadata"]["labels"] = {  # what Flux stamps on what a Kustomization applies
-            "kustomize.toolkit.fluxcd.io/name": ks["metadata"]["name"],
-            "kustomize.toolkit.fluxcd.io/namespace": "flux-system",
-        }
-        dep = {  # app-template: one controller, named after the release
-            "metadata": {"name": hr["metadata"]["name"], "labels": {
-                "helm.toolkit.fluxcd.io/name": hr["metadata"]["name"], "helm.toolkit.fluxcd.io/namespace": "tools"}},
-            "spec": {"replicas": r},
-        }
-        ks_items.append(ks); hr_items.append(hr); dep_items.append(dep)
-    for f, items in (("ks", ks_items), ("hr", hr_items), ("deploy", dep_items)):
+        hr["metadata"]["labels"] = {"kustomize.toolkit.fluxcd.io/name": ks["metadata"]["name"]}
+        hn = hr["metadata"]["name"]
+        wl_items.append(helm_owned(hn, hn, "Deployment", {"replicas": r}))
+        if has_route:
+            routes.append(helm_owned(hn, hn, "HTTPRoute", {"hostnames": [f"{n}.example.com"]}) | {"status": {"x": 1}})
+        ks_items.append(ks)
+        hr_items.append(hr)
+    for f, items in (("ks", ks_items), ("hr", hr_items), ("wl", wl_items), ("route", routes)):
         (d / f"{f}.json").write_text(json.dumps({"items": items}))
     return d
 
 
+def edit(fx, name, fn):
+    data = json.loads((fx / name).read_text())
+    fn(data["items"])
+    (fx / name).write_text(json.dumps(data))
+
+
 def run(tmp_path, fx, *args, check=True):
-    env = dict(os.environ, TOOLS_STATE=str(tmp_path / "state"), TOOLS_FIXTURE_DIR=str(fx))
+    """Run the script with flux and kubectl stubbed; return (result, logged commands)."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    log = tmp_path / "calls.log"
+    for b in ("flux", "kubectl"):
+        (bindir / b).write_text(f'#!/bin/sh\necho "{b} $*" >> "{log}"\n')
+        (bindir / b).chmod(0o755)
+    log.write_text("")
+    env = dict(os.environ, TOOLS_STATE=str(tmp_path / "state"), TOOLS_FIXTURE_DIR=str(fx), PATH=f"{bindir}:{os.environ['PATH']}")
     r = subprocess.run([str(SCRIPT), *args], env=env, capture_output=True, text=True)
     if check:
         assert r.returncode == 0, r.stderr
-    return r
-
-
-def commands(r):
-    return [line[2:] for line in r.stdout.splitlines() if line.startswith("+ ")]
-
-
-def write_state(tmp_path, fx, *down_args):
-    """Write the state file as a real down does (down is dry-run here)."""
-    rec = run(tmp_path, fx, "down", *down_args, "--dry-run").stdout
-    lines = [ln.strip() for ln in rec.splitlines() if ln.startswith("  tools-")]
-    (tmp_path / "state").mkdir(exist_ok=True)
-    (tmp_path / "state" / "tools.tsv").write_text("\n".join(lines) + "\n")
+    return r, log.read_text().splitlines()
 
 
 class Cluster:
-    """The fixture's end state after commands. A HelmRelease recreates its route and chart replicas on resume."""
+    """The fixture's state, changed by replaying the logged commands. Resuming a HelmRelease resets replicas to the
+    chart's count and does NOT bring a deleted route back: only an apply does."""
 
     def __init__(self, fx):
-        self.ks = {k["metadata"]["name"]: k["spec"].get("suspend", False) for k in json.loads((fx / "ks.json").read_text())["items"]}
-        hrs = json.loads((fx / "hr.json").read_text())["items"]
-        self.hr = {h["metadata"]["name"]: h["spec"]["suspend"] for h in hrs}
-        self.rep = {d["metadata"]["name"]: d["spec"]["replicas"] for d in json.loads((fx / "deploy.json").read_text())["items"]}
-        self.routes = {n for n, s in self.hr.items() if not s}
+        load = lambda f: json.loads((fx / f).read_text())["items"]
+        self.ks = {k["metadata"]["name"]: k["spec"].get("suspend", False) for k in load("ks.json")}
+        self.hr = {h["metadata"]["name"]: h["spec"]["suspend"] for h in load("hr.json")}
+        self.rep = {w["metadata"]["name"]: w["spec"]["replicas"] for w in load("wl.json")}
+        self.routes = {r["metadata"]["name"] for r in load("route.json")}
 
     def apply(self, cmds):
         for c in cmds:
@@ -95,125 +102,166 @@ class Cluster:
             elif w[:3] == ["flux", "resume", "helmrelease"]:
                 self.hr[w[3]] = False
                 self.rep[w[3]] = CHART_REPLICAS
-                self.routes.add(w[3])
             elif w[:4] == ["kubectl", "-n", "tools", "scale"]:
                 self.rep[w[5]] = int(w[6].split("=")[1])
             elif w[:5] == ["kubectl", "-n", "tools", "delete", "httproute"]:
                 self.routes.clear()
+            elif w[:5] == ["kubectl", "-n", "tools", "apply", "-f"]:
+                f = Path(w[5])
+                if not f.exists():  # up has already moved the saved routes aside
+                    f = f.parent.with_name("routes.restored") / f.name
+                items = json.loads(f.read_text())["items"]
+                assert all("status" not in i and "uid" not in i["metadata"] for i in items)
+                self.routes |= {i["metadata"]["name"] for i in items}
             else:
                 raise AssertionError(c)
 
 
+# name -> (ks suspended, hr suspended, replicas, route)
 MIXED = {
-    "live": (False, False, 1),
-    "zero": (False, False, 0),  # stopped by scaling only: HelmRelease still active
-    "hrsusp": (False, True, 1),
-    "kssusp": (True, False, 1),
-    "allsusp": (True, True, 0),
-    "held": (False, False, 1),  # under investigation (--hold)
+    "live": (False, False, 1, True),
+    "zero": (False, False, 0, True),  # stopped by scaling only: HelmRelease still active
+    "hrsusp": (False, True, 1, True),  # HelmRelease suspended while the Deployment ran
+    "kssusp": (True, False, 1, True),
+    "allsusp": (True, True, 0, False),
+    "held": (False, False, 1, True),  # under investigation (--hold)
 }
 
 
-def test_down_from_template_leaves_nothing_serving(tmp_path):
-    fx = fixture(tmp_path, MIXED)
+def down_up(tmp_path, fx, *down_args):
     c = Cluster(fx)
-    c.apply(commands(run(tmp_path, fx, "down", "--hold", "held", "--dry-run")))
-    assert c.routes == set()
-    assert all(c.hr.values()) and all(v == 0 for v in c.rep.values())
-    assert all(c.ks[f"tools-{n}"] for n in MIXED)
-    assert c.ks["tools-platform"] is False  # never touched
+    _, cmds = run(tmp_path, fx, "down", *down_args)
+    c.apply(cmds)
+    after_down = (dict(c.ks), dict(c.hr), dict(c.rep), set(c.routes))
+    _, cmds = run(tmp_path, fx, "up")
+    c.apply(cmds)
+    return after_down, c, cmds
 
 
-def test_down_names_come_from_the_cluster(tmp_path):
-    """The Kustomization is tools-foo, the HelmRelease and Deployment are foo: each command uses its own name."""
-    fx = fixture(tmp_path, {"foo": (False, False, 1)})
-    out = commands(run(tmp_path, fx, "down", "--dry-run"))
-    assert out == [
-        "flux suspend kustomization tools-foo -n flux-system",
-        "flux suspend helmrelease foo -n tools",
-        "kubectl -n tools delete httproute --all",
-        "kubectl -n tools scale deployment foo --replicas=0",
-    ]
-
-
-def test_down_then_up_restores_only_previously_active(tmp_path):
+def test_down_end_state_leaves_nothing_serving(tmp_path):
     fx = fixture(tmp_path, MIXED)
-    c = Cluster(fx)
-    c.apply(commands(run(tmp_path, fx, "down", "--hold", "held", "--dry-run")))
-    write_state(tmp_path, fx, "--hold", "held")
-    up = run(tmp_path, fx, "up", "--dry-run")
-    c.apply(commands(up))
-    assert c.rep["live"] == 1 and c.rep["hrsusp"] == 1 and c.rep["kssusp"] == 1
-    assert c.rep["zero"] == 0 and c.hr["zero"] is True  # recorded 0: HelmRelease left suspended, stays at 0
-    assert c.rep["allsusp"] == 0 and c.hr["allsusp"] is True and c.ks["tools-allsusp"] is True
-    assert c.ks["tools-live"] is False and c.ks["tools-zero"] is False and c.ks["tools-hrsusp"] is False
-    assert c.ks["tools-kssusp"] is True and c.hr["hrsusp"] is True and c.hr["kssusp"] is False
-    # held stays down: reconcilers suspended, no replicas, no route
-    assert c.ks["tools-held"] and c.hr["held"] and c.rep["held"] == 0 and "held" not in c.routes
-    assert c.routes == {"live", "kssusp"}
-    cmds = commands(up)
-    assert max(i for i, x in enumerate(cmds) if "resume" in x) < min(i for i, x in enumerate(cmds) if "scale" in x)
-    assert "left down (held): tools-held" in up.stdout
-    assert "left at 0, HelmRelease still suspended (was scaled to 0): tools-zero; resume it with 'flux resume helmrelease zero -n tools'" in up.stdout
+    (ks, hr, rep, routes), _, _ = down_up(tmp_path, fx, "--hold", "held")
+    assert routes == set()
+    assert all(hr.values()) and all(v == 0 for v in rep.values())
+    assert all(ks[f"tools-{n}"] for n in MIXED)
+    assert ks["tools-platform"] is False  # never touched
 
 
-def test_reconcile_between_snapshot_and_suspension_is_scaled_down(tmp_path):
-    """A tool recorded at 0 with an active HelmRelease was reconciled to 2 replicas after the snapshot."""
-    fx = fixture(tmp_path, {"zero": (False, False, 0), "live": (False, False, 1)})
-    after = json.loads((fx / "deploy.json").read_text())
-    for d in after["items"]:
-        d["spec"]["replicas"] = 2
-    (fx / "deploy_now.json").write_text(json.dumps(after))
-    out = commands(run(tmp_path, fx, "down", "--dry-run"))
-    assert out.index("flux suspend helmrelease zero -n tools") < out.index("kubectl -n tools scale deployment zero --replicas=0")
-
-
-def test_unlabelled_or_ambiguous_ownership_fails_loudly(tmp_path):
-    fx = fixture(tmp_path, {"foo": (False, False, 1)})
-    hr = json.loads((fx / "hr.json").read_text())
-    hr["items"].append(json.loads(json.dumps(hr["items"][0])) | {"metadata": {"name": "dup", "labels": hr["items"][0]["metadata"]["labels"]}})
-    (fx / "hr.json").write_text(json.dumps(hr))
-    r = run(tmp_path, fx, "down", "--dry-run", check=False)
-    assert r.returncode != 0 and "more than one HelmRelease" in r.stderr
-
-
-def test_second_down_refuses_to_overwrite_state(tmp_path):
-    fx = fixture(tmp_path, {"live": (False, False, 1)})
-    state = tmp_path / "state"
-    state.mkdir()
-    (state / "tools.tsv").write_text("tools-live\tlive\tlive\tfalse\tfalse\t1\tdown\n")
-    r = run(tmp_path, fx, "down", "--dry-run", check=False)
-    assert r.returncode == 1 and "already recorded" in r.stderr
-
-
-def test_up_without_state_fails(tmp_path):
-    assert run(tmp_path, fixture(tmp_path, {}), "up", "--dry-run", check=False).returncode == 1
-
-
-def test_real_round_trip_with_stub_binaries(tmp_path):
-    """down then up without --dry-run, flux and kubectl stubbed: state is written, then consumed."""
+def test_up_end_state_restores_only_what_the_snapshot_proves(tmp_path):
     fx = fixture(tmp_path, MIXED)
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    log = tmp_path / "calls.log"
-    for b in ("flux", "kubectl"):
-        (bindir / b).write_text(f'#!/bin/sh\necho "{b} $*" >> "{log}"\n')
-        (bindir / b).chmod(0o755)
-    env = dict(os.environ, TOOLS_STATE=str(tmp_path / "state"), TOOLS_FIXTURE_DIR=str(fx),
-               PATH=f"{bindir}:{os.environ['PATH']}")
-    for args in (["down", "--hold", "held"], ["up"]):
-        r = subprocess.run([str(SCRIPT), *args], env=env, capture_output=True, text=True)
-        assert r.returncode == 0, r.stderr
-    calls = log.read_text()
-    assert "scale deployment live --replicas=1" in calls
-    assert "resume helmrelease held" not in calls and "scale deployment held --replicas=1" not in calls
-    assert "resume helmrelease allsusp" not in calls
+    _, c, cmds = down_up(tmp_path, fx, "--hold", "held")
+    assert c.rep == {"live": 1, "zero": 0, "hrsusp": 1, "kssusp": 1, "allsusp": 0, "held": 0}
+    assert c.hr == {"live": False, "zero": False, "hrsusp": True, "kssusp": False, "allsusp": True, "held": True}
+    assert c.ks == {"tools-platform": False, "tools-live": False, "tools-zero": False, "tools-hrsusp": False,
+                    "tools-kssusp": True, "tools-allsusp": True, "tools-held": True}
+    # the route comes back whatever the HelmRelease state was (hrsusp: still suspended); held and route-less stay without
+    assert c.routes == {"live", "zero", "hrsusp", "kssusp"}
+    scale = min(i for i, x in enumerate(cmds) if "scale" in x)
+    assert max(i for i, x in enumerate(cmds) if "resume" in x) < scale < min(i for i, x in enumerate(cmds) if "apply" in x)
     assert not (tmp_path / "state" / "tools.tsv").exists()
 
 
-def test_hold_matches_any_of_the_tool_names_and_rejects_unknown(tmp_path):
-    fx = fixture(tmp_path, {"foo": (False, False, 1)})
+def test_hrsusp_route_is_restored_while_helmrelease_stays_suspended(tmp_path):
+    fx = fixture(tmp_path, {"hrsusp": (False, True, 1, True)})
+    _, c, _ = down_up(tmp_path, fx)
+    assert c.routes == {"hrsusp"} and c.hr["hrsusp"] is True and c.rep["hrsusp"] == 1
+
+
+def test_names_come_from_the_cluster(tmp_path):
+    """The Kustomization is tools-foo, the HelmRelease and Deployment are foo: each command uses its own name."""
+    fx = fixture(tmp_path, {"foo": (False, False, 1, True)})
+    r, _ = run(tmp_path, fx, "down", "--dry-run")
+    assert [ln[2:] for ln in r.stdout.splitlines() if ln.startswith("+ ")] == [
+        "flux suspend kustomization tools-foo -n flux-system",
+        "flux suspend helmrelease foo -n tools",
+        "kubectl -n tools scale deployment foo --replicas=0",
+        "kubectl -n tools delete httproute --all",
+    ]
+
+
+@pytest.mark.parametrize("what", ["hr", "deployment", "route", "statefulset"])
+def test_unmatched_resource_fails_loudly_and_changes_nothing(tmp_path, what):
+    fx = fixture(tmp_path, {"foo": (False, False, 1, True)})
+    if what == "hr":
+        edit(fx, "hr.json", lambda i: i[0]["metadata"].update(labels={}))
+    elif what == "deployment":
+        edit(fx, "wl.json", lambda i: i[0]["metadata"].update(labels={}))
+    elif what == "route":
+        edit(fx, "route.json", lambda i: i[0]["metadata"].update(labels={"helm.toolkit.fluxcd.io/name": "ghost"}))
+    else:
+        edit(fx, "wl.json", lambda i: i.append(helm_owned("db", "ghost", "StatefulSet", {"replicas": 1})))
+    r, cmds = run(tmp_path, fx, "down", check=False)
+    assert r.returncode == 1 and "no tool owns it" in r.stderr
+    assert cmds == [] and not (tmp_path / "state" / "tools.tsv").exists()
+
+
+def test_two_helmreleases_in_one_tool_fail(tmp_path):
+    fx = fixture(tmp_path, {"foo": (False, False, 1, True)})
+    edit(fx, "hr.json", lambda i: i.append(json.loads(json.dumps(i[0])) | {"metadata": {"name": "dup", "labels": i[0]["metadata"]["labels"]}}))
+    r, cmds = run(tmp_path, fx, "down", check=False)
+    assert r.returncode == 1 and "more than one HelmRelease" in r.stderr and cmds == []
+
+
+def test_statefulset_is_scaled_and_restored(tmp_path):
+    fx = fixture(tmp_path, {"foo": (False, False, 1, True)})
+    edit(fx, "wl.json", lambda i: i.append(helm_owned("foo-db", "foo", "StatefulSet", {"replicas": 3})))
+    _, cmds = run(tmp_path, fx, "down")
+    assert "kubectl -n tools scale statefulset foo-db --replicas=0" in cmds
+    _, cmds = run(tmp_path, fx, "up")
+    assert "kubectl -n tools scale statefulset foo-db --replicas=3" in cmds
+
+
+def test_workload_created_after_the_snapshot_is_stopped_and_restored(tmp_path):
+    """A reconcile between snapshot and suspension: a recorded-0 Deployment scaled up, and a new one appeared."""
+    fx = fixture(tmp_path, {"zero": (False, False, 0, True)})
+
+    def now(items):
+        items[0]["spec"]["replicas"] = 2
+        items.append(helm_owned("zero-extra", "zero", "Deployment", {"replicas": 1}))
+
+    data = json.loads((fx / "wl.json").read_text())
+    now(data["items"])
+    (fx / "wl_now.json").write_text(json.dumps(data))
+    c = Cluster(fx)
+    _, cmds = run(tmp_path, fx, "down")
+    c.apply(cmds)
+    assert c.rep["zero"] == 0 and "kubectl -n tools scale deployment zero-extra --replicas=0" in cmds
+    _, cmds = run(tmp_path, fx, "up")
+    assert "kubectl -n tools scale deployment zero-extra --replicas=1" in cmds
+    assert "kubectl -n tools scale deployment zero --replicas=0" in cmds
+
+
+def test_unmatched_workload_after_suspension_is_scaled_then_fails(tmp_path):
+    fx = fixture(tmp_path, {"foo": (False, False, 1, True)})
+    data = json.loads((fx / "wl.json").read_text())
+    data["items"].append({"kind": "Deployment", "metadata": {"name": "stray"}, "spec": {"replicas": 1}})
+    (fx / "wl_now.json").write_text(json.dumps(data))
+    r, cmds = run(tmp_path, fx, "down", check=False)
+    assert r.returncode == 1 and "stray" in r.stderr
+    assert "kubectl -n tools scale deployment stray --replicas=0" in cmds
+
+
+def test_second_down_refuses_to_overwrite_state(tmp_path):
+    fx = fixture(tmp_path, {"live": (False, False, 1, True)})
+    run(tmp_path, fx, "down")
+    r, cmds = run(tmp_path, fx, "down", check=False)
+    assert r.returncode == 1 and "already recorded" in r.stderr and cmds == []
+
+
+def test_up_without_state_fails(tmp_path):
+    assert run(tmp_path, fixture(tmp_path, {}), "up", check=False)[0].returncode == 1
+
+
+def test_dry_run_writes_nothing(tmp_path):
+    fx = fixture(tmp_path, {"live": (False, False, 1, True)})
+    _, cmds = run(tmp_path, fx, "down", "--dry-run")
+    assert cmds == [] and not (tmp_path / "state").exists()
+
+
+def test_hold_matches_any_name_and_rejects_unknown(tmp_path):
+    fx = fixture(tmp_path, {"foo": (False, False, 1, True)})
     for name in ("tools-foo", "foo"):
-        assert "\theld" in run(tmp_path, fx, "down", "--hold", name, "--dry-run").stdout
-    r = run(tmp_path, fx, "down", "--hold", "nope", "--dry-run", check=False)
+        r, _ = run(tmp_path, fx, "down", "--hold", name, "--dry-run")
+        assert "\theld" in r.stdout
+    r, _ = run(tmp_path, fx, "down", "--hold", "nope", "--dry-run", check=False)
     assert r.returncode == 2 and "no such tool" in r.stderr

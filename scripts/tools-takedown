@@ -2,17 +2,19 @@
 # Take the whole tools zone dark, and bring back only what this script took down (docs/tools-hosting.md, "Takedown").
 #   scripts/tools-takedown down [--hold <tool>]... [--dry-run]
 #   scripts/tools-takedown up [--dry-run]
-# State is one record per tool in $TOOLS_STATE/tools.tsv (default ~/tools-takedown-state):
-#   <kustomization> <helmrelease> <deployment> <ks-suspended> <hr-suspended> <replicas> <action>
-# The three names are read from the cluster by Flux's owner labels (HelmRelease -> kustomize.toolkit.fluxcd.io/name,
-# Deployment -> helm.toolkit.fluxcd.io/name), never assumed equal; "-" is a missing one.
-# down stops every tool: it suspends each reconciler that is active and scales to 0 each Deployment that has
-# replicas, so nothing serves and no route comes back. The record keeps each component's prior state apart.
-# up restores only what was active before: resumes a reconciler that was not suspended, scales back a Deployment
-# that had replicas. A tool recorded at 0 keeps its HelmRelease suspended (resuming would reapply the chart's
-# replicas) and is listed. action is "held" for a tool named with --hold (under investigation): down stops it like the
-# rest, up leaves it down. Otherwise "down". A tool is its Kustomization.
-# TOOLS_FIXTURE_DIR=<dir with ks.json hr.json deploy.json> reads those instead of the cluster (tests).
+# A tool is a Kustomization of the tools namespace (not tools-platform). Everything else belongs to it by Flux's owner
+# labels: a HelmRelease by kustomize.toolkit.fluxcd.io/name, a Deployment, StatefulSet or HTTPRoute by
+# helm.toolkit.fluxcd.io/name. The derivation is the `model` jq function below; nothing else guesses a name.
+# down: (1) snapshot the facts and save them, (2) suspend each Kustomization and HelmRelease, (3) list the workloads
+# again and scale EVERY Deployment/StatefulSet in the namespace to 0, (4) delete the routes. It stops with an error,
+# before changing anything, when a HelmRelease, workload or route cannot be matched to a tool (after step 3: exit 1).
+# up: restores only what the snapshot proves: reconcilers that were not suspended are resumed, workloads get their
+# recorded replicas, routes that existed are re-applied from the snapshot (whatever the HelmRelease state was).
+# A tool named with --hold stays down: down stops it like the rest, up skips it.
+# State: $TOOLS_STATE (default ~/tools-takedown-state)/tools.tsv, routes/<kustomization>.json. Rows of tools.tsv:
+#   tool <kustomization> <helmrelease|-> <ks-suspended> <hr-suspended> <route-saved 0|1> <down|held>
+#   work <kustomization> <kind> <name> <replicas>
+# TOOLS_FIXTURE_DIR=<dir with ks.json hr.json wl.json route.json [wl_now.json]> reads those instead of the cluster.
 set -euo pipefail
 
 state="${TOOLS_STATE:-$HOME/tools-takedown-state}"
@@ -39,46 +41,44 @@ run() { # print in a dry run, else execute
   if [ "$dry" = 1 ]; then echo "+ $*"; else "$@"; fi
 }
 
-fetch() { # fetch <ks|hr|deploy>
+fetch() { # fetch <ks|hr|wl|wl_now|route>; wl_now is the workloads after the suspensions
   if [ -n "${TOOLS_FIXTURE_DIR:-}" ]; then
-    # deploy_now: the Deployments after the reconcilers are suspended (deploy_now.json, else deploy.json)
-    if [ "$1" = deploy_now ] && [ -e "$TOOLS_FIXTURE_DIR/deploy_now.json" ]; then
-      cat "$TOOLS_FIXTURE_DIR/deploy_now.json"
-    else
-      cat "$TOOLS_FIXTURE_DIR/${1/_now/}.json"
-    fi
+    if [ "$1" = wl_now ] && [ -e "$TOOLS_FIXTURE_DIR/wl_now.json" ]; then cat "$TOOLS_FIXTURE_DIR/wl_now.json"; else cat "$TOOLS_FIXTURE_DIR/${1/_now/}.json"; fi
     return
   fi
   case "$1" in
     ks) kubectl -n flux-system get kustomization -o json ;;
     hr) kubectl -n tools get helmrelease -o json ;;
-    deploy | deploy_now) kubectl -n tools get deployment -o json ;;
+    wl | wl_now) kubectl -n tools get deployment,statefulset -o json ;;
+    route) kubectl -n tools get httproute -o json ;;
   esac
 }
 
-record() {
-  local ks hr dep holdjson
-  ks="$(fetch ks)"
-  hr="$(fetch hr)"
-  dep="$(fetch deploy)"
+# model <wl-json>: the one place that derives names. Prints {tools, work, routes, bad}; "bad" lists every
+# HelmRelease, workload or route that cannot be matched to exactly one tool.
+model() {
+  local holdjson
   holdjson="$(printf '%s\n' "${holds[@]+"${holds[@]}"}" | jq -R . | jq -s 'map(select(. != ""))')"
-  # Names are read from the cluster, never assumed equal: a HelmRelease belongs to the Kustomization named in its
-  # kustomize.toolkit.fluxcd.io/name label, a Deployment to the HelmRelease named in its helm.toolkit.fluxcd.io/name label.
-  jq -r -n --argjson ks "$ks" --argjson hr "$hr" --argjson dep "$dep" --argjson hold "$holdjson" '
-    def one($what; $n): if length > 1 then error("\($n): more than one \($what)") else (.[0] // null) end;
-    $ks.items[]
-    | select(.spec.targetNamespace == "tools" and .metadata.name != "tools-platform")
-    | .metadata.name as $k
-    | ($hr.items | map(select(.metadata.labels["kustomize.toolkit.fluxcd.io/name"] == $k)) | one("HelmRelease"; $k)) as $h
-    | (if $h then ($dep.items | map(select(.metadata.labels["helm.toolkit.fluxcd.io/name"] == $h.metadata.name)) | one("Deployment"; $k)) else null end) as $d
-    | [$k,
-       ($h.metadata.name // "-"),
-       ($d.metadata.name // "-"),
-       (.spec.suspend // false),
-       (if $h then ($h.spec.suspend // false) else true end),
-       (if $d then ($d.spec.replicas // 0) else 0 end),
-       (if ($hold | any(. == $k or . == $h.metadata.name or . == $d.metadata.name)) then "held" else "down" end)]
-    | @tsv' | sort
+  jq -n --argjson ks "$(fetch ks)" --argjson hr "$(fetch hr)" --argjson wl "$1" --argjson rt "$(fetch route)" --argjson hold "$holdjson" '
+    ($ks.items | map(select(.spec.targetNamespace == "tools" and .metadata.name != "tools-platform"))) as $kss
+    | ($kss | map(.metadata.name)) as $tools
+    | ($hr.items | map({n: .metadata.name, k: (.metadata.labels["kustomize.toolkit.fluxcd.io/name"] // "-"), s: (.spec.suspend // false)})) as $hrs
+    | def owner($o): ($hrs | map(select(.n == ($o.metadata.labels["helm.toolkit.fluxcd.io/name"] // "-"))) | .[0].k) // "-";
+      ($wl.items | map({k: owner(.), kind: (.kind | ascii_downcase), name: .metadata.name, replicas: (.spec.replicas // 0)})) as $work
+    | ($rt.items | map({k: owner(.), name: .metadata.name, obj: .})) as $routes
+    | {
+        tools: ($kss | map(.metadata.name as $k
+          | ($hrs | map(select(.k == $k))) as $h
+          | {k: $k, h: ($h[0].n // "-"), kss: (.spec.suspend // false), hrs: (if $h == [] then true else $h[0].s end),
+             route: (if any($routes[]; .k == $k) then 1 else 0 end),
+             action: (([$k, $h[0].n] + [$work[] | select(.k == $k) | .name]) as $names
+               | if any($hold[]; . as $x | $names | index($x)) then "held" else "down" end)})),
+        work: $work, routes: $routes,
+        bad: ([$hrs[] | select(.k as $k | $tools | index($k) | not) | "HelmRelease \(.n): no tool owns it"]
+          + [$kss[].metadata.name as $k | ($hrs | map(select(.k == $k)) | length) | select(. > 1) | "\($k): more than one HelmRelease"]
+          + [$work[] | select(.k as $k | $tools | index($k) | not) | "\(.kind) \(.name): no tool owns it"]
+          + [$routes[] | select(.k as $k | $tools | index($k) | not) | "httproute \(.name): no tool owns it"])
+      }'
 }
 
 if [ "$cmd" = down ]; then
@@ -86,54 +86,70 @@ if [ "$cmd" = down ]; then
     echo "state file $tsv exists: a takedown is already recorded. Run 'up' first, or move the file away." >&2
     exit 1
   fi
-  # Record first; a failed read must not leave a half state behind.
-  rec="$(record)"
+  # 1. Snapshot. A failed read or an unmatched resource stops here, before anything changes.
+  snap="$(model "$(fetch wl)")"
+  bad="$(jq -r '.bad[]' <<<"$snap")"
+  [ -z "$bad" ] || { printf 'cannot match to a tool, nothing changed:\n%s\n' "$bad" >&2; exit 1; }
   for h in ${holds[@]+"${holds[@]}"}; do # a --hold that names nothing would silently restore that tool
-    printf '%s\n' "$rec" | awk -F'\t' -v h="$h" '$1 == h || $2 == h || $3 == h { f = 1 } END { exit !f }' ||
-      { echo "--hold $h: no such tool (name its Kustomization, HelmRelease or Deployment)" >&2; exit 2; }
+    jq -e --arg h "$h" 'any(.tools[]; .k == $h or .h == $h) or any(.work[]; .name == $h)' <<<"$snap" >/dev/null ||
+      { echo "--hold $h: no such tool (name its Kustomization, HelmRelease or workload)" >&2; exit 2; }
   done
-  mkdir -p "$state"
-  [ "$dry" = 1 ] || printf '%s\n' "$rec" >"$tsv"
+  rec="$(jq -r '(.tools[] | ["tool", .k, .h, .kss, .hrs, .route, .action]), (.work[] | ["work", .k, .kind, .name, .replicas]) | @tsv' <<<"$snap")"
+  if [ "$dry" != 1 ]; then
+    mkdir -p "$state/routes"
+    jq -c '.tools[] | select(.route == 1) | .k' <<<"$snap" | while read -r k; do
+      jq --argjson k "$k" '{apiVersion: "v1", kind: "List", items: [.routes[] | select(.k == $k) | .obj
+        | del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.generation, .metadata.managedFields, .metadata.ownerReferences)]}' <<<"$snap" >"$state/routes/$(jq -r . <<<"$k").json"
+    done
+    printf '%s\n' "$rec" >"$tsv"
+  fi
   echo "state:"
   printf '%s\n' "$rec" | sed 's/^/  /'
-  # 1. Stop the reconcilers first, so nothing recreates what the next steps remove.
-  while IFS=$'\t' read -r k h _ kss hrs _ _; do
+  # 2. Stop the reconcilers, so nothing recreates what the next steps remove.
+  while IFS=$'\t' read -r _ k h kss hrs _ _; do
     [ "$kss" = true ] || run flux suspend kustomization "$k" -n flux-system
-    [ "$hrs" = true ] || run flux suspend helmrelease "$h" -n tools
-  done <<<"$rec"
-  # 2. Remove the routes, then stop the pods.
+    [ "$h" = - ] || [ "$hrs" = true ] || run flux suspend helmrelease "$h" -n tools
+  done < <(grep '^tool' <<<"$rec")
+  # 3. List the workloads again and scale every one to 0: one created after the snapshot is included.
+  now="$(model "$(fetch wl_now)")"
+  jq -r '.work[] | [.k, .kind, .name] | @tsv' <<<"$now" | while IFS=$'\t' read -r k kind name; do
+    run kubectl -n tools scale "$kind" "$name" --replicas=0
+    # Not in the snapshot: record what it had, so up can bring it back.
+    if [ "$dry" != 1 ] && [ "$k" != - ] && ! awk -F'\t' -v k="$k" -v n="$name" '$1 == "work" && $2 == k && $4 == n { f = 1 } END { exit !f }' "$tsv"; then
+      jq -r --arg n "$name" '.work[] | select(.name == $n) | ["work", .k, .kind, .name, .replicas] | @tsv' <<<"$now" >>"$tsv"
+    fi
+  done
+  # 4. Delete the routes.
   run kubectl -n tools delete httproute --all
-  # Scale every recorded Deployment that exists now, whatever replicas the snapshot recorded: a tool recorded at 0
-  # with an active HelmRelease may have been reconciled back up between the snapshot and the suspension above.
-  now="$(fetch deploy_now | jq -r '.items[].metadata.name')"
-  while IFS=$'\t' read -r _ _ d _; do
-    [ "$d" != - ] || continue
-    printf '%s\n' "$now" | grep -qx -- "$d" || continue
-    run kubectl -n tools scale deployment "$d" --replicas=0
-  done <<<"$rec"
+  bad="$(jq -r '.bad[]' <<<"$now")"
+  [ -z "$bad" ] || { printf 'stopped, but these cannot be matched to a tool (they will not come back with up):\n%s\n' "$bad" >&2; exit 1; }
   exit 0
 fi
 
 [ -s "$tsv" ] || { echo "no state in $tsv: nothing to restore" >&2; exit 1; }
-# Resume the Kustomization of every tool that was active. Resume the HelmRelease only of a tool that had
-# replicas: resuming reconciles the chart, which sets the chart's replica count, so a tool recorded at 0 would
-# start serving again. Its HelmRelease stays suspended, so it stays at 0 (it is listed below).
-while IFS=$'\t' read -r k h _ kss hrs r action; do
+declare -A act=()
+while IFS=$'\t' read -r _ k h kss hrs route action; do
+  act[$k]="$action"
   [ "$action" = down ] || continue
   [ "$kss" = true ] || run flux resume kustomization "$k" -n flux-system
-  [ "$hrs" = true ] || [ "$r" -le 0 ] || run flux resume helmrelease "$h" -n tools
-done <"$tsv"
-# Scale to the recorded count last: a resumed HelmRelease reapplies the chart's replica count.
-while IFS=$'\t' read -r _ _ d _ _ r action; do
-  [ "$action" = down ] && [ "$d" != - ] && [ "$r" -gt 0 ] || continue
-  run kubectl -n tools scale deployment "$d" --replicas="$r"
-done <"$tsv"
-while IFS=$'\t' read -r k h _ _ hrs r action; do
-  if [ "$action" = down ] && [ "$hrs" != true ] && [ "$r" -le 0 ]; then
-    echo "left at 0, HelmRelease still suspended (was scaled to 0): $k; resume it with 'flux resume helmrelease $h -n tools'"
-  fi
-done <"$tsv"
-while IFS=$'\t' read -r k _ _ _ _ _ action; do
-  [ "$action" = held ] && echo "left down (held): $k"
-done <"$tsv"
-[ "$dry" = 1 ] || mv "$tsv" "$tsv.restored"
+  [ "$h" = - ] || [ "$hrs" = true ] || run flux resume helmrelease "$h" -n tools
+done < <(grep '^tool' "$tsv")
+# Scale last: a resumed HelmRelease reapplies the chart's replica count.
+while IFS=$'\t' read -r _ k kind name r; do
+  [ "${act[$k]:-}" = down ] || continue
+  run kubectl -n tools scale "$kind" "$name" --replicas="$r"
+  [ "$r" -gt 0 ] || echo "restored at 0 (was 0 before): $name; check the HelmRelease did not scale it up again"
+done < <(grep '^work' "$tsv")
+# Routes from the snapshot, whatever the HelmRelease state was.
+while IFS=$'\t' read -r _ k _ _ _ route action; do
+  [ "$action" = down ] && [ "$route" = 1 ] || continue
+  run kubectl -n tools apply -f "$state/routes/$k.json"
+done < <(grep '^tool' "$tsv")
+for k in "${!act[@]}"; do
+  [ "${act[$k]}" = held ] && echo "left down (held): $k"
+done
+if [ "$dry" != 1 ]; then
+  rm -rf "$state/routes.restored"
+  [ ! -d "$state/routes" ] || mv "$state/routes" "$state/routes.restored"
+  mv "$tsv" "$tsv.restored"
+fi
