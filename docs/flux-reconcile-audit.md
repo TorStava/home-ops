@@ -1,12 +1,12 @@
 # Flux Kustomization reconciliation audit
 
-Snapshot of every `kubernetes/apps/**/ks.yaml` on Thu 10 Dec 2026: 114 files and 135 Flux Kustomizations. This is a static audit, not a claim about live readiness. The parent `cluster-apps` patch sets each child interval to 10m and retry interval to 1m. All 135 specify a timeout; an unset `wait` defaults to false. A timeout alone does not observe workload health. With `wait: true`, Flux checks all reconciled resources and ignores explicit health checks; otherwise the listed health checks govern readiness.
+Snapshot of every Flux Kustomization under `kubernetes/apps` on Thu 10 Dec 2026 (`ks.yaml` plus `self-hosted/turvis/ks-storage-mail.yaml`): 115 files and 138 Kustomizations. This is a static audit, not a claim about live readiness. The parent `cluster-apps` patch sets each child interval to 10m and retry interval to 1m. All 138 specify a timeout; an unset `wait` defaults to false. A timeout alone does not observe workload health. With `wait: true`, Flux checks all reconciled resources and ignores explicit health checks; otherwise the listed health checks govern readiness.
 
 PR #1418 added VolSync and KEDA dependency edges and a VolSync HelmRelease health check. Those changes can hold dependent reconciliations while the provider is unhealthy. This update makes no further manifest changes: adding checks or dependencies would also change readiness or ordering, beyond faster failure reporting. Existing workloads can continue running while a dependent reconciliation is blocked.
 
 ## Outstanding decisions
 
-- ExternalSecret consumers commonly lack a dependency on the secret store. The common component itself creates an ExternalSecret; its reconciliation can retry while the store is unavailable. Adding edges affects cold start and can block later updates. The `bitwarden` Kustomization also has no explicit dependencies on the External Secrets and cert-manager providers of its checked resources; assess bootstrap ordering and cycles before changing it.
+- ExternalSecret consumers commonly lack a dependency on the secret store. The common component itself creates an ExternalSecret; its reconciliation can retry while the store is unavailable. Adding edges affects cold start and can block later updates. The `turvis-garage` dependency on `external-secrets` does not guarantee its HelmRelease or CRDs are ready because the provider has `wait: false` and no health check. The `bitwarden` Kustomization also has no explicit dependencies on the External Secrets and cert-manager providers of its checked resources; assess bootstrap ordering and cycles before changing it.
 - ServiceMonitor and PrometheusRule consumers often lack an edge to the monitoring CRD provider. A provider edge is useful only when its Ready condition actually guarantees CRDs are installed; `kube-prometheus-stack` has no workload health check. Assess chart installation and bootstrap before adding edges.
 - `external-secrets`, `snapshot-controller`, `gateway-api-crds` and `openebs` have no health checks and explicitly set `wait: false`. Their dependents can proceed after the HelmRelease manifest is applied, before its chart is ready. Verify the actual provider resources and bootstrap sequence before adding checks.
 - CNPG and Dragonfly operators have no HelmRelease health check. CRD readiness alone does not prove the operators can reconcile clusters. The CNPG backup component also creates resources for the Barman plugin; examine plugin and CRD ordering alongside recovery and bootstrap before adding dependencies.
@@ -140,6 +140,9 @@ Each row identifies the source file and object, the explicit timeout and wait se
 | `kubernetes/apps/self-hosted/slektly/ks.yaml` | `postgres-slektly` | 5m | unset | yes | database/cnpg-crds, openebs-system/openebs |
 | `kubernetes/apps/self-hosted/slektly/ks.yaml` | `slektly` | 5m | unset | — | self-hosted/postgres-slektly |
 | `kubernetes/apps/self-hosted/tandoor/ks.yaml` | `tandoor` | 5m | false | — | volsync-system/volsync, database/postgres-cluster, openebs-system/openebs, external-secrets/bitwarden |
+| `kubernetes/apps/self-hosted/turvis/ks-storage-mail.yaml` | `turvis-garage` | 10m | unset | yes | external-secrets/external-secrets, openebs-system/openebs |
+| `kubernetes/apps/self-hosted/turvis/ks-storage-mail.yaml` | `turvis-mail` | 5m | unset | — | external-secrets/bitwarden |
+| `kubernetes/apps/self-hosted/turvis/ks-storage-mail.yaml` | `turvis-photos-backup` | 5m | unset | — | external-secrets/bitwarden, self-hosted/turvis-garage |
 | `kubernetes/apps/self-hosted/turvis/ks.yaml` | `postgres-turvis` | 5m | unset | yes | database/cnpg-crds, openebs-system/openebs |
 | `kubernetes/apps/self-hosted/turvis/ks.yaml` | `turvis-keycloak` | 10m | unset | — | self-hosted/postgres-turvis, self-hosted/turvis-mail |
 | `kubernetes/apps/self-hosted/turvis/ks.yaml` | `turvis` | 10m | unset | — | self-hosted/postgres-turvis, self-hosted/turvis-keycloak, self-hosted/turvis-garage, self-hosted/turvis-mail |
@@ -156,4 +159,4 @@ Each row identifies the source file and object, the explicit timeout and wait se
 
 ## Recheck
 
-Parse every YAML document in `kubernetes/apps/**/ks.yaml`, selecting Flux Kustomizations, then compare `timeout`, `wait`, `healthChecks`, `healthCheckExprs`, `dependsOn`, paths and components with rendered resources and provider readiness. Check for dependency cycles and bootstrap impacts. Validate changes with the CI fixture and `flux-local test` and both diffs as described in `CLAUDE.md` and `.github/workflows/flux-local.yaml`.
+Parse every YAML document under `kubernetes/apps`, selecting Flux Kustomizations, then compare `timeout`, `wait`, `healthChecks`, `healthCheckExprs`, `dependsOn`, paths and components with rendered resources and provider readiness. Check for dependency cycles and bootstrap impacts. Validate changes with the CI fixture and `flux-local test` and both diffs as described in `CLAUDE.md` and `.github/workflows/flux-local.yaml`.
