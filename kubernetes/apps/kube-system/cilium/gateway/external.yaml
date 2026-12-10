@@ -71,6 +71,39 @@ spec:
         certificateRefs:
           - kind: Secret
             name: ${SECRET_DOMAIN_TURVIS/./-}-production-tls
+    # Tools zone (docs/tools-hosting.md; the `:-tools.invalid` default keeps this shared file building if the key is
+    # missing, and the certificate is made by tools-edge): one wildcard listener for every tool. Unlike the other zones it accepts
+    # routes from the tools namespace only, so a route elsewhere cannot take over a tools hostname; the tools
+    # namespace's admission policies in turn limit what its routes may attach to.
+    - name: https-tools
+      protocol: HTTPS
+      port: 443
+      hostname: "*.${SECRET_DOMAIN_TOOLS:-tools.invalid}"
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: tools
+      tls:
+        certificateRefs:
+          - kind: Secret
+            name: tools-production-tls
+    # Tools apex: the landing and links pages (a wildcard does not match the apex; same certificate).
+    - name: https-tools-apex
+      protocol: HTTPS
+      port: 443
+      hostname: "${SECRET_DOMAIN_TOOLS:-tools.invalid}"
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: tools
+      tls:
+        certificateRefs:
+          - kind: Secret
+            name: tools-production-tls
     # Turvis apex: redirects to the app until a landing page exists.
     - name: https-turvis-apex
       protocol: HTTPS

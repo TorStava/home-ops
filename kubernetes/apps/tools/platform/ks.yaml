@@ -1,0 +1,28 @@
+---
+# yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app tools-platform
+  namespace: flux-system
+spec:
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+    - name: cilium-gateway
+      namespace: kube-system
+  interval: 1h
+  retryInterval: 2m
+  path: ./kubernetes/apps/tools/platform/app
+  # Prune is off on purpose: the isolation of the zone is these NetworkPolicies and admission policies. With prune
+  # on, deleting this folder would delete them and leave the tools open. Removing the platform is an operator's
+  # decision (docs/tools-hosting.md, "Removing the zone").
+  prune: false
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: tools
+  timeout: 5m
+  wait: false
