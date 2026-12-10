@@ -6,6 +6,10 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 
 | App | Namespace | Image | Route gateway | VolSync | Gatus | Depends on |
 | --- | --- | --- | --- | --- | --- | --- |
+| controller | actions-runners | — | — | no | no | flux-system/actions-runners-platform |
+| platform | actions-runners | — | — | no | no | external-secrets/bitwarden |
+| repo-1 | actions-runners | actions-runner | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-platform |
+| platform | builders | — | — | no | no | — |
 | cert-manager | cert-manager | — | — | no | no | — |
 | cnpg | database | pgadmin4, plugin-barman-cloud | internal | yes | yes | database/cnpg-crds, openebs-system/openebs, volsync-system/volsync |
 | dragonfly | database | operator | — | no | no | database/dragonfly, database/dragonfly-crds |
@@ -109,6 +113,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | umami | self-hosted | postgres-init, umami | external | no | yes | database/postgres-cluster |
 | vikunja | self-hosted | postgres-init, vikunja | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
 | watchstate | self-hosted | watchstate | internal | yes | yes | volsync-system/volsync |
+| edge | tools | — | — | no | no | kube-system/cilium-gateway |
 | platform | tools | — | — | no | no | kube-system/cilium-gateway |
 | site | tools | nginx-unprivileged | external | no | no | flux-system/tools-platform |
 | volsync | volsync-system | — | — | no | no | kube-system/snapshot-controller, openebs-system/openebs |

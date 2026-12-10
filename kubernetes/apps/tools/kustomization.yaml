@@ -10,4 +10,5 @@ kind: Kustomization
 resources:
   - ./namespace.yaml
   - ./platform/ks.yaml
+  - ./edge/ks.yaml
   - ./site/ks.yaml

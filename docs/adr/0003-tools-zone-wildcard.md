@@ -22,6 +22,10 @@ external-dns token already sees; per-hostname token scoping is not possible belo
   committed; CI fails when they are stale. This replaces the idea of a `tools-site` image: the pages are a few KB, so
   no registry, build or pin flow is needed, and adding a tool is still one list entry.
 - **Variable for the domain.** `SECRET_DOMAIN_TOOLS`, like the other zones, so no domain is in git.
+- **A missing key fails small** (re-land of #1387 after its revert #1442, which broke shared Kustomizations). Shared
+  files use `${SECRET_DOMAIN_TOOLS:-tools.invalid}`; the Certificate and DNSEndpoint live in the tools-only
+  `tools-edge` Kustomization, and the gateway refers to a fixed Secret name. Only tools Kustomizations can fail, and they fail on purpose: the controller substitutes an empty string for a
+  missing key, so each carries a `zone-guard.yaml` ConfigMap whose name ends in `-` when the key is empty.
 
 ## Consequences
 

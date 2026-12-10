@@ -8,6 +8,8 @@ git. Examples here use `example.com`.
 
 - `kubernetes/apps/tools/platform/`: the namespace's quota, limit range, network policies and admission rules.
   Prune is off, so deleting a folder never drops the isolation.
+- `kubernetes/apps/tools/edge/`: Kustomization `tools-edge`: the wildcard Certificate (in `kube-system`, next to the
+  gateway) and the DNSEndpoint for the apex and wildcard.
 - `kubernetes/apps/tools/site/`: an nginx pod serving the landing page (`index.html`), the links page
   (`tools.html`) and the 404 page from a ConfigMap. The pages are rendered, not hand-written.
 - `kubernetes/apps/tools/tools.yaml`: the list of tools. `scripts/render-tools-site.py` renders both pages from it.
@@ -18,6 +20,23 @@ git. Examples here use `example.com`.
 A tool is a static, unprivileged nginx image built and pushed to ghcr by the tool's own repo, serving port 8080 with
 `GET /healthz` answering 200 and writing nothing outside `/tmp`. Its route attaches only to the zone's listeners,
 for a hostname in the zone, to a Service in `tools`. Admission refuses anything else.
+
+## Cluster key
+
+`SECRET_DOMAIN_TOOLS` comes from `cluster-secrets` and is listed in `scripts/cluster-secrets.keys`. The
+kustomize-controller does not fail on a variable the Secret lacks: it substitutes an empty string (only `flux-local`
+is strict, and its CI fixture always supplies the key). So the zone is built to fail small on purpose:
+
+- Shared Kustomizations (cert-manager, cilium-gateway, cloudflare-dns, cloudflare-tunnel) write
+  `${SECRET_DOMAIN_TOOLS:-tools.invalid}`. A missing key leaves a harmless `tools.invalid` listener, filter and tunnel
+  rule, and they keep reconciling. The gateway refers to the fixed Secret name `tools-production-tls`, not to a name
+  built from the domain.
+- Only tools Kustomizations (`tools-edge`, `tools-platform`, `tools-site`, `tools-<tool>`) use the bare variable.
+  `tools-edge`, `tools-platform` and `tools-site` each carry a `zone-guard.yaml` ConfigMap named
+  `tools-zone-guard-<part>-${SECRET_DOMAIN_TOOLS}`: with the key missing the name ends in `-`, the API server rejects
+  it and the whole apply stops, so those Kustomizations go not-Ready and apply nothing (the objects already in the
+  cluster stay). `tools-<tool>` depends on `tools-platform`, so it waits. `scripts/tests/test_tools_zone_guard.py`
+  checks the guards and that no shared path uses the bare variable. A new `${SECRET_*}` name needs a line in `scripts/cluster-secrets.keys` in the same PR.
 
 ## Add a tool
 
@@ -45,7 +64,7 @@ for a hostname in the zone, to a Service in `tools`. Admission refuses anything 
 ## Takedown (abuse, a leaked secret, a broken or harmful tool)
 
 Act first, tidy later. Tools are static nginx pages with no data, so taking one offline loses nothing and bringing it
-back is safe. This is a manual runbook: there is no script (see #1428).
+back is safe. This is the manual runbook and stays the fallback. Scripted takedown: docs/tools-takedown.md (#1428).
 
 Names, all in the `tools` namespace unless noted:
 
@@ -55,8 +74,9 @@ Names, all in the `tools` namespace unless noted:
 | HelmRelease | `<tool>` | `tools-site` |
 | Deployment, Service, HTTPRoute | `<tool>` | `tools-site` |
 
-`tools-platform` holds the NetworkPolicies and admission rules. It is not a tool and has no HelmRelease: never suspend
-it, and leave it out of every list below.
+`tools-platform` holds the NetworkPolicies and admission rules and must never go down: never suspend it. `tools-edge`
+holds the certificate and DNS records; leave it up too, so a restore needs no wait for a new certificate. Neither is a
+tool or has a HelmRelease; leave both out of every list below.
 
 Suspend first, so Flux does not put back what you delete or scale.
 
@@ -77,8 +97,8 @@ Every tool and the landing page. Suspending `tools-site` alone leaves every tool
 
 ```sh
 tools=$(flux get kustomization -n flux-system --no-header | awk '{print $1}' \
-  | grep '^tools-' | grep -vx -e tools-platform -e tools-site | sed 's/^tools-//')
-echo $tools                                                 # check the list: your tools, no platform, no site
+  | grep '^tools-' | grep -vx -e tools-platform -e tools-edge -e tools-site | sed 's/^tools-//')
+echo $tools                                                 # check the list: your tools, no platform, edge or site
 for t in $tools; do
   flux suspend kustomization "tools-$t" -n flux-system
   flux suspend helmrelease "$t" -n tools
@@ -141,7 +161,7 @@ kubectl -n tools get httproute,deployment "$tool"           # route present, dep
 ```
 
 For the whole zone, run the block for the landing page (`tool=tools-site`, `ks=tools-site`) and for every tool in the
-list from "Take the whole zone offline" (`tool=<name>`, `ks=tools-<name>`; `tools-platform` was never suspended). Then
+list from "Take the whole zone offline" (`tool=<name>`, `ks=tools-<name>`; `tools-platform` and `tools-edge` were never suspended). Then
 run "Verify" and compare with the "restored" rows.
 
 If the Deployment still shows 0 replicas after the forced upgrade, the release was not upgraded: check

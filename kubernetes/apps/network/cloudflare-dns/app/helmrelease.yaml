@@ -51,11 +51,9 @@ spec:
       - "${SECRET_DOMAIN_SLEKTLY_COM}"
       - "${SECRET_DOMAIN_AFTERWORD}"
       - "${SECRET_DOMAIN_TURVIS}"
-      - "${SECRET_DOMAIN_TOOLS}"
-      # BackupRidge test zone: the two exact hostnames, not the zone, so external-dns
-      # cannot touch the apex, mail records or any other name there.
-      - "wptest-a.${SECRET_DOMAIN_BRTEST}"
-      - "wptest-b.${SECRET_DOMAIN_BRTEST}"
+      # Tools zone: the default keeps this shared Kustomization building when the key is missing.
+      - "${SECRET_DOMAIN_TOOLS:-tools.invalid}"
+      # The BackupRidge test zone is NOT here: its own instance (helmrelease-brtest.yaml) owns the two test names.
     serviceMonitor:
       enabled: true
     podAnnotations:

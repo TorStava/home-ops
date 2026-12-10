@@ -32,6 +32,7 @@ secret.yaml
 /docs/*
 !/docs/adr/
 !/docs/ci-lint.md
+!/docs/cluster-secret-keys.md
 !/docs/alert-rule-tests.md
 !/docs/flux-alerts.md
 !/docs/cert-expiry.md
@@ -42,6 +43,9 @@ secret.yaml
 !/docs/security-context-audit.md
 !/docs/apps.md
 !/docs/kubeconform.md
+!/docs/tools-takedown-state-table.md
+!/docs/tools-takedown.md
 !/docs/README.md
 !/docs/tools-hosting.md
 !/docs/design.md
+!/docs/actions-runners.md

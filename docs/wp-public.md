@@ -29,12 +29,53 @@ port-forward and service proxy bypass pod policy.
 
 ## Public hostnames and edge rules
 
-The sites are `wptest-a` and `wptest-b` in a separate zone, `${SECRET_DOMAIN_BRTEST}` (a cluster variable the
-operator adds to `cluster-secrets`). Only those two exact names exist: one gateway listener each, one
-certificate for the two names (no wildcard), two tunnel ingress entries and two CNAMEs. The external-dns
-domain filter lists the two names, not the zone, so it cannot touch the apex or mail records. Nothing here
-creates an apex or MX/SPF/DKIM record, and there is no bucket. Routes themselves are not in Git; the
+The sites are `wptest-a` and `wptest-b` in a separate zone, `${SECRET_DOMAIN_BRTEST}` (a cluster variable in
+`cluster-secrets` and in `scripts/cluster-secrets.keys`). Only those two exact names exist: one gateway listener
+each, one certificate for the two names (no wildcard), two tunnel ingress entries and two CNAMEs. Nothing here
+creates an apex, `www` or MX/SPF/DKIM/DMARC record, and there is no bucket. Routes themselves are not in Git; the
 allowlist in `scripts/external-routes.allowlist` gets a line only if a route is ever committed.
+
+## Zone safety
+
+That zone also carries a live site and its mail. Three conditions hold, each enforced by
+`scripts/check-wp-public-zone-safety.py` (CI workflow `WP Public Zone Safety`, tests in
+`scripts/tests/test_wp_public_zone_safety.py` that loosen each fence and expect a failure):
+
+1. **DNS: external-dns owns exactly two names.** The main external-dns (`cloudflare-dns`, `policy: sync`, owner
+   `default`) does not list the zone. A second instance, `cloudflare-dns-brtest`, does: `domainFilters` are the two
+   exact hostnames (not the zone), `policy: upsert-only` (it never deletes), its own `txtOwnerId: brtest`, source
+   `crd` only and `--namespace=network`, so its records come only from the reviewed `wp-public` DNSEndpoint. The
+   zone is selected by `--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST}` (external-dns v0.23 matches the zone name
+   against the domain filters, so the two hostnames alone would select no zone and nothing would be created); the
+   hostname filters still decide which records can change. The check requires exactly that one zone-id argument and
+   fails on any regex, exclude or `--domain-filter` argument that could widen it.
+2. **Edge: the rules match only the two hosts.** Both Cloudflare expressions start with
+   `http.host in {<wptest-a> <wptest-b>}` and every path condition is ANDed to it. `wp-public-edge` refuses an apex,
+   `www`, a third name, a wildcard, two zones or swapped names, so the apex and `www` are never in a rule.
+3. **Proof before apply: a dry run.** Before the first apply, `external-dns --dry-run` runs against the live zone
+   with the `cloudflare-dns-brtest` arguments and the output is compared with the zone's mail baseline: MX, SPF,
+   `google-site-verification`, DMARC, DKIM and NS and the apex and `www` records must be absent from the plan, and the
+   plan must hold only creates of the two CNAMEs and their TXT ownership records. The operator who holds the
+   Cloudflare token runs it and keeps the output outside Git.
+
+Merging starts the writes: Flux installs the instance and the `wp-public` DNSEndpoint, and the instance
+(`triggerLoopOnEvent`) writes to the zone within minutes. The dry run therefore happens **before** the merge, with
+the full `cloudflare-dns-brtest` arguments including `--zone-id-filter`, and the DNSEndpoint applied into a scratch
+namespace that `--namespace=` points at (the only changed argument). The external-dns CRD source does not read the
+controller annotation, so an annotation cannot hide the object from another instance. What keeps the main `sync`
+instance out is that its domain filters do not include the test zone;
+`scripts/check-wp-public-zone-safety.py` enforces that. Never copy this recipe for names inside a zone the main
+instance lists. Delete the namespace
+afterwards. Expect records
+read greater than zero and exactly four creates (the two CNAMEs and their two `k8s.cname-*` TXT records), no update
+and no delete. A dry run without the zone id selects no zone and proves nothing.
+
+Order: (1) the dry run as above, seen by the zone's owner; (2) check the live `cluster-secrets` holds
+`SECRET_CF_ZONE_ID_BRTEST`; (3) merge; (4) diff `dig` for MX, SPF, DMARC, DKIM and NS against the baseline;
+(5) `wp-public-edge apply`; (6) routes; (7) `wp-public-edge verify`, with the same `dig` diff after each apply.
+
+The cert-manager DNS-01 solver lists the zone too: it can write only `_acme-challenge` TXT records for the two
+certificate names.
 
 Before publishing any route, enforce at the public edge a block on `/xmlrpc.php` and a per-IP limit
 of 10 requests per minute on `/wp-login.php` and `/wp-admin/*`, followed by a 10-minute block. `admin-ajax.php`
