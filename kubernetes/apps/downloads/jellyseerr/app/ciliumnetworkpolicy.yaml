@@ -3,6 +3,7 @@
 # Step 1, ingress only. TCP 5055 (the Service targets the same port), from:
 #   - the gateways' Envoy (entity `ingress`): the public route, and the Gatus check that goes through it;
 #   - Homepage (self-hosted), whose widget calls the in-cluster Service.
+#   - Maintainerr (downloads), which uses the in-cluster Service.
 # Egress is left open on purpose. Step 2 (a follow-up PR, after the live checks of this one) adds egress default
 # deny with: cluster DNS (UDP+TCP 53), the Radarr/Sonarr (and 4K) Services on 80, and world on 443 and 32400.
 # Not covered, because Cilium lets host traffic in (host firewall off): the node, hostNetwork pods, and a person
@@ -30,6 +31,14 @@ spec:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: self-hosted
             app.kubernetes.io/name: homepage
+      toPorts:
+        - ports:
+            - port: "5055"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+            app.kubernetes.io/name: maintainerr
       toPorts:
         - ports:
             - port: "5055"
