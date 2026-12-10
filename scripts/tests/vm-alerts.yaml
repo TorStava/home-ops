@@ -1,0 +1,139 @@
+# promtool fixtures; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # vm-a: exporter down, memory ballooned, memory pressure, thrashing, low memory,
+      # swap nearly full, CPU and I/O pressure. vm-b: healthy on every count.
+      - series: 'up{job="vm-node-exporter",instance="vm-a"}'
+        values: '0x40'
+      - series: 'up{job="vm-node-exporter",instance="vm-b"}'
+        values: '1x40'
+      # 4 GiB reclaimed (1048576 pages of 4 KiB) vs. none.
+      - series: 'node_vmstat_nr_balloon_pages{job="vm-node-exporter",instance="vm-a"}'
+        values: '1048576x40'
+      - series: 'node_vmstat_nr_balloon_pages{job="vm-node-exporter",instance="vm-b"}'
+        values: '0x40'
+      # +12 s per minute = 20% of the time (> 10%); vm-b +1 s = under every threshold.
+      - series: 'node_pressure_memory_waiting_seconds_total{job="vm-node-exporter",instance="vm-a"}'
+        values: '0+12x40'
+      - series: 'node_pressure_memory_waiting_seconds_total{job="vm-node-exporter",instance="vm-b"}'
+        values: '0+1x40'
+      - series: 'node_pressure_memory_stalled_seconds_total{job="vm-node-exporter",instance="vm-a"}'
+        values: '0+12x40'
+      - series: 'node_pressure_memory_stalled_seconds_total{job="vm-node-exporter",instance="vm-b"}'
+        values: '0+1x40'
+      # vm-a has 5% of memory available, vm-b 50%.
+      - series: 'node_memory_MemAvailable_bytes{job="vm-node-exporter",instance="vm-a"}'
+        values: '50x40'
+      - series: 'node_memory_MemAvailable_bytes{job="vm-node-exporter",instance="vm-b"}'
+        values: '500x40'
+      - series: 'node_memory_MemTotal_bytes{job="vm-node-exporter",instance="vm-a"}'
+        values: '1000x40'
+      - series: 'node_memory_MemTotal_bytes{job="vm-node-exporter",instance="vm-b"}'
+        values: '1000x40'
+      # vm-a swap 95% full, vm-b has no swap (the SwapTotal > 0 guard keeps it quiet).
+      - series: 'node_memory_SwapFree_bytes{job="vm-node-exporter",instance="vm-a"}'
+        values: '50x40'
+      - series: 'node_memory_SwapTotal_bytes{job="vm-node-exporter",instance="vm-a"}'
+        values: '1000x40'
+      - series: 'node_memory_SwapFree_bytes{job="vm-node-exporter",instance="vm-b"}'
+        values: '0x40'
+      - series: 'node_memory_SwapTotal_bytes{job="vm-node-exporter",instance="vm-b"}'
+        values: '0x40'
+      # CPU waiting 60% (> 50%); I/O stalled 30% (> 20%).
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="vm-node-exporter",instance="vm-a"}'
+        values: '0+36x40'
+      - series: 'node_pressure_cpu_waiting_seconds_total{job="vm-node-exporter",instance="vm-b"}'
+        values: '0+1x40'
+      - series: 'node_pressure_io_stalled_seconds_total{job="vm-node-exporter",instance="vm-a"}'
+        values: '0+18x40'
+      - series: 'node_pressure_io_stalled_seconds_total{job="vm-node-exporter",instance="vm-b"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: VmExporterDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: VmExporterDown
+        exp_alerts:
+          - exp_labels: {severity: warning, job: vm-node-exporter, instance: vm-a}
+            exp_annotations:
+              summary: Cannot scrape node-exporter on VM vm-a (VM down or exporter stopped)
+
+      - eval_time: 10m
+        alertname: VmMemoryBallooned
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: VmMemoryBallooned
+        exp_alerts:
+          - exp_labels: {severity: warning, job: vm-node-exporter, instance: vm-a}
+            exp_annotations:
+              summary: Hypervisor has reclaimed 4GiB from VM vm-a via the virtio balloon
+              description: >-
+                VM vm-a has 4GiB held by the memory balloon.
+                Check the VM's Memory / Minimum Memory in TrueNAS; set them equal to disable ballooning.
+
+      - eval_time: 5m
+        alertname: VmMemoryPressure
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: VmMemoryPressure
+        exp_alerts:
+          - exp_labels: {severity: warning, job: vm-node-exporter, instance: vm-a}
+            exp_annotations:
+              summary: "VM vm-a: tasks stalled on memory 20% of the time"
+
+      - eval_time: 3m
+        alertname: VmMemoryThrashing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: VmMemoryThrashing
+        exp_alerts:
+          - exp_labels: {severity: critical, job: vm-node-exporter, instance: vm-a}
+            exp_annotations:
+              summary: "VM vm-a is thrashing: all tasks stalled on memory 20% of the time"
+              description: >-
+                VM vm-a is out of memory and thrashing; desktop/RDP will be very slow.
+                Check the balloon (node_vmstat_nr_balloon_pages) and top memory users.
+
+      - eval_time: 10m
+        alertname: VmLowMemoryAvailable
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: VmLowMemoryAvailable
+        exp_alerts:
+          - exp_labels: {severity: warning, job: vm-node-exporter, instance: vm-a}
+            exp_annotations:
+              summary: VM vm-a has only 5% memory available
+
+      - eval_time: 10m
+        alertname: VmSwapNearlyFull
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: VmSwapNearlyFull
+        exp_alerts:
+          - exp_labels: {severity: warning, job: vm-node-exporter, instance: vm-a}
+            exp_annotations:
+              summary: VM vm-a swap is 95% full
+
+      - eval_time: 10m
+        alertname: VmCpuPressure
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: VmCpuPressure
+        exp_alerts:
+          - exp_labels: {severity: warning, job: vm-node-exporter, instance: vm-a}
+            exp_annotations:
+              summary: "VM vm-a: tasks waiting for CPU 60% of the time"
+
+      - eval_time: 5m
+        alertname: VmIoPressure
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: VmIoPressure
+        exp_alerts:
+          - exp_labels: {severity: warning, job: vm-node-exporter, instance: vm-a}
+            exp_annotations:
+              summary: "VM vm-a: all tasks stalled on disk I/O 30% of the time"

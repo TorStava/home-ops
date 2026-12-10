@@ -1,0 +1,40 @@
+# promtool fixtures; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'gatus_results_endpoint_success{group="external",name="down"}'
+        values: '0x20'
+      - series: 'gatus_results_endpoint_success{group="external",name="up"}'
+        values: '1x20'
+      # Down for 3 minutes only.
+      - series: 'gatus_results_endpoint_success{group="external",name="blip"}'
+        values: '0x3 1x17'
+      # A guarded endpoint that answers 0 is exposed (it should not be reachable publicly).
+      - series: 'gatus_results_endpoint_success{group="guarded",name="exposed"}'
+        values: '0x20'
+      - series: 'gatus_results_endpoint_success{group="guarded",name="hidden"}'
+        values: '1x20'
+      # An internal endpoint being down does not alert here.
+      - series: 'gatus_results_endpoint_success{group="internal",name="other"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GatusEndpointDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: GatusEndpointDown
+        exp_alerts:
+          - exp_labels: {severity: critical, group: external, name: down}
+            exp_annotations:
+              summary: The down endpoint is down
+      - eval_time: 4m
+        alertname: GatusEndpointExposed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: GatusEndpointExposed
+        exp_alerts:
+          - exp_labels: {severity: critical, group: guarded, name: exposed}
+            exp_annotations:
+              summary: The exposed endpoint has a public DNS record and is exposed

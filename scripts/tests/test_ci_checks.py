@@ -1,0 +1,267 @@
+"""Exercise the checkout-relative command-line checks with small manifests."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+APP = Path("kubernetes/apps/security/authentik/app")
+BLUEPRINT = """entries:
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: {identifiers: {path: mounted/cm-authentik-blueprints/access-groups.yaml}}
+  - model: authentik_providers_oauth2.oauth2provider
+    identifiers: {name: demo}
+    attrs: {signing_key: demo, grant_types: [authorization_code], client_id: !Env AK_DEMO}
+  - model: authentik_core.application
+    identifiers: {slug: demo}
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf demo
+      group: !Find [authentik_core.group, [name, Guests]]
+"""
+GENERATOR = """configMapGenerator:
+  - name: authentik-blueprints
+    files:
+      - app-demo.yaml=./resources/blueprints/apps/demo.yaml
+"""
+CREDENTIALS = """kind: ExternalSecret
+spec:
+  target:
+    template:
+      data: {AK_DEMO: placeholder}
+"""
+
+
+def write(root, path, content):
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+
+
+def run_check(root, script, *, github=False):
+    env = os.environ.copy()
+    env.pop("GITHUB_ACTIONS", None)
+    if github:
+        env["GITHUB_ACTIONS"] = "true"
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS / script)],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def authentik(root, blueprint=BLUEPRINT, generator=GENERATOR, *, outposts=None, github=False):
+    write(root, APP / "resources/blueprints/apps/demo.yaml", blueprint)
+    write(root, APP / "kustomization.yaml", generator)
+    write(root, APP / "externalsecret-app-credentials.yaml", CREDENTIALS)
+    if outposts is not None:
+        write(root, APP / "resources/blueprints/outposts.yaml", outposts)
+    return run_check(root, "check-authentik-blueprints.py", github=github)
+
+
+def test_valid_blueprint(tmp_path):
+    result = authentik(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "checked 1 app blueprint(s): 0 problem(s)" in result.stdout
+
+
+@pytest.mark.parametrize(("before", "after", "message"), [
+    ("metaapplyblueprint", "other", "first entry must be a metaapplyblueprint"),
+    ("access-groups.yaml", "other.yaml", "first entry must be a metaapplyblueprint"),
+    ("oauth2provider", "other", "expected exactly one provider"),
+    ("authentik_core.application", "authentik_core.other", "expected exactly one application"),
+    ("slug: demo", "slug: other", "application slug must be"),
+    ("name, Guests", "name, Unknown", "binding must be to one of"),
+    ("name, Guests", "name, Penpot Agents", "expected exactly one binding to a nested access group, found 0"),
+    ("authentik_core.group", "authentik_core.user", "binding must be to one of"),
+    ("policybinding", "other", "expected exactly one binding to a nested access group"),
+    ("!KeyOf demo", "demo", "binding target must be"),
+    ("signing_key: demo, ", "", "OAuth2 provider must set signing_key"),
+    ("grant_types: [authorization_code], ", "", "OAuth2 provider must list grant_types"),
+    ("AK_DEMO", "AK_UNKNOWN", "!Env AK_UNKNOWN is not in"),
+    ("!Env AK_DEMO", "!Env [AK_UNKNOWN, default]", "!Env AK_UNKNOWN is not in"),
+])
+def test_invalid_blueprint(tmp_path, before, after, message):
+    result = authentik(tmp_path, BLUEPRINT.replace(before, after), github=True)
+    assert result.returncode == 1, result.stderr
+    assert any(line.startswith("::error::") and message in line for line in result.stdout.splitlines())
+
+
+@pytest.mark.parametrize(("group", "expected_count"), [("Penpot Agents", None), ("Operators", 2)])
+def test_second_group_binding(tmp_path, group, expected_count):
+    binding = f"""  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf demo
+      group: !Find [authentik_core.group, [name, {group}]]
+"""
+    result = authentik(tmp_path, BLUEPRINT + binding)
+    assert result.returncode == (1 if expected_count is not None else 0), result.stderr
+    if expected_count is not None:
+        assert f"expected exactly one binding to a nested access group, found {expected_count}" in result.stdout
+    else:
+        assert "0 problem(s)" in result.stdout
+
+
+@pytest.mark.parametrize("generator", [
+    "configMapGenerator: []\n",
+    GENERATOR.replace("/demo.yaml", "/other.yaml"),
+    GENERATOR.replace("authentik-blueprints", "other-generator"),
+])
+def test_blueprint_missing_generator_entry(tmp_path, generator):
+    result = authentik(tmp_path, generator=generator)
+    assert result.returncode == 1, result.stderr
+    assert "not listed in configMapGenerator" in result.stdout
+
+
+def test_generator_references_missing_blueprint(tmp_path):
+    generator = GENERATOR + "      - app-extra.yaml=./resources/blueprints/apps/extra.yaml\n"
+    result = authentik(tmp_path, generator=generator)
+    assert result.returncode == 1, result.stderr
+    assert "app-extra.yaml points at missing" in result.stdout
+
+
+@pytest.mark.parametrize(("outposts", "message"), [
+    (None, "missing, but app files define proxy providers"),
+    ("entries: []\n", "proxy providers not listed"),
+    ("providers: [!Find [authentik_core.application, [name, demo]]]\n", "proxy providers not listed"),
+    ("providers: [!Find [authentik_providers_proxy.proxyprovider, [name, demo]]]\n", None),
+])
+def test_proxy_outpost_registration(tmp_path, outposts, message):
+    blueprint = BLUEPRINT.replace(
+        "authentik_providers_oauth2.oauth2provider", "authentik_providers_proxy.proxyprovider"
+    )
+    result = authentik(tmp_path, blueprint, outposts=outposts)
+    assert result.returncode == (1 if message else 0), result.stderr
+    if message:
+        assert message in result.stdout
+
+
+ROUTE = """kind: HTTPRoute
+metadata: {name: demo}
+spec:
+  parentRefs:
+    - name: external
+"""
+RELEASE = """kind: HelmRelease
+metadata: {name: demo}
+spec:
+  values:
+    route:
+      app:
+        parentRefs:
+          - name: external
+"""
+ROUTE_ENTRY = "kubernetes/demo.yaml HTTPRoute/demo spec"
+RELEASE_ENTRY = "kubernetes/demo.yaml HelmRelease/demo spec.values.route.app"
+
+
+def routes(root, manifests, allowlist, *, filename="demo.yaml"):
+    write(root, Path("kubernetes") / filename, manifests)
+    write(root, "scripts/external-routes.allowlist", allowlist)
+    return run_check(root, "check-external-routes.py")
+
+
+def test_allowlisted_route_and_helmrelease(tmp_path):
+    manifests = ROUTE + "---\n" + RELEASE + "---\nvalue: !Env DEMO\n"
+    spaced_entry = ROUTE_ENTRY.replace(" ", "  ")
+    allowlist = f"# Public test routes\n{spaced_entry}  # direct route\n{RELEASE_ENTRY}\n"
+    result = routes(tmp_path, manifests, allowlist)
+    assert result.returncode == 0, result.stderr
+    assert "ok: 2 external routes" in result.stdout
+
+
+@pytest.mark.parametrize(("manifest", "entry"), [(ROUTE, ROUTE_ENTRY), (RELEASE, RELEASE_ENTRY)])
+def test_unlisted_external_route(tmp_path, manifest, entry):
+    result = routes(tmp_path, manifest, "")
+    assert result.returncode == 1, result.stderr
+    assert f"not allow-listed: {entry}" in result.stdout
+
+
+def test_unlisted_external_route_in_yml_file(tmp_path):
+    result = routes(tmp_path, ROUTE, "", filename="demo.yml")
+    assert result.returncode == 1, result.stderr
+    assert "not allow-listed: kubernetes/demo.yml HTTPRoute/demo spec" in result.stdout
+
+
+def test_stale_allowlist_entry(tmp_path):
+    result = routes(tmp_path, ROUTE.replace("external", "internal"), ROUTE_ENTRY + "\n")
+    assert result.returncode == 1, result.stderr
+    assert f"stale allow-list line (no such route any more): {ROUTE_ENTRY}" in result.stdout
+
+
+def test_external_name_on_non_gateway_parent(tmp_path):
+    route = ROUTE + "      kind: Service\n"
+    result = routes(tmp_path, route, "")
+    assert result.returncode == 0, result.stderr
+    assert "ok: 0 external routes" in result.stdout
+
+
+def test_unparseable_yaml_naming_external_gateway(tmp_path):
+    result = routes(tmp_path, ROUTE + "broken: [\n", "")
+    assert result.returncode == 1, result.stderr
+    assert "UNPARSEABLE kubernetes/demo.yaml" in result.stdout
+    assert "cannot be parsed and names `external`" in result.stdout
+
+
+def links(root, files):
+    for name, content in files.items():
+        write(root, name, content)
+    return run_check(root, "check-markdown-links.py")
+
+
+def test_markdown_links_resolve(tmp_path):
+    result = links(tmp_path, {
+        "README.md": "[a](docs/a.md#top) [web](https://example.com/x.md) [self](#here) [m](mailto:a@example.com)\n"
+                     "```\n[fenced](missing.md)\n```\nInline `[code](missing.md)` is skipped.\n",
+        "docs/a.md": "[up](../README.md) ![img](<pic one.png>)\n\n[ref]: ../README.md\n",
+        "docs/pic one.png": "",
+        "docs/README.md": "[a](a.md)\n",
+    })
+    assert result.returncode == 0, result.stdout
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("link", ["[x](docs/gone.md)", "![x](gone.png)", "[x]: gone.md", "[x](gone.md#part)"])
+def test_markdown_broken_link(tmp_path, link):
+    result = links(tmp_path, {"README.md": f"intro\n\n{link}\n"})
+    assert result.returncode == 1
+    assert "README.md:3: broken link" in result.stdout
+
+
+def test_markdown_linked_image_checks_outer_target(tmp_path):
+    result = links(tmp_path, {
+        "README.md": "ok\n\n[![badge](badge.svg)](missing.md)\n",
+        "badge.svg": "",
+    })
+    assert result.returncode == 1
+    assert "README.md:3: broken link missing.md" in result.stdout
+    assert "badge.svg" not in result.stdout
+
+
+def test_markdown_short_fence_does_not_close_long_fence(tmp_path):
+    result = links(tmp_path, {
+        "README.md": "````md\n```\n[x](missing.md)\n```\n````\n\n[after](gone.md)\n",
+    })
+    assert result.returncode == 1
+    assert "README.md:7: broken link gone.md" in result.stdout
+    assert "missing.md" not in result.stdout
+
+
+def test_markdown_doc_missing_from_index(tmp_path):
+    result = links(tmp_path, {
+        "docs/README.md": "[a](a.md)\n[adr](adr/0001-x.md)\n",
+        "docs/a.md": "# A\n",
+        "docs/b.md": "# B\n",
+        "docs/adr/0001-x.md": "# X\n",
+        "docs/adr/0002-y.md": "# Y\n",
+    })
+    assert result.returncode == 1
+    assert "docs/b.md: not listed in docs/README.md" in result.stdout
+    assert "docs/adr/0002-y.md: not listed in docs/README.md" in result.stdout
+    assert "docs/a.md" not in result.stdout

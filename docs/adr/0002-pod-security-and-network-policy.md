@@ -18,7 +18,7 @@ The labels come from three places:
 
 | Namespace | enforce | warn / audit | Set in |
 | --- | --- | --- | --- |
-| `cert-manager`, `database`, `default`, `external-secrets`, `external-services`, `home-automation`, `immich-direct`, `network`, `observability`, `security`, `self-hosted`, `volsync-system`, `wp-test` | `baseline` | `baseline` | `cluster-apps` patch, common component (`wp-test`: its own `namespace.yaml`, no common component, `docs/wp-test.md`) |
+| `cert-manager`, `database`, `default`, `external-secrets`, `external-services`, `home-automation`, `immich-direct`, `network`, `observability`, `security`, `self-hosted`, `volsync-system`, `wp-test`, `wp-public` | `baseline` | `baseline` | `cluster-apps` patch, common component (`wp-test`: its own `namespace.yaml`, no common component, `docs/wp-test.md`) |
 | `kube-node-lease`, `kube-public` | `baseline` | not set | `kubernetes/apps/builtin-namespaces.yaml` |
 | `cilium-secrets` (created by the Cilium chart) | `baseline` | not set | `secretsNamespaceLabels` in the Cilium HelmRelease |
 | `flux-system` | none | `baseline` | Flux Operator (FluxInstance kustomize patch) |
@@ -62,6 +62,7 @@ Today these workloads have a policy, in the files named:
 | `self-hosted` | fleet-status | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/fleet-status/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Turvis Garage | NetworkPolicy | `kubernetes/apps/self-hosted/turvis/garage/networkpolicy.yaml` |
 | `wp-test` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-test/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/wp-test.md`) |
+| `wp-public` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-public/platform/app/` (`docs/wp-public.md`) |
 | `music-assistant` | Music Assistant | CiliumNetworkPolicy | `kubernetes/apps/music-assistant/music-assistant/app/ciliumnetworkpolicy.yaml` (default deny off in both directions) |
 
 The remaining workloads are covered by two issues, which are independent of each other and set no order between the two namespaces: #1259 (`downloads`) and #1260 (`database` and `observability`). The rules they share:

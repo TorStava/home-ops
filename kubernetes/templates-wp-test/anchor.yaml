@@ -1,0 +1,18 @@
+---
+# The record of one stack: its settings in annotations and its expiry. `list` reads it, the reaper (kubernetes/apps/
+# wp-test/reaper) deletes the stack when `wp-test/expires-at` has passed. Rendered by scripts/wp-test-stack with
+# envsubst for the WPT_* variables only; nothing here is applied by Flux.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ${WPT_NAME}-stack
+  labels:
+    wp-test/name: ${WPT_NAME}
+    wp-test/ttl-hours: "${WPT_TTL_HOURS}"
+    wp-test/role: anchor
+  annotations:
+    wp-test/mode: ${WPT_MODE}
+    wp-test/expires-at: "${WPT_EXPIRES_AT}"
+    wp-test/host: ${WPT_HOST}
+    wp-test/plugin-slug: "${WPT_PLUGIN_SLUG}"
+data: {}

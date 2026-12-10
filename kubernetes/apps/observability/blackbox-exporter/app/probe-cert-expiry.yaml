@@ -1,0 +1,64 @@
+---
+# yaml-language-server: $schema=https://schemas.tholinka.dev/monitoring.coreos.com/probe_v1.json
+# Certificate expiry per gateway, read from what the gateway serves (docs/cert-expiry.md).
+# One representative host per gateway. The stock http_2xx module follows redirects and exports
+# probe_ssl_earliest_cert_expiry; no new blackbox module is needed.
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: cert-expiry-internal
+  labels:
+    release: kube-prometheus-stack
+spec:
+  jobName: blackbox-cert-expiry
+  interval: 5m
+  module: http_2xx
+  prober:
+    url: blackbox-exporter.observability.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      labels:
+        gateway: internal
+      static:
+        - https://grafana.${SECRET_DOMAIN}/
+---
+# yaml-language-server: $schema=https://schemas.tholinka.dev/monitoring.coreos.com/probe_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: cert-expiry-external
+  labels:
+    release: kube-prometheus-stack
+spec:
+  jobName: blackbox-cert-expiry
+  interval: 5m
+  module: http_2xx
+  prober:
+    url: blackbox-exporter.observability.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      labels:
+        gateway: external
+      static:
+        - https://status.${SECRET_DOMAIN}/
+---
+# yaml-language-server: $schema=https://schemas.tholinka.dev/monitoring.coreos.com/probe_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: cert-expiry-direct
+  labels:
+    release: kube-prometheus-stack
+spec:
+  jobName: blackbox-cert-expiry
+  interval: 5m
+  module: http_2xx
+  prober:
+    url: blackbox-exporter.observability.svc.cluster.local:9115
+  targets:
+    staticConfig:
+      labels:
+        gateway: direct
+      static:
+        # The direct gateway routes only /api and /.well-known/immich; "/" is a 404.
+        - https://photos-direct.${SECRET_DOMAIN}/api/server/ping

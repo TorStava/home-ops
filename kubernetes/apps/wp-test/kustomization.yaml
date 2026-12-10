@@ -9,3 +9,4 @@ kind: Kustomization
 resources:
   - ./namespace.yaml
   - ./platform/ks.yaml
+  - ./reaper/ks.yaml
