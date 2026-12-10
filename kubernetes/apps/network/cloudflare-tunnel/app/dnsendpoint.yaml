@@ -46,6 +46,21 @@ spec:
       recordType: CNAME
       targets: ["external.${SECRET_DOMAIN}"]
 ---
+# One wildcard record covers every future tool, and the apex serves the landing page. Proxied by external-dns
+# (--cloudflare-proxied). No mail records, no other apex records. A tool needs no DNS edit of its own.
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: tools-zone
+spec:
+  endpoints:
+    - dnsName: "${SECRET_DOMAIN_TOOLS}"
+      recordType: CNAME
+      targets: ["external.${SECRET_DOMAIN}"]
+    - dnsName: "*.${SECRET_DOMAIN_TOOLS}"
+      recordType: CNAME
+      targets: ["external.${SECRET_DOMAIN}"]
+---
 # BackupRidge public test sites (wp-public). Exactly these two names: no apex, no mail records.
 apiVersion: externaldns.k8s.io/v1alpha1
 kind: DNSEndpoint
