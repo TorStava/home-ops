@@ -70,6 +70,11 @@ Act first, tidy later. Fastest first:
       created after the snapshot is stopped too (and recorded, so `up` can restore it).
    4. **Delete every HTTPRoute.**
 
+   If `down` fails part-way, run it again: it finishes from the saved snapshot and never overwrites it (a workload
+   it finds that the snapshot lacks is recorded before it is scaled). `up` checks the whole state and every saved
+   route file before it changes anything, resumes the reconcilers and waits for them (`flux reconcile`) before it
+   scales and re-applies the routes, so a late reconcile cannot undo the restore.
+
    A tool is a Kustomization with `targetNamespace: tools` (not `tools-platform`). Everything else belongs to it by
    Flux's owner labels, never by name: a HelmRelease by `kustomize.toolkit.fluxcd.io/name`, a Deployment,
    StatefulSet or HTTPRoute by `helm.toolkit.fluxcd.io/name`. If a HelmRelease, workload or route cannot be matched

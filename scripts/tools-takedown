@@ -5,10 +5,10 @@
 # A tool is a Kustomization of the tools namespace (not tools-platform). Everything else belongs to it by Flux's owner
 # labels: a HelmRelease by kustomize.toolkit.fluxcd.io/name, a Deployment, StatefulSet or HTTPRoute by
 # helm.toolkit.fluxcd.io/name. The derivation is the `model` jq function below; nothing else guesses a name.
-# down: (1) snapshot the facts and save them, (2) suspend each Kustomization and HelmRelease, (3) list the workloads
+# down: (1) snapshot the facts and save them (a second down resumes from that snapshot, never overwrites it), (2) suspend each Kustomization and HelmRelease, (3) list the workloads
 # again and scale EVERY Deployment/StatefulSet in the namespace to 0, (4) delete the routes. It stops with an error,
 # before changing anything, when a HelmRelease, workload or route cannot be matched to a tool (after step 3: exit 1).
-# up: restores only what the snapshot proves: reconcilers that were not suspended are resumed, workloads get their
+# up: checks the whole state first, then restores only what the snapshot proves: reconcilers that were not suspended are resumed, workloads get their
 # recorded replicas, routes that existed are re-applied from the snapshot (whatever the HelmRelease state was).
 # A tool named with --hold stays down: down stops it like the rest, up skips it.
 # State: $TOOLS_STATE (default ~/tools-takedown-state)/tools.tsv, routes/<kustomization>.json. Rows of tools.tsv:
@@ -81,27 +81,43 @@ model() {
       }'
 }
 
+validate_state() { # the whole state, before any change: tools.tsv rows and every route file up will apply
+  [ -s "$tsv" ] || { echo "no state in $tsv: nothing to restore" >&2; return 1; }
+  awk -F'\t' '($1 == "tool" && NF == 7 && $6 ~ /^[01]$/ && $7 ~ /^(down|held)$/) || ($1 == "work" && NF == 5 && $5 ~ /^[0-9]+$/) { next }
+    { bad = 1; print "state: malformed row " NR " in " FILENAME > "/dev/stderr" } END { exit bad }' "$tsv" || return 1
+  local k route action
+  while IFS=$'\t' read -r _ k _ _ _ route action; do
+    [ "$action" = down ] && [ "$route" = 1 ] || continue
+    jq -e '.items | type == "array"' "$state/routes/$k.json" >/dev/null 2>&1 ||
+      { echo "state: route file $state/routes/$k.json is missing or invalid; nothing changed" >&2; return 1; }
+  done < <(grep '^tool' "$tsv")
+}
+
 if [ "$cmd" = down ]; then
   if [ -e "$tsv" ]; then
-    echo "state file $tsv exists: a takedown is already recorded. Run 'up' first, or move the file away." >&2
-    exit 1
-  fi
-  # 1. Snapshot. A failed read or an unmatched resource stops here, before anything changes.
-  snap="$(model "$(fetch wl)")"
-  bad="$(jq -r '.bad[]' <<<"$snap")"
-  [ -z "$bad" ] || { printf 'cannot match to a tool, nothing changed:\n%s\n' "$bad" >&2; exit 1; }
-  for h in ${holds[@]+"${holds[@]}"}; do # a --hold that names nothing would silently restore that tool
-    jq -e --arg h "$h" 'any(.tools[]; .k == $h or .h == $h) or any(.work[]; .name == $h)' <<<"$snap" >/dev/null ||
-      { echo "--hold $h: no such tool (name its Kustomization, HelmRelease or workload)" >&2; exit 2; }
-  done
-  rec="$(jq -r '(.tools[] | ["tool", .k, .h, .kss, .hrs, .route, .action]), (.work[] | ["work", .k, .kind, .name, .replicas]) | @tsv' <<<"$snap")"
-  if [ "$dry" != 1 ]; then
-    mkdir -p "$state/routes"
-    jq -c '.tools[] | select(.route == 1) | .k' <<<"$snap" | while read -r k; do
-      jq --argjson k "$k" '{apiVersion: "v1", kind: "List", items: [.routes[] | select(.k == $k) | .obj
-        | del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.generation, .metadata.managedFields, .metadata.ownerReferences)]}' <<<"$snap" >"$state/routes/$(jq -r . <<<"$k").json"
+    # An interrupted or repeated down: finish it from the recorded snapshot, which stays as it is.
+    validate_state || exit 1
+    [ ${#holds[@]} -eq 0 ] || echo "--hold ignored: resuming the recorded takedown (its held tools stay as recorded)" >&2
+    echo "resuming the takedown recorded in $tsv"
+    rec="$(cat "$tsv")"
+  else
+    # 1. Snapshot. A failed read or an unmatched resource stops here, before anything changes.
+    snap="$(model "$(fetch wl)")"
+    bad="$(jq -r '.bad[]' <<<"$snap")"
+    [ -z "$bad" ] || { printf 'cannot match to a tool, nothing changed:\n%s\n' "$bad" >&2; exit 1; }
+    for h in ${holds[@]+"${holds[@]}"}; do # a --hold that names nothing would silently restore that tool
+      jq -e --arg h "$h" 'any(.tools[]; .k == $h or .h == $h) or any(.work[]; .name == $h)' <<<"$snap" >/dev/null ||
+        { echo "--hold $h: no such tool (name its Kustomization, HelmRelease or workload)" >&2; exit 2; }
     done
-    printf '%s\n' "$rec" >"$tsv"
+    rec="$(jq -r '(.tools[] | ["tool", .k, .h, .kss, .hrs, .route, .action]), (.work[] | ["work", .k, .kind, .name, .replicas]) | @tsv' <<<"$snap")"
+    if [ "$dry" != 1 ]; then
+      mkdir -p "$state/routes"
+      jq -c '.tools[] | select(.route == 1) | .k' <<<"$snap" | while read -r k; do
+        jq --argjson k "$k" '{apiVersion: "v1", kind: "List", items: [.routes[] | select(.k == $k) | .obj
+          | del(.status, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.generation, .metadata.managedFields, .metadata.ownerReferences)]}' <<<"$snap" >"$state/routes/$(jq -r . <<<"$k").json"
+      done
+      printf '%s\n' "$rec" >"$tsv.tmp" && mv "$tsv.tmp" "$tsv" # tools.tsv appears whole, after the route files
+    fi
   fi
   echo "state:"
   printf '%s\n' "$rec" | sed 's/^/  /'
@@ -110,15 +126,17 @@ if [ "$cmd" = down ]; then
     [ "$kss" = true ] || run flux suspend kustomization "$k" -n flux-system
     [ "$h" = - ] || [ "$hrs" = true ] || run flux suspend helmrelease "$h" -n tools
   done < <(grep '^tool' <<<"$rec")
-  # 3. List the workloads again and scale every one to 0: one created after the snapshot is included.
+  # 3. List the workloads again. Record every one the snapshot lacks BEFORE scaling anything, then scale all to 0.
   now="$(model "$(fetch wl_now)")"
-  jq -r '.work[] | [.k, .kind, .name] | @tsv' <<<"$now" | while IFS=$'\t' read -r k kind name; do
+  if [ "$dry" != 1 ]; then
+    while IFS=$'\t' read -r k kind name r; do
+      awk -F'\t' -v k="$k" -v n="$name" '$1 == "work" && $2 == k && $4 == n { f = 1 } END { exit !f }' "$tsv" ||
+        printf 'work\t%s\t%s\t%s\t%s\n' "$k" "$kind" "$name" "$r" >>"$tsv"
+    done < <(jq -r '.work[] | select(.k != "-") | [.k, .kind, .name, .replicas] | @tsv' <<<"$now")
+  fi
+  while IFS=$'\t' read -r _ kind name; do
     run kubectl -n tools scale "$kind" "$name" --replicas=0
-    # Not in the snapshot: record what it had, so up can bring it back.
-    if [ "$dry" != 1 ] && [ "$k" != - ] && ! awk -F'\t' -v k="$k" -v n="$name" '$1 == "work" && $2 == k && $4 == n { f = 1 } END { exit !f }' "$tsv"; then
-      jq -r --arg n "$name" '.work[] | select(.name == $n) | ["work", .k, .kind, .name, .replicas] | @tsv' <<<"$now" >>"$tsv"
-    fi
-  done
+  done < <(jq -r '.work[] | [.k, .kind, .name] | @tsv' <<<"$now")
   # 4. Delete the routes.
   run kubectl -n tools delete httproute --all
   bad="$(jq -r '.bad[]' <<<"$now")"
@@ -126,15 +144,18 @@ if [ "$cmd" = down ]; then
   exit 0
 fi
 
-[ -s "$tsv" ] || { echo "no state in $tsv: nothing to restore" >&2; exit 1; }
+validate_state || exit 1
 declare -A act=()
 while IFS=$'\t' read -r _ k h kss hrs route action; do
   act[$k]="$action"
   [ "$action" = down ] || continue
   [ "$kss" = true ] || run flux resume kustomization "$k" -n flux-system
   [ "$h" = - ] || [ "$hrs" = true ] || run flux resume helmrelease "$h" -n tools
+  # Resuming only clears the flag; the controllers reconcile later. Wait for that (flux reconcile blocks until it is done).
+  [ "$kss" = true ] || run flux reconcile kustomization "$k" -n flux-system
+  [ "$h" = - ] || [ "$hrs" = true ] || run flux reconcile helmrelease "$h" -n tools
 done < <(grep '^tool' "$tsv")
-# Scale last: a resumed HelmRelease reapplies the chart's replica count.
+# Scale only after every reconcile: a reconcile reapplies the chart's replica count.
 while IFS=$'\t' read -r _ k kind name r; do
   [ "${act[$k]:-}" = down ] || continue
   run kubectl -n tools scale "$kind" "$name" --replicas="$r"
