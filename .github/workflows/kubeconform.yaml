@@ -1,0 +1,65 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Kubeconform
+
+# Flux Local checks that every Kustomization and HelmRelease renders but not CRD field
+# types. This renders the same way and validates the output against the Kubernetes and
+# Datree CRD schemas. docs/kubeconform.md has the allow-list and how to run it locally.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'kubernetes/**'
+      - 'scripts/check-kubeconform.py'
+      - 'scripts/kubeconform.allowlist'
+      - '.github/workflows/kubeconform.yaml'
+      # The fixture is read from this workflow.
+      - '.github/workflows/flux-local.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  KUBECONFORM_VERSION: v0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+
+jobs:
+  kubeconform:
+    name: Kubeconform
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kubeconform and PyYAML
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/kubeconform.tgz" \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  $RUNNER_TEMP/kubeconform.tgz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/kubeconform.tgz" -C "$RUNNER_TEMP/bin" kubeconform
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyyaml==6.0.2
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      # The same ephemeral cluster-secrets fixture as Flux Local (read from its workflow, so
+      # there is one copy). It is never committed or applied.
+      - name: Inject CI-only substitution fixture
+        run: python3 scripts/check-kubeconform.py fixture
+
+      - name: Render with flux-local
+        uses: docker://ghcr.io/allenporter/flux-local:v8.4.0
+        with:
+          args: >-
+            build all /github/workspace/kubernetes/flux/cluster
+            --enable-helm
+            --output-file /github/workspace/rendered.yaml
+
+      - name: Validate against schemas
+        run: python3 scripts/check-kubeconform.py check rendered.yaml

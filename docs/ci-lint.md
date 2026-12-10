@@ -19,5 +19,6 @@ shebang, including extensionless scripts.
 The YAML configuration relaxes rules that conflict with existing files while
 retaining syntax, duplicate-key, indentation and whitespace checks. Flux Local
 renders Kustomizations and Helm releases and checks chart values, but does not
-validate custom-resource field types; use the server-side validation in
-`CLAUDE.md` for custom resources.
+validate custom-resource field types; the Kubeconform workflow
+([kubeconform.md](kubeconform.md)) does, and the server-side validation in
+`CLAUDE.md` checks what the schemas cannot.
