@@ -278,6 +278,7 @@ WORKFLOW_FIXTURE = """steps:
 """
 KS_SUBSTITUTE = """kind: Kustomization
 spec:
+  path: ./kubernetes
   postBuild:
     substitute:
       SCALER_NAME: demo
@@ -352,6 +353,38 @@ spec:
     assert "SECRET_NEW" in result.stdout
     assert "two/b.yaml" in result.stdout
     assert "one/a.yaml" not in result.stdout
+
+
+def test_secret_keys_shared_resource_needs_key_for_every_consumer(tmp_path):
+    def ks(name, with_value):
+        sub = "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n" if with_value else ""
+        return f"kind: Kustomization\nmetadata:\n  name: {name}\nspec:\n  path: ./kubernetes/{name}\n  components:\n    - ../shared\n{sub}"
+
+    result = secret_keys(
+        tmp_path,
+        {
+            "ks-a.yaml": ks("a", True),
+            "ks-b.yaml": ks("b", False),
+            "a/kustomization.yaml": "kind: Kustomization\n",
+            "b/kustomization.yaml": "kind: Kustomization\n",
+            "shared/x.yaml": "x: ${SECRET_NEW}\n",
+        },
+    )
+    assert result.returncode == 1, result.stdout
+    assert "SECRET_NEW" in result.stdout
+
+
+def test_secret_keys_shared_resource_ok_when_every_consumer_sets_it(tmp_path):
+    def ks(name):
+        return (f"kind: Kustomization\nspec:\n  path: ./kubernetes/{name}\n  components:\n    - ../shared\n"
+                "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n")
+
+    result = secret_keys(
+        tmp_path,
+        {"ks-a.yaml": ks("a"), "ks-b.yaml": ks("b"), "a/k.yaml": "x: 1\n", "b/k.yaml": "x: 1\n",
+         "shared/x.yaml": "x: ${SECRET_NEW}\n"},
+    )
+    assert result.returncode == 0, result.stdout
 
 
 def test_secret_keys_substitution_disabled_generator_file(tmp_path):

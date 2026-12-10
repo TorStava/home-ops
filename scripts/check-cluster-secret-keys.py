@@ -10,7 +10,7 @@ fixture in .github/workflows/flux-local.yaml supplies, and compares the names wi
 committed list scripts/cluster-secrets.keys (names only, never values).
 
 Ignored: `$${VAR}` (escaped), `${VAR:-default}` style references (they cannot fail), any
-name a Kustomization sets in its own `postBuild.substitute` (only for the files it builds), and files that a configMapGenerator
+name set in `postBuild.substitute` by every Kustomization that builds the file (a file shared with a Kustomization that lacks the name still needs the key), and files that a configMapGenerator
 marks with `kustomize.toolkit.fluxcd.io/substitute: disabled` (Flux leaves them literal).
 
 Runs without a cluster. Exit status 1 with one line per unknown key, 0 when all pass.
@@ -35,9 +35,9 @@ NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 FIXTURE_KEY = re.compile(r"^\s+([A-Za-z_][A-Za-z0-9_]*):", re.M)
 
 # Referenced in a base manifest but replaced by a patch before Flux substitutes, so it never
-# reaches envsubst: components/keda/prometheus-scaler sets `query: ${SCALER_QUERY}` and
-# components/keda/nfs-scaler patches the value away for every app that uses it.
-PATCHED_AWAY = {"SCALER_QUERY"}
+# reaches envsubst: components/keda/prometheus-scaler sets `query: ${SCALER_QUERY}` and `name: ${SCALER_SILENT}${APP}`, and
+# components/keda/nfs-scaler patches both values away for every app that uses it.
+PATCHED_AWAY = {"SCALER_QUERY", "SCALER_SILENT"}
 
 HELP = """
 Add the key to the secret store first, then add its name to scripts/cluster-secrets.keys
@@ -75,13 +75,17 @@ def fixture_keys(path: Path) -> set[str]:
 
 
 def walk(node):
-    """Yield (spec.path, spec.components, postBuild.substitute) for every Kustomization under node."""
+    """Yield (spec.path, spec.components, substitute names) for every Flux Kustomization.
+
+    Kustomizations without postBuild.substitute are yielded too (empty names): they still
+    consume the manifests they build, and for those every cluster-wide name must be a key.
+    """
     if isinstance(node, dict):
         spec = node.get("spec")
-        if isinstance(spec, dict):
+        if node.get("kind") == "Kustomization" and isinstance(spec, dict) and spec.get("path"):
             post = spec.get("postBuild")
-            if isinstance(post, dict) and isinstance(post.get("substitute"), dict):
-                yield spec.get("path"), spec.get("components"), post["substitute"]
+            sub = post.get("substitute") if isinstance(post, dict) else None
+            yield spec["path"], spec.get("components"), (sub if isinstance(sub, dict) else {})
         for value in node.values():
             yield from walk(value)
     elif isinstance(node, list):
@@ -96,6 +100,11 @@ def files():
 
 
 def reachable_dirs(base: Path, components=None) -> set[Path]:
+    """Directories and individual files built (see `built`); files are listed as themselves."""
+    return built(base, components)
+
+
+def built(base: Path, components=None) -> set[Path]:
     """Directories a Kustomization at `base` builds: base plus every directory its
     kustomization.yaml files pull in through `resources` and `components`, transitively."""
     seen: set[Path] = set()
@@ -120,15 +129,19 @@ def reachable_dirs(base: Path, components=None) -> set[Path]:
             for key in ("resources", "components"):
                 for entry in doc.get(key) or []:
                     target = (directory / str(entry)).resolve()
-                    todo.append(target if target.is_dir() else target.parent)
+                    if target.is_dir():
+                        todo.append(target)
+                    elif target.is_file():
+                        seen.add(target)
     return seen
 
 
-def local_scopes() -> list[tuple[set[Path], set[str]]]:
-    """(directories, names) for each Kustomization that sets names in postBuild.substitute.
+def consumers() -> list[tuple[set[Path], set[str]]]:
+    """(directories built, names set locally) for each Flux Kustomization.
 
-    A name is local only to the files that Kustomization builds (its spec.path and what that
-    pulls in); the same name used under another Kustomization is still a cluster-wide reference.
+    A name is local to a consumer only for the files it builds (its spec.path and what that
+    pulls in). A file built by several Kustomizations needs the cluster-wide key unless every
+    one of them sets the name itself.
     """
     scopes = []
     for file in files():
@@ -140,7 +153,7 @@ def local_scopes() -> list[tuple[set[Path], set[str]]]:
             continue
         for doc in docs:
             for path, components, mapping in walk(doc):
-                base = Path(str(path)).resolve() if path else file.parent.resolve()
+                base = Path(str(path)).resolve()
                 scopes.append((reachable_dirs(base, components), {str(k) for k in mapping}))
     return scopes
 
@@ -200,13 +213,14 @@ def main() -> int:
         print(f"{KEYS}: not a variable name: {', '.join(bad)}")
         return 1
     fixture = fixture_keys(WORKFLOW)
-    scopes = local_scopes()
+    scopes = consumers()
 
     def checked(name: str, file: Path) -> bool:
         if name in PATCHED_AWAY or not (name.startswith("SECRET_") or name in fixture):
             return False
         here = file.resolve()
-        return not any(name in names and here.parent in dirs for dirs, names in scopes)
+        mine = [names for dirs, names in scopes if here in dirs or here.parent in dirs]
+        return not mine or any(name not in names for names in mine)
 
     problems = []
     for name, where in sorted(references(checked).items()):
