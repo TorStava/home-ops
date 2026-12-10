@@ -63,9 +63,10 @@ Suspend first, so Flux does not put back what you delete or scale.
 ### Take one tool offline
 
 ```sh
-tool=mytool                                                 # the tool's name; for the landing page, tools-site
-flux suspend kustomization "tools-$tool" -n flux-system     # landing page: tools-site
-flux suspend helmrelease "$tool" -n tools                   # landing page: tools-site
+tool=mytool                                                 # the tool's name; for the landing page: tool=tools-site
+ks=tools-$tool                                              # the Kustomization; for the landing page: ks=tools-site
+flux suspend kustomization "$ks" -n flux-system
+flux suspend helmrelease "$tool" -n tools
 kubectl -n tools delete httproute "$tool"
 kubectl -n tools scale deployment "$tool" --replicas=0
 ```
@@ -130,16 +131,18 @@ that way. Two steps restore them:
 Resume first, because a suspended object ignores reconcile requests:
 
 ```sh
-tool=mytool                                                 # for the landing page: tools-site in all three places
-flux resume kustomization "tools-$tool" -n flux-system
+tool=mytool                                                 # for the landing page: tool=tools-site
+ks=tools-$tool                                              # for the landing page: ks=tools-site
+flux resume kustomization "$ks" -n flux-system
 flux resume helmrelease "$tool" -n tools
-flux reconcile kustomization "tools-$tool" -n flux-system --with-source
+flux reconcile kustomization "$ks" -n flux-system --with-source
 flux reconcile helmrelease "$tool" -n tools --force
 kubectl -n tools get httproute,deployment "$tool"           # route present, deployment 1/1
 ```
 
-For the whole zone, run the same for `tools-site` and for every tool in the list from "Take the whole zone offline"
-(`tools-platform` was never suspended). Then run "Verify" and compare with the "restored" rows.
+For the whole zone, run the block for the landing page (`tool=tools-site`, `ks=tools-site`) and for every tool in the
+list from "Take the whole zone offline" (`tool=<name>`, `ks=tools-<name>`; `tools-platform` was never suspended). Then
+run "Verify" and compare with the "restored" rows.
 
 If the Deployment still shows 0 replicas after the forced upgrade, the release was not upgraded: check
 `flux get helmrelease -n tools` for a failed or stalled release, run `flux reconcile helmrelease "$tool" -n tools --reset
