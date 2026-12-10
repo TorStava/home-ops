@@ -7,6 +7,7 @@ re-reads see what its commands did, and that log every call.
 
 import copy
 import fcntl
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -37,6 +38,14 @@ sys.path.insert(0, {here!r})
 import fake_flux_cluster
 fake_flux_cluster.main({tool!r})
 """
+
+
+def script_module():
+    """scripts/tools-takedown imported as a module (it has no .py suffix)."""
+    loader = importlib.machinery.SourceFileLoader("tools_takedown", str(SCRIPT))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
 
 
 # Objects, shaped like the API returns them
@@ -445,14 +454,15 @@ def test_names_follow_owner_labels(env):
 
 
 def test_fixture_names_match_repo_manifests():
+    """Row 6: the fixture's names are the repo's. The manifests are on main, so a missing one is a failure."""
     tools = Path(os.environ.get("TOOLS_TAKEDOWN_APPS") or REPO / "kubernetes" / "apps" / "tools")
-    if not (tools / "kustomization.yaml").exists():
-        pytest.skip("kubernetes/apps/tools/ is not in this checkout yet (re-lands with #1444)")
-    yaml = pytest.importorskip("yaml")
-    found, no_target = {}, {}
+    assert (tools / "kustomization.yaml").exists(), tools
+    import yaml
+    found, no_target, ks_docs = {}, {}, []
     for ks_file in tools.glob("*/ks.yaml"):
         for doc in yaml.safe_load_all(ks_file.read_text()):
             if doc and doc.get("kind") == "Kustomization":
+                ks_docs.append(doc)
                 hrs = []
                 for hr_file in (ks_file.parent / "app").glob("helmrelease.yaml"):
                     hrs += [d["metadata"]["name"] for d in yaml.safe_load_all(hr_file.read_text())
@@ -464,13 +474,17 @@ def test_fixture_names_match_repo_manifests():
                     assert target == "tools", ks_file
                     found[doc["metadata"]["name"]] = hrs
     # tools-edge (DNS record and certificate) is the one Kustomization without targetNamespace, with no HelmRelease.
-    assert no_target in ({}, {"tools-edge": []})
+    assert no_target == {"tools-edge": []}
     assert found.get("tools-platform") == []
     assert found.get("tools-site") == ["tools-site"]
     for ks, hrs in found.items():
         assert ks.startswith("tools-"), ks
         if ks not in ("tools-platform", "tools-site"):
             assert hrs == [ks.removeprefix("tools-")], ks
+    # The script's own reading of these Kustomizations leaves tools-edge and tools-platform out.
+    model = script_module().Model(ks_docs, [])
+    assert set(model.tools) == set(found) - {"tools-platform"}
+    assert "tools-edge" not in model.tools and "tools-platform" not in model.tools and not model.unmatched
 
 
 def test_zone_down_leaves_tools_edge_alone(env):
@@ -690,23 +704,118 @@ def test_down_after_interrupted_up(env):
 
 
 def test_down_after_interrupted_up_records_nothing_the_restore_created(env):
-    """Row 33: a route Helm recreated during an interrupted up is taken down, not recorded as prior state."""
+    """Row 33: a route Helm recreated during an interrupted up is taken down, not recorded as prior state. A
+    Deployment the same upgrade added is recorded with its live replicas: up only scales what is recorded, and a
+    later reconcile with no new chart is no Helm upgrade, so nothing else would bring it back."""
     def setup(c):
         add_tool(c, "routeless", route=False)
         c["upgrade"] = ["routeless"]
     env.edit(setup)
     env.run("down", "routeless", check=0)
     assert env.snap("tools-routeless")["complete"] is True
-    env.edit(lambda c: c["fail_once"].append("kubectl delete"))
+
+    def bump(c):  # a chart bump while dark adds a worker
+        c["charts"]["routeless"].append(workload_obj("routeless-worker", 2, hr="routeless"))
+        c["fail_once"].append("kubectl delete")
+    env.edit(bump)
     env.run("up", "routeless", check=1)
     assert env.obj("HTTPRoute", "routeless") is not None  # the reconcile's Helm upgrade recreated it
+    assert env.obj("Deployment", "routeless-worker")["spec"]["replicas"] == 2
+    env.edit(lambda c: c.__setitem__("upgrade", []))  # the upgrade has happened
     p = env.run("down", "routeless", check=0)
-    assert "recorded after suspension" not in p.stdout
+    assert "added to the snapshot with their live values: Deployment routeless-worker" in p.stdout
     assert "not recorded" in p.stdout and "HTTPRoute routeless" in p.stdout
     assert_dark(env, "routeless")
-    assert env.snap("tools-routeless")["routes"] == []
+    assert env.obj("Deployment", "routeless-worker")["spec"]["replicas"] == 0
+    s = env.snap("tools-routeless")
+    assert s["routes"] == []
+    assert {"kind": "Deployment", "name": "routeless-worker", "replicas": 2, "found": "after-suspend"} in s["workloads"]
     env.run("up", "routeless", check=0)
     assert env.tool_state("routeless") == {"ks": False, "hr": False, "replicas": 1, "running": 1, "route": False}
+    assert env.obj("Deployment", "routeless-worker")["spec"]["replicas"] == 2
+
+
+def test_workload_created_after_verified_dark_is_recorded_and_restored(env):
+    """Row 33, case C: a late reconcile adds a Deployment after the tool was verified dark; down again records it."""
+    env.run("down", "live", check=0)
+    env.edit(lambda c: c["objects"].append(workload_obj("live-worker", 2, hr="live")))
+    p = env.run("down", "live", check=0)
+    assert "added to the snapshot with their live values: Deployment live-worker" in p.stdout
+    assert_dark(env, "live")
+    assert env.obj("Deployment", "live-worker")["spec"]["replicas"] == 0
+    s = env.snap("tools-live")
+    assert {"kind": "Deployment", "name": "live-worker", "replicas": 2, "found": "after-suspend"} in s["workloads"]
+    env.run("up", "live", check=0)
+    assert env.obj("Deployment", "live-worker")["spec"]["replicas"] == 2
+
+
+def _suspend_recorded_first(env, hr):
+    """The log entry of `flux suspend helmrelease <hr>`, and the HelmRelease as the snapshot held it then."""
+    for e in env.writes():
+        if e["args"][:3] == ["suspend", "helmrelease", hr]:
+            snap = json.loads(e["snapshots"]["tools-live.json"])
+            return [h for h in snap["helmreleases"] if h["name"] == hr]
+    raise AssertionError(f"no suspend of {hr}")
+
+
+def test_helmrelease_created_by_an_interrupted_up_is_recorded_and_resumed(env):
+    """Row 33, case D: the up's Kustomization reconcile created a second HelmRelease; down records it live."""
+    env.run("down", "live", check=0)
+
+    def merge(c):
+        c["git"]["tools-live"]["objects"].append(hr_obj("live2", "tools-live"))
+        c["fail_once"].append("flux reconcile helmrelease live -n")
+    env.edit(merge)
+    env.run("up", "live", check=1)
+    env.edit(lambda c: c["objects"].append(workload_obj("live2", 1, hr="live2")))  # helm-controller installs it
+    env.clear_log()
+    env.run("down", "live", check=0)
+    assert _suspend_recorded_first(env, "live2") == [{"name": "live2", "suspended": False}]
+    assert env.obj("HelmRelease", "live2")["spec"]["suspend"] is True
+    assert env.obj("Deployment", "live2")["spec"]["replicas"] == 0
+    env.run("up", "live", check=0)
+    assert not env.obj("HelmRelease", "live2")["spec"].get("suspend")
+    assert env.obj("Deployment", "live2")["spec"]["replicas"] == 1
+    assert env.snapshot_files() == []
+
+
+def test_unrecorded_helmrelease_at_the_start_is_recorded_before_its_suspend(env):
+    """Case E: a resumed snapshot lacks a HelmRelease that exists when down starts: it is recorded as it is live,
+    not with the suspend this run is about to set."""
+    env.edit(lambda c: c["fail_once"].append("flux suspend kustomization"))
+    env.run("down", "live", check=1)
+    assert env.snap("tools-live")["complete"] is False
+
+    def new_hr(c):
+        c["objects"] += [hr_obj("live2", "tools-live"), workload_obj("live2", 1, hr="live2")]
+        c["git"]["tools-live"]["objects"].append(hr_obj("live2", "tools-live"))
+    env.edit(new_hr)
+    env.clear_log()
+    env.run("down", "live", check=0)
+    assert _suspend_recorded_first(env, "live2") == [{"name": "live2", "suspended": False}]
+    env.run("up", "live", check=0)
+    assert not env.obj("HelmRelease", "live2")["spec"].get("suspend")
+    assert env.obj("Deployment", "live2")["spec"]["replicas"] == 1
+
+
+def test_helmrelease_appearing_after_the_snapshot_is_complete_is_recorded_and_suspended(env):
+    """Rows 9 and 33: a HelmRelease that a reconcile in flight creates during a later down is recorded with its live
+    suspend, then suspended, and its workload scaled to 0; up resumes it."""
+    env.run("down", "live", check=0)
+    assert env.snap("tools-live")["complete"] is True
+    def merged(c):  # a merge adds live2; the reconcile already running creates it as down starts
+        c["git"]["tools-live"]["objects"].append(hr_obj("live2", "tools-live"))
+        c["triggers"].append({"on": "flux suspend kustomization tools-live", "reads": 0,
+                              "creates": [hr_obj("live2", "tools-live"), workload_obj("live2", 1, hr="live2")]})
+    env.edit(merged)
+    env.clear_log()
+    env.run("down", "live", check=0)
+    assert _suspend_recorded_first(env, "live2") == [{"name": "live2", "suspended": False}]
+    assert env.obj("HelmRelease", "live2")["spec"]["suspend"] is True
+    assert env.obj("Deployment", "live2")["spec"]["replicas"] == 0
+    env.run("up", "live", check=0)
+    assert not env.obj("HelmRelease", "live2")["spec"].get("suspend")
+    assert env.obj("Deployment", "live2")["spec"]["replicas"] == 1
 
 
 def test_snapshot_complete_only_once_dark_or_up_started(env):
@@ -764,6 +873,8 @@ def test_zone_down_rerun_resumes_recorded_and_refuses_only_new_tool(env):
     env.edit(setup)
     p = env.run("down", "--zone", check=1)
     assert "tools-newtool" in p.stderr and "stray" in p.stderr and RUNBOOK in p.stderr
+    assert "scaled to 0 (not recorded: up will not restore them)" in p.stderr
+    assert env.obj("Deployment", "stray")["spec"]["replicas"] == 0
     for tool in BASE_TOOLS:
         assert_dark(env, tool)
     assert env.tool_state("newtool") == {"ks": False, "hr": False, "replicas": 1, "running": 1, "route": True}
