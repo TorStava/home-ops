@@ -34,6 +34,8 @@ spec:
         - matchName: ${RUNNERS_GITHUB_DOMAIN}
         - matchPattern: "*.${RUNNERS_GITHUB_DOMAIN}"
         - matchPattern: "*.${RUNNERS_GITHUB_CONTENT_DOMAIN}"
+        - matchName: ${RUNNERS_ACTIONS_SERVICE_DOMAIN}
+        - matchPattern: "*.${RUNNERS_ACTIONS_SERVICE_DOMAIN}"
         - matchPattern: "*.${RUNNERS_ACTIONS_BLOB_DOMAIN}"
         - matchName: ${RUNNERS_GHCR_DOMAIN}
         - matchPattern: "*.${RUNNERS_GHCR_DOMAIN}"

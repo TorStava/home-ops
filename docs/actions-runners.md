@@ -24,7 +24,7 @@ The `actions-runners` namespace runs [Actions Runner Controller](https://github.
   limits 40Gi. A runner pod requests 1 CPU, 2Gi memory and 2Gi ephemeral storage, with limits 3 CPU, 7Gi and 9Gi. The
   controller and listener count against the same quota.
 - Egress of runner pods (label `app.kubernetes.io/component: runner`) is denied except DNS and HTTPS to the names in
-  `platform/app/network.yaml`: GitHub, GitHub's content and Actions blob storage, GHCR, npm, PyPI, Packagist, Docker Hub and Quay.
+  `platform/app/network.yaml`: GitHub, GitHub's content, the Actions service host (a separate variable: Cilium's `*` does not cross dots, so the content rule does not cover it) and Actions blob storage, GHCR, npm, PyPI, Packagist, Docker Hub and Quay.
   The names come from `RUNNERS_*` Flux variables in `cluster-secrets`. Cilium learns addresses from DNS, so this is a
   strong filter, not a complete exfiltration boundary. A job that fails to reach a host needs that host added to the
   list: add a variable, never a literal name.
@@ -43,7 +43,7 @@ the secret refreshes within minutes (restart the listener pod if registration fa
 ## Variables
 
 All live in the store's cluster secret item and are listed in `scripts/cluster-secrets.keys`:
-`RUNNERS_GITHUB_DOMAIN`, `RUNNERS_GITHUB_CONTENT_DOMAIN`, `RUNNERS_ACTIONS_BLOB_DOMAIN`, `RUNNERS_GHCR_DOMAIN`,
+`RUNNERS_GITHUB_DOMAIN`, `RUNNERS_GITHUB_CONTENT_DOMAIN`, `RUNNERS_ACTIONS_SERVICE_DOMAIN`, `RUNNERS_ACTIONS_BLOB_DOMAIN`, `RUNNERS_GHCR_DOMAIN`,
 `RUNNERS_NPM_DOMAIN`, `RUNNERS_PYPI_DOMAIN`, `RUNNERS_PYPI_FILES_DOMAIN`, `RUNNERS_PACKAGIST_DOMAIN`,
 `RUNNERS_DOCKER_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN`, `RUNNERS_QUAY_DOMAIN` (service root hostnames, no wildcard; the policy
 adds the subdomain patterns), `RUNNERS_APP_SECRET_ITEM`, and `RUNNERS_REPO_<n>_URL` (the repository URL a scale set
