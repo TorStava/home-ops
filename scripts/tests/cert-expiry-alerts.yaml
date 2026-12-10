@@ -1,0 +1,51 @@
+# promtool fixtures; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # Expires 14 days after the epoch: warning window (7-21 days left) from the start.
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-cert-expiry",gateway="warn"}'
+        values: '1209600x30'
+      # 3 days left: critical.
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-cert-expiry",gateway="crit"}'
+        values: '259200x30'
+      # 60 days left: healthy.
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-cert-expiry",gateway="fine"}'
+        values: '5184000x30'
+      # Probe failing for the whole window / healthy.
+      - series: 'probe_success{job="blackbox-cert-expiry",gateway="broken"}'
+        values: '0x30'
+      - series: 'probe_success{job="blackbox-cert-expiry",gateway="fine"}'
+        values: '1x30'
+      # Another job's probe failing is not ours.
+      - series: 'probe_success{job="blackbox-other",gateway="other"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: GatewayCertExpiringSoon
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: GatewayCertExpiringSoon
+        exp_alerts:
+          - exp_labels: {severity: warning, job: blackbox-cert-expiry, gateway: warn}
+            exp_annotations:
+              summary: The certificate on the warn gateway expires in 13d 23h 45m 0s
+      - eval_time: 15m
+        alertname: GatewayCertExpiryCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, job: blackbox-cert-expiry, gateway: crit}
+            exp_annotations:
+              summary: The certificate on the crit gateway expires in 2d 23h 45m 0s
+      - eval_time: 5m
+        alertname: GatewayCertExpiryCritical
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: GatewayCertProbeFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: GatewayCertProbeFailing
+        exp_alerts:
+          - exp_labels: {severity: critical, job: blackbox-cert-expiry, gateway: broken}
+            exp_annotations:
+              summary: The certificate probe of the broken gateway has failed for 10 minutes

@@ -14,6 +14,8 @@ spec:
       namespace: openebs-system
     - name: volsync
       namespace: volsync-system
+    - name: keda
+      namespace: observability
   components:
     - ../../../../components/gatus/guarded
     - ../../../../components/gatus/internal

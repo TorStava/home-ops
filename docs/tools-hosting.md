@@ -45,32 +45,45 @@ for a hostname in the zone, to a Service in `tools`. Admission refuses anything 
 ## Takedown (abuse, a leaked secret, a broken or harmful tool)
 
 Act first, tidy later. Tools are static nginx pages with no data, so taking one offline loses nothing and bringing it
-back is safe. This is a manual runbook: there is no script (see #1428). Each tool has its own Kustomization
-(`tools-<tool>`, in `flux-system`), HelmRelease, Deployment and HTTPRoute, all named after the tool, in the `tools`
-namespace. Keep `tools-platform` as it is: it holds the NetworkPolicies and admission rules.
+back is safe. This is a manual runbook: there is no script (see #1428).
+
+Names, all in the `tools` namespace unless noted:
+
+| What | A tool | The landing page |
+| --- | --- | --- |
+| Kustomization (`flux-system`) | `tools-<tool>` | `tools-site` |
+| HelmRelease | `<tool>` | `tools-site` |
+| Deployment, Service, HTTPRoute | `<tool>` | `tools-site` |
+
+`tools-platform` holds the NetworkPolicies and admission rules. It is not a tool and has no HelmRelease: never suspend
+it, and leave it out of every list below.
+
+Suspend first, so Flux does not put back what you delete or scale.
 
 ### Take one tool offline
 
 ```sh
-flux suspend kustomization tools-<tool> -n flux-system
-flux suspend helmrelease <tool> -n tools
-kubectl -n tools delete httproute <tool>
-kubectl -n tools scale deployment <tool> --replicas=0
+tool=mytool                                                 # the tool's name; for the landing page, tools-site
+flux suspend kustomization "tools-$tool" -n flux-system     # landing page: tools-site
+flux suspend helmrelease "$tool" -n tools                   # landing page: tools-site
+kubectl -n tools delete httproute "$tool"
+kubectl -n tools scale deployment "$tool" --replicas=0
 ```
-
-Suspend first, so Flux does not put back what you delete or scale.
 
 ### Take the whole zone offline
 
-Do the same for every tool, and for the landing page (`tools-site`, `site`). Suspending `tools-site` alone leaves
-every tool subdomain serving.
+Every tool and the landing page. Suspending `tools-site` alone leaves every tool subdomain serving.
 
 ```sh
-flux get kustomization -n flux-system | grep '^tools-'     # the list of tools
-for t in site <tool> <tool>; do                             # every name from that list, without the tools- prefix
+tools=$(flux get kustomization -n flux-system --no-header | awk '{print $1}' \
+  | grep '^tools-' | grep -vx -e tools-platform -e tools-site | sed 's/^tools-//')
+echo $tools                                                 # check the list: your tools, no platform, no site
+for t in $tools; do
   flux suspend kustomization "tools-$t" -n flux-system
   flux suspend helmrelease "$t" -n tools
 done
+flux suspend kustomization tools-site -n flux-system
+flux suspend helmrelease tools-site -n tools
 kubectl -n tools delete httproute --all
 kubectl -n tools scale deployment --all --replicas=0
 ```
@@ -78,35 +91,59 @@ kubectl -n tools scale deployment --all --replicas=0
 A tool merged while the zone is dark would start serving: hold merges to `kubernetes/apps/tools/` until you bring the
 zone back.
 
-### Verify it is unreachable
+### Verify
 
-Set `domain` to the real tools domain (`example.com` is a placeholder) and `tool` to one of your tools.
+Set `domain` to the real tools domain (`example.com` is a placeholder) and `tool` to a tool. Compare with the row that
+matches what you did.
 
 ```sh
-kubectl -n tools get httproute                              # No resources found
-kubectl -n tools get pods                                   # none Running
-flux get kustomization -n flux-system | grep '^tools-'      # SUSPENDED True
-flux get helmrelease -n tools                               # SUSPENDED True
-domain=example.com; tool=mytool
-curl -sS -o /dev/null -w '%{http_code}\n' "https://$domain/"
-curl -sS -o /dev/null -w '%{http_code}\n' "https://$tool.$domain/"
+domain=example.com; tool=mytool; other=othertool           # other: a tool you did not take down
+kubectl -n tools get httproute,pods
+flux get kustomization -n flux-system | grep '^tools-'
+flux get helmrelease -n tools
+for h in "$domain" "$tool.$domain" "$other.$domain"; do
+  curl -sS -o /dev/null -w "$h %{http_code}\n" "https://$h/"
+done
 ```
 
-A 404 or a connection error is right; a 200 is not.
+| State | Routes and pods | Kustomizations and HelmReleases | `https://$domain/` | `https://$tool.$domain/` | `https://$other.$domain/` |
+| --- | --- | --- | --- | --- | --- |
+| One tool down | The tool's route and pod are gone; every other route and pod is still there, Running | The tool's two are `SUSPENDED True`; all others and `tools-platform` are `False` | 200 | 404 or connection error | 200 |
+| Whole zone down | `No resources found` for routes; no pod Running | Every `tools-*` Kustomization except `tools-platform` is `True`; every HelmRelease is `True`; `tools-platform` is `False` | 404 or connection error | 404 or connection error | 404 or connection error |
+| One tool restored | The route is back and the pod is `1/1 Running` | The tool's two are `SUSPENDED False`, Ready `True` | 200 | 200 | 200 |
+| Whole zone restored | Every route is back; every pod is `1/1 Running`, including `tools-site` | All `SUSPENDED False`, Ready `True` | 200 | 200 | 200 |
+
+For a single tool the `$domain` and `$other` columns are the check that you did not take down more than you meant to.
+A 200 where the table says 404 means a route or pod survived: look for a Kustomization you did not suspend.
 
 ### Bring it back
 
-After the incident is closed, resume in this order, so the route and the replica count come from git again:
+The HelmReleases here set no `driftDetection`, so Helm does not correct live drift by itself. Resuming alone changes
+nothing: a release with no new chart or values does not run an upgrade, and a deleted route or a scaled Deployment stays
+that way. Two steps restore them:
+
+1. `flux reconcile kustomization ... --with-source` re-applies the HelmRelease from git.
+2. `flux reconcile helmrelease ... --force` makes helm-controller run one Helm upgrade even though nothing changed.
+   Helm renders the chart and recreates a resource it finds missing (the HTTPRoute), and its three-way merge puts back
+   `replicas: 1` on the Deployment, which the chart sets explicitly.
+
+Resume first, because a suspended object ignores reconcile requests:
 
 ```sh
-flux resume kustomization tools-<tool> -n flux-system
-flux resume helmrelease <tool> -n tools
-flux reconcile kustomization tools-<tool> -n flux-system --with-source
-flux reconcile helmrelease <tool> -n tools
-kubectl -n tools get httproute,pods                         # the route is back, the pod Running
+tool=mytool                                                 # for the landing page: tools-site in all three places
+flux resume kustomization "tools-$tool" -n flux-system
+flux resume helmrelease "$tool" -n tools
+flux reconcile kustomization "tools-$tool" -n flux-system --with-source
+flux reconcile helmrelease "$tool" -n tools --force
+kubectl -n tools get httproute,deployment "$tool"           # route present, deployment 1/1
 ```
 
-For the whole zone, repeat for every tool and for `site`. Then run the verify checks again and expect 200.
+For the whole zone, run the same for `tools-site` and for every tool in the list from "Take the whole zone offline"
+(`tools-platform` was never suspended). Then run "Verify" and compare with the "restored" rows.
+
+If the Deployment still shows 0 replicas after the forced upgrade, the release was not upgraded: check
+`flux get helmrelease -n tools` for a failed or stalled release, run `flux reconcile helmrelease "$tool" -n tools --reset
+--force`, and as a last step `kubectl -n tools scale deployment "$tool" --replicas=1` (the chart's value).
 
 ### Make it permanent, and after an exposure
 

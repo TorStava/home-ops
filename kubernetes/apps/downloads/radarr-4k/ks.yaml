@@ -19,6 +19,8 @@ spec:
       namespace: observability
     - name: openebs
       namespace: openebs-system
+    - name: volsync
+      namespace: volsync-system
   interval: 1h
   path: ./kubernetes/apps/downloads/radarr-4k/app
   postBuild:
