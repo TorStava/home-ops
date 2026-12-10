@@ -24,6 +24,7 @@ spec:
           app:
             image:
               repository: ghcr.io/haraldkoch/excalidraw
+              # Upstream publishes only the latest tag.
               tag: latest@sha256:b5598b06805ed9de42366c5306f19a88874cbf8b0d4966f64275cd2c71ef094a
     service:
       app:
