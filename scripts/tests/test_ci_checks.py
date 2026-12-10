@@ -265,3 +265,139 @@ def test_markdown_doc_missing_from_index(tmp_path):
     assert "docs/b.md: not listed in docs/README.md" in result.stdout
     assert "docs/adr/0002-y.md: not listed in docs/README.md" in result.stdout
     assert "docs/a.md" not in result.stdout
+
+
+WORKFLOW_FIXTURE = """steps:
+  - run: |
+      cat <<'EOF' > fixture.yaml
+      stringData:
+        NAS_IP: "192.0.2.1"
+        SECRET_DOMAIN: "example.com"
+        SCALER_NAME: "cpu"
+      EOF
+"""
+KS_SUBSTITUTE = """kind: Kustomization
+spec:
+  path: ./kubernetes
+  postBuild:
+    substitute:
+      SCALER_NAME: demo
+"""
+
+
+def secret_keys(root, manifests, keys="NAS_IP\nSECRET_DOMAIN  # comment\n"):
+    write(root, ".github/workflows/flux-local.yaml", WORKFLOW_FIXTURE)
+    write(root, "scripts/cluster-secrets.keys", keys)
+    for name, text in manifests.items():
+        write(root, f"kubernetes/{name}", text)
+    return run_check(root, "check-cluster-secret-keys.py")
+
+
+def test_secret_keys_all_listed(tmp_path):
+    result = secret_keys(tmp_path, {"a.yaml": "x: ${SECRET_DOMAIN} ${NAS_IP} ${APP}\n"})
+    assert result.returncode == 0, result.stdout
+    assert "ok:" in result.stdout
+
+
+def test_secret_keys_unknown_secret_names_key_and_fix(tmp_path):
+    result = secret_keys(tmp_path, {"app/a.yaml": "x: ${SECRET_DOMAIN_TOOLS}\n"})
+    assert result.returncode == 1
+    assert "SECRET_DOMAIN_TOOLS" in result.stdout
+    assert "app/a.yaml" in result.stdout
+    assert "secret store first" in result.stdout
+
+
+def test_secret_keys_unknown_fixture_variable(tmp_path):
+    result = secret_keys(tmp_path, {"a.yaml": "x: ${SCALER_NAME}\n"})
+    assert result.returncode == 1
+    assert "SCALER_NAME" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x: $${SECRET_NOPE}\n",
+        "x: ${SECRET_NOPE:-fallback}\n",
+        "x: ${SECRET_NOPE:=fallback}\n",
+        "x: ${NOT_CLUSTER_WIDE}\n",
+    ],
+)
+def test_secret_keys_ignored_references(tmp_path, text):
+    result = secret_keys(tmp_path, {"a.yaml": text})
+    assert result.returncode == 0, result.stdout
+
+
+def test_secret_keys_default_does_not_hide_prefix_match(tmp_path):
+    result = secret_keys(tmp_path, {"a.yaml": "x: ${SECRET_DOMAIN:=test}\n"}, keys="NAS_IP\n")
+    assert result.returncode == 0, result.stdout
+
+
+def test_secret_keys_per_kustomization_substitute(tmp_path):
+    result = secret_keys(tmp_path, {"a.yaml": "x: ${SCALER_NAME}\n", "ks.yaml": KS_SUBSTITUTE})
+    assert result.returncode == 0, result.stdout
+
+
+def test_secret_keys_substitute_is_scoped_to_its_kustomization(tmp_path):
+    ks = """kind: Kustomization
+spec:
+  path: ./kubernetes/one
+  postBuild:
+    substitute:
+      SECRET_NEW: demo
+"""
+    result = secret_keys(
+        tmp_path,
+        {"ks.yaml": ks, "one/a.yaml": "x: ${SECRET_NEW}\n", "two/b.yaml": "x: ${SECRET_NEW}\n"},
+    )
+    assert result.returncode == 1, result.stdout
+    assert "SECRET_NEW" in result.stdout
+    assert "two/b.yaml" in result.stdout
+    assert "one/a.yaml" not in result.stdout
+
+
+def test_secret_keys_shared_resource_needs_key_for_every_consumer(tmp_path):
+    def ks(name, with_value):
+        sub = "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n" if with_value else ""
+        return f"kind: Kustomization\nmetadata:\n  name: {name}\nspec:\n  path: ./kubernetes/{name}\n  components:\n    - ../shared\n{sub}"
+
+    result = secret_keys(
+        tmp_path,
+        {
+            "ks-a.yaml": ks("a", True),
+            "ks-b.yaml": ks("b", False),
+            "a/kustomization.yaml": "kind: Kustomization\n",
+            "b/kustomization.yaml": "kind: Kustomization\n",
+            "shared/x.yaml": "x: ${SECRET_NEW}\n",
+        },
+    )
+    assert result.returncode == 1, result.stdout
+    assert "SECRET_NEW" in result.stdout
+
+
+def test_secret_keys_shared_resource_ok_when_every_consumer_sets_it(tmp_path):
+    def ks(name):
+        return (f"kind: Kustomization\nspec:\n  path: ./kubernetes/{name}\n  components:\n    - ../shared\n"
+                "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n")
+
+    result = secret_keys(
+        tmp_path,
+        {"ks-a.yaml": ks("a"), "ks-b.yaml": ks("b"), "a/k.yaml": "x: 1\n", "b/k.yaml": "x: 1\n",
+         "shared/x.yaml": "x: ${SECRET_NEW}\n"},
+    )
+    assert result.returncode == 0, result.stdout
+
+
+def test_secret_keys_substitution_disabled_generator_file(tmp_path):
+    kustomization = """generatorOptions:
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+configMapGenerator:
+  - name: cfg
+    files:
+      - config.yaml=./resources/config.yaml
+"""
+    result = secret_keys(
+        tmp_path,
+        {"app/kustomization.yaml": kustomization, "app/resources/config.yaml": "p: ${SECRET_NOPE}\n"},
+    )
+    assert result.returncode == 0, result.stdout

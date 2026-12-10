@@ -1,0 +1,56 @@
+# Cluster secret keys check
+
+Flux substitutes `${VAR}` in every Kustomization from the `cluster-secrets` Secret, filled by an
+ExternalSecret from the secret store. The substitution is strict: a variable the Secret lacks
+fails the post-build step of every Kustomization that uses it. flux-local cannot catch this,
+because its CI fixture (in `.github/workflows/flux-local.yaml`) supplies a placeholder for each
+variable. Two incidents (#1387, #1389) merged a new `SECRET_DOMAIN_*` before the key existed in
+the store and were reverted.
+
+`scripts/check-cluster-secret-keys.py` closes that gap. It runs in the `Cluster Secret Keys`
+workflow for PRs that touch `kubernetes/`, the script, the list or the flux-local workflow.
+
+## What it checks
+
+It collects every `${VAR}` under `kubernetes/` where `VAR` starts with `SECRET_` or is a key the
+flux-local fixture supplies, and compares the names with `scripts/cluster-secrets.keys`: the
+names (never values) of the keys in the live Secret. An unknown name fails the check, with the
+files that use it.
+
+It ignores:
+
+- `$${VAR}`, the escaped form that Flux leaves as a literal `${VAR}`;
+- `${VAR:-default}`, `${VAR:=default}` and `${VAR-default}`, which cannot fail when unset;
+- names set per Kustomization in `postBuild.substitute`;
+- files a `configMapGenerator` marks with `kustomize.toolkit.fluxcd.io/substitute: disabled`.
+
+Variables from a `substituteFrom` ConfigMap are only checked if they start with `SECRET_` or
+appear in the fixture, so give them other names.
+
+## Adding a key
+
+1. Add the key to the secret store and wait for the ExternalSecret to sync it. Confirm it is in
+   the Secret: `kubectl -n flux-system get secret cluster-secrets -o json | jq '.data|keys'`.
+   Never print values.
+2. Add the name to `scripts/cluster-secrets.keys` in the same PR as the manifest that uses it.
+3. If the flux-local fixture needs a placeholder for it, add one in both places in
+   `.github/workflows/flux-local.yaml`.
+4. Put the store step in the PR body. Do not merge until the key is live in the Secret.
+
+## Refreshing the list
+
+```sh
+kubectl -n flux-system get secret cluster-secrets -o json | jq -r '.data|keys[]'
+```
+
+The list drifts from the store only when someone changes the store by hand. A key in the list
+that is not in the store defeats the check for that name, so remove it again.
+
+## Run it
+
+```sh
+pip install pyyaml
+python3 scripts/check-cluster-secret-keys.py
+```
+
+Tests: `python3 -m pytest -q scripts/tests` (see [CI check script tests](ci-check-tests.md)).
