@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""CI check: validate flux-local's rendered manifests against Kubernetes and CRD schemas.
+
+Flux Local checks that everything renders; it does not check CRD field types. This runs
+kubeconform over the full render (every Kustomization and HelmRelease) with the Datree CRD
+catalog, so a wrong type or an unknown field in a CNPG, KEDA, VolSync or Gateway API
+object fails the PR.
+
+Two subcommands:
+
+  fixture             Write the CI-only `cluster-secrets` fixture (one source: the heredoc
+                      in .github/workflows/flux-local.yaml) into kubernetes/components/common
+                      and list it in that component. Only for an ephemeral CI checkout.
+  check RENDERED      Fill flux-local's `..PLACEHOLDER_<KEY>..` markers with the fixture
+                      values, run kubeconform, and compare failures with
+                      scripts/kubeconform.allowlist.
+
+Allow-list line: `<Kind> <name-glob> <json-pointer-prefix>  # <reason>`. A reason is
+required. A failure is allowed only when every leaf error of the resource sits under a listed
+pointer. A listed entry that no longer matches anything fails the check: remove the stale line.
+
+Exit status 1 with one line per problem, 0 when everything passes.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+FIXTURE = Path("kubernetes/components/common/ci-fixture-secret.yaml")
+COMPONENT = Path("kubernetes/components/common/kustomization.yaml")
+WORKFLOW = Path(".github/workflows/flux-local.yaml")
+ALLOWLIST = Path("scripts/kubeconform.allowlist")
+# Pinned commit of datreeio/CRDs-catalog, so a catalog change cannot break CI unreviewed.
+CATALOG = (
+    "https://raw.githubusercontent.com/datreeio/CRDs-catalog/"
+    "e77573f8bd91a04b640a8547b5815a326a1de875/"
+    "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+)
+PLACEHOLDER = re.compile(r"\.\.PLACEHOLDER_([A-Z0-9_]+)\.\.")
+LEAF_ERROR = re.compile(r"at '([^']*)': (?!validation failed)")
+
+
+def fixture_text() -> str:
+    """The cluster-secrets fixture, read from the first heredoc in the Flux Local workflow."""
+    lines = WORKFLOW.read_text().splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if "cat <<'EOF'" in line and FIXTURE.name in line),
+        None,
+    )
+    if start is None:
+        sys.exit(f"{WORKFLOW}: fixture heredoc not found; update scripts/check-kubeconform.py")
+    body = []
+    for line in lines[start + 1 :]:
+        if line.strip() == "EOF":
+            break
+        body.append(line)
+    indent = len(body[0]) - len(body[0].lstrip())
+    return "\n".join(line[indent:] for line in body) + "\n"
+
+
+def cmd_fixture() -> int:
+    FIXTURE.write_text(fixture_text())
+    data = yaml.safe_load(COMPONENT.read_text())
+    resources = data.setdefault("resources", [])
+    if f"./{FIXTURE.name}" not in resources:
+        resources.append(f"./{FIXTURE.name}")
+    COMPONENT.write_text(yaml.safe_dump(data, sort_keys=False))
+    return 0
+
+
+def load_allowlist() -> list[dict]:
+    entries = []
+    for number, raw in enumerate(ALLOWLIST.read_text().splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        spec, _, reason = line.partition("#")
+        parts = spec.split()
+        if len(parts) != 3 or not reason.strip():
+            sys.exit(f"{ALLOWLIST}:{number}: want `<Kind> <name-glob> <pointer>  # <reason>`")
+        entries.append(
+            {"kind": parts[0], "name": parts[1], "pointer": parts[2], "line": number, "used": False}
+        )
+    return entries
+
+
+def covered(entries: list[dict], kind: str, name: str, pointer: str) -> bool:
+    for entry in entries:
+        if (
+            entry["kind"] == kind
+            and fnmatch.fnmatchcase(name, entry["name"])
+            and (pointer == entry["pointer"] or pointer.startswith(entry["pointer"] + "/"))
+        ):
+            entry["used"] = True
+            return True
+    return False
+
+
+def cmd_check(rendered: Path) -> int:
+    values = yaml.safe_load(FIXTURE.read_text())["stringData"]
+    text = PLACEHOLDER.sub(lambda m: str(values.get(m.group(1), m.group(0))), rendered.read_text())
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "rendered.yaml"
+        source.write_text(text)
+        result = subprocess.run(
+            [
+                "kubeconform", "-strict", "-ignore-missing-schemas", "-skip", "Secret",
+                "-summary", "-output", "json", "-schema-location", "default", "-schema-location", CATALOG,
+                str(source),
+            ],
+            capture_output=True,
+            text=True,
+        )
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        print(f"kubeconform failed to run:\n{result.stdout}{result.stderr}")
+        return 1
+
+    entries = load_allowlist()
+    problems = []
+    allowed = 0
+    for res in report.get("resources", []):
+        status, kind, name, msg = res["status"], res["kind"], res["name"], res.get("msg", "")
+        if status in ("statusValid", "statusSkipped"):
+            continue
+        # flux-local emits comment-only documents between the objects of some charts.
+        if status == "statusError" and msg == "error while parsing: missing 'kind' key":
+            continue
+        pointers = LEAF_ERROR.findall(msg) if status == "statusInvalid" else []
+        if pointers and all(covered(entries, kind, name, p) for p in pointers):
+            allowed += 1
+            continue
+        problems.append(f"{kind}/{name}: {msg}")
+    problems += [
+        f"{ALLOWLIST}:{e['line']}: stale entry, matches nothing: {e['kind']} {e['name']} {e['pointer']}"
+        for e in entries
+        if not e["used"]
+    ]
+    summary = report.get("summary", {})
+    print(f"kubeconform: {summary.get('valid', 0)} valid, {allowed} allow-listed, {len(problems)} problems")
+    for problem in problems:
+        print(f"::error::{problem}")
+    return 1 if problems else 0
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["fixture"] and len(argv) == 1:
+        return cmd_fixture()
+    if argv[:1] == ["check"] and len(argv) == 2:
+        return cmd_check(Path(argv[1]))
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

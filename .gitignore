@@ -41,3 +41,4 @@ secret.yaml
 !/docs/storage-inventory.md
 !/docs/security-context-audit.md
 !/docs/apps.md
+!/docs/kubeconform.md

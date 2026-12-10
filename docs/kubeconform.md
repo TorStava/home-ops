@@ -1,0 +1,73 @@
+# Kubeconform schema check
+
+Flux Local proves every Kustomization and HelmRelease renders, but not that the objects have valid
+field types. The Kubeconform workflow renders the whole cluster the same way and validates it with
+[kubeconform](https://github.com/yannh/kubeconform): the Kubernetes schemas plus the
+[Datree CRD catalog](https://github.com/datreeio/CRDs-catalog) for CNPG, KEDA, VolSync, Gateway API,
+Dragonfly and the rest. A wrong type (`'100'` where a string is needed, a number where KEDA wants a
+string) or an unknown field fails the PR. The job fails on any unlisted failure; making it a required check in branch protection is a repository setting.
+
+## How it runs
+
+The workflow (`.github/workflows/kubeconform.yaml`) runs on pull requests that touch `kubernetes/**`,
+the check script, its allow-list or the two workflows it reads. Docs-only PRs skip it. A new push
+cancels the run in progress; the job times out after 20 minutes.
+
+1. `python3 scripts/check-kubeconform.py fixture` writes the CI-only `cluster-secrets` fixture. The
+   values come from the heredoc in `.github/workflows/flux-local.yaml`, so there is one copy.
+2. `flux-local build all` renders every Kustomization and HelmRelease. flux-local replaces each
+   secret value with a `..PLACEHOLDER_<KEY>..` marker.
+3. `python3 scripts/check-kubeconform.py check rendered.yaml` swaps each marker for its fixture value
+   (so a host name is a host name, a port a number), runs kubeconform with `-strict`, and compares the
+   failures with `scripts/kubeconform.allowlist`.
+
+The catalog URL is pinned to a commit of the Datree repo, and kubeconform to a release with a checksum.
+Update both on purpose (a catalog bump can surface new failures). Kinds with no schema in either
+source are skipped (`-ignore-missing-schemas`), and `Secret` is skipped.
+
+## Run it locally
+
+Needs Docker, `kubeconform` and PyYAML. Work in a scratch copy of the checkout, because the fixture
+edits `kubernetes/components/common/` (never commit that):
+
+```sh
+cp -r . /tmp/kc && cd /tmp/kc
+python3 scripts/check-kubeconform.py fixture
+docker run --rm --user "$(id -u)" -e HOME=/tmp -e GIT_CONFIG_COUNT=1 \
+  -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/w -v "$PWD":/w -w /w \
+  ghcr.io/allenporter/flux-local:v8.4.0 build all /w/kubernetes/flux/cluster --enable-helm \
+  --output-file /w/rendered.yaml
+python3 scripts/check-kubeconform.py check rendered.yaml
+```
+
+The copy needs a real `.git` directory (flux-local calls `git rev-parse`); in a worktree, replace the
+`.git` file with `git init` and a commit.
+
+## The allow-list
+
+`scripts/kubeconform.allowlist` has one line per failure that is not a defect, each with a reason:
+`<Kind> <name-glob> <json-pointer-prefix>  # <reason>`. A resource is allowed only when every error
+sits under a listed pointer, so a new kind of error on the same object still fails. A line that no
+longer matches anything fails the check; delete it. To allow a new failure, first decide whether it is
+real: fix it if so, and list it only when the render, not the manifest, is wrong.
+
+Two groups are render artifacts, not defects:
+
+- flux-local drops the quotes around a substituted value (`'${SCALER_THRESHOLD}'` renders as a number),
+  and does not expand `${VAR/./-}`. Flux keeps the quotes, so the live object is valid. This is the
+  same limit `.claude/rules/cluster.md` describes for `kubectl apply --dry-run=server`.
+- The fixture leaves `CNPG_DISABLED_SERVICES` empty, where the live value is a list.
+
+## Known real findings, not fixed here
+
+The check found real manifest mistakes that the cluster has lived with. Fixing them changes runtime
+behaviour, so each needs a live check and its own change:
+
+- `fsGroup` / `fsGroupChangePolicy` in a *container* `securityContext` (tdarr, tdarr-node, calibre,
+  bambu-studio, pgadmin's init container, pihole). Kubernetes ignores them there. Moving them to the
+  pod makes the kubelet chown the volumes.
+- `readOnlyRootFileSystem` (capital S) in dnscrypt-proxy and pihole is a typo for
+  `readOnlyRootFilesystem`, so the hardening is not applied. Correcting it turns read-only on; run the
+  image read-only first (see `.claude/rules/cluster.md`), and dnscrypt-proxy is on the DNS path.
+
+Remove the allow-list lines as each is fixed.
