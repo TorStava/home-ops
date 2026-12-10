@@ -12,3 +12,4 @@ resources:
   - ./platform/ks.yaml
   - ./edge/ks.yaml
   - ./site/ks.yaml
+  - ./tekstrens/ks.yaml

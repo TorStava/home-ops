@@ -8,9 +8,13 @@
 # description: one line, plain text
 # icon:        one emoji or a short symbol shown on the card
 #
-# No entries yet. The first one is the tekstrens pilot, which waits for its repo image:
-#   - name: tekstrens
-#     host: tekstrens
+# Entry shape:
+#   - name: Tool name
+#     host: toolname
 #     description: One line about what the tool does.
 #     icon: "✂️"
-tools: []
+tools:
+  - name: Tekst-rens
+    host: tekstrens
+    description: Lim inn rotete tekst, se hver endring og kopier ren tekst. Teksten forlater ikke nettleseren.
+    icon: "✂️"

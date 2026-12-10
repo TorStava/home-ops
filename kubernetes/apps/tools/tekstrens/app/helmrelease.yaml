@@ -1,0 +1,83 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app tekstrens
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: tekstrens
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    controllers:
+      *app :
+        # A Deployment: the takedown script handles Deployments and StatefulSets only.
+        type: deployment
+        replicas: 1
+        containers:
+          app:
+            # The image carries its own nginx.conf (access log off, CSP): no ConfigMap, and its entrypoint
+            # starts nginx directly, so no command is set here.
+            image:
+              repository: ghcr.io/torstava/tekstrens
+              tag: sha-efca775@sha256:d441d9034f46b0641b41089c48f5fce0f1ea8f95ae66e04b369c54ab1ec5421c
+            probes:
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: &port 8080
+                  periodSeconds: 10
+                  timeoutSeconds: 3
+                  failureThreshold: 3
+              readiness: *probes
+              startup:
+                enabled: false
+            # One replica, tiny limits: a static site. The namespace LimitRange caps a container at 256Mi.
+            resources:
+              requests:
+                cpu: 5m
+                memory: 16Mi
+              limits:
+                memory: 64Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      # Public GHCR image: no pull secret. A private one would need an ExternalSecret, which the tools namespace
+      # does not have (docs/tools-hosting.md).
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101 # nginx-unprivileged
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+    service:
+      app:
+        controller: *app
+        ports:
+          http:
+            port: *port
+    persistence:
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp
+    route:
+      app:
+        hostnames: ["tekstrens.${SECRET_DOMAIN_TOOLS}"]
+        parentRefs:
+          - name: external
+            namespace: kube-system
+            sectionName: https-tools
