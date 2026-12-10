@@ -34,10 +34,14 @@ scripts/tools-takedown status                       # read only
    - its HTTPRoutes and GRPCRoutes.
 2. Suspends the Kustomizations, then the HelmReleases, and waits for any reconcile in flight to finish. A tool whose
    last reconcile failed does not hold this up. If a reconcile is still running at the timeout, `down` warns and
-   goes on, and step 5 decides the result.
-3. Reads the tools again and adds to the snapshot anything that appeared. Once a tool has been verified dark, or an
-   `up` has started on it, its snapshot is complete: anything found later is taken down but not recorded, so `up`
-   never brings back what was not there before the takedown.
+   goes on, and step 5 decides the result. A HelmRelease whose chart source or dependency is not ready looks like a
+   reconcile in flight to the script, so `down` then waits the whole timeout before it scales anything. When the
+   takedown is urgent, run it with `--timeout 30`.
+3. Records anything the snapshot lacks, with its live values, before it suspends, scales or deletes it: on the
+   first read, and again after the suspends. Once a tool has been verified dark, or an `up` has started on it, its
+   snapshot is complete and routes are no longer added: a route found later is deleted but not recorded, so `up`
+   never creates a route that was not there before the takedown. HelmReleases, Deployments and StatefulSets are
+   still recorded, because `up` only resumes and scales what is recorded and nothing else would bring them back.
 4. Scales the workloads to 0 and deletes the routes.
 5. Verifies that the tools are dark.
 
@@ -62,7 +66,8 @@ every recorded tool.
 - a Pod without an owner.
 
 Remove or fix the resource, or use the manual runbook. If an earlier `down` was interrupted, the tools it recorded
-are still taken dark; only the tools not yet recorded are left alone, and the run exits 1 naming them.
+are still taken dark; only the tools not yet recorded are left alone, and the run exits 1 naming them. Under
+`--zone`, workloads that belong to no tool are scaled to 0 and not recorded: `up` does not restore them.
 
 ## Snapshots
 
