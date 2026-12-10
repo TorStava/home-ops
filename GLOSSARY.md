@@ -31,9 +31,6 @@ The namespace-scoped ServiceAccount in `wp-test` that creates and deletes the ep
 **Stack** (wp-test):
 One ephemeral WordPress test environment (WordPress, database, route) created by `scripts/wp-test-stack`; every object carries `wp-test/name`, and the anchor ConfigMap `<name>-stack` claims the name, records its expiry and owns every other object. The reaper CronJob deletes expired stacks (by anchor UID) (`docs/wp-test.md`).
 
-**Edge rules** (wp-public):
-The Cloudflare block on `/xmlrpc.php` and the per-IP limit on `/wp-login.php` and `/wp-admin/*` in front of the public WordPress test sites. Applied and verified by the operator with `scripts/wp-public-edge` before any route is published (`docs/wp-public.md`).
-
 ## Monitoring
 
 **Gateway certificate probe**:
