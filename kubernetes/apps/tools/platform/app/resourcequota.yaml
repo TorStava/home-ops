@@ -1,0 +1,18 @@
+---
+# Small on purpose: a tool is one nginx pod. Ten tools at the LimitRange defaults fit with room for a rollout surge.
+# No volumes, no load balancers, no node ports: a tool is a static site behind the shared gateway.
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/v1/resourcequota_v1.json
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tools
+spec:
+  hard:
+    limits.cpu: "2"
+    limits.memory: 2Gi
+    requests.cpu: 500m
+    requests.memory: 1Gi
+    pods: "20"
+    persistentvolumeclaims: "0"
+    services.loadbalancers: "0"
+    services.nodeports: "0"

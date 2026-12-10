@@ -51,6 +51,8 @@ spec:
       - "${SECRET_DOMAIN_SLEKTLY_COM}"
       - "${SECRET_DOMAIN_AFTERWORD}"
       - "${SECRET_DOMAIN_TURVIS}"
+      # Tools zone: the default keeps this shared Kustomization building when the key is missing.
+      - "${SECRET_DOMAIN_TOOLS:-tools.invalid}"
     serviceMonitor:
       enabled: true
     podAnnotations:

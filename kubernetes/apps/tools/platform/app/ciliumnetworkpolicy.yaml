@@ -1,0 +1,22 @@
+---
+# Ingress only from the gateway identity. Cilium's Gateway runs in one Envoy, whose traffic has the reserved
+# `ingress` identity for every gateway (internal, external, direct), so the public gateway cannot be told apart
+# from the others: the allow is "from the gateway identity", not "from the external gateway". It adds to the
+# default deny in networkpolicy.yaml and opens every pod in the namespace on the unprivileged nginx port only.
+# What may attach to the gateway is limited by admission (admission.yaml) and by the namespace selector on the
+# tools listeners (kubernetes/apps/kube-system/cilium/gateway/external.yaml). Same decision as the wp-public
+# platform (#1355).
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: gateway-to-tools
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
