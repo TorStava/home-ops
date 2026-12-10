@@ -7,7 +7,7 @@ environment, run:
 python3 -m pytest -q scripts/tests
 ```
 
-The tests invoke the Authentik blueprint and external route validators against
+The tests invoke the Authentik blueprint and external route validators and the tools site renderer against
 temporary manifests. They need no cluster or credentials. The CI Check Script
 Tests workflow runs them for pull requests that change files under `scripts/`
 or change the workflow itself.

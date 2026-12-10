@@ -32,6 +32,17 @@ ingress:
     service: *svc
     originRequest:
       originServerName: "${SECRET_DOMAIN_TURVIS}"
+  # Tools zone: every tool subdomain. One originServerName serves all names the rule matches, so it is a concrete
+  # name that the wildcard listener covers; the HTTPRoute matches on the Host header, which cloudflared leaves alone.
+  - hostname: "*.${SECRET_DOMAIN_TOOLS}"
+    service: *svc
+    originRequest:
+      originServerName: "landing.${SECRET_DOMAIN_TOOLS}"
+  # Tools apex: a wildcard does not match it, so it needs its own rule and SNI.
+  - hostname: "${SECRET_DOMAIN_TOOLS}"
+    service: *svc
+    originRequest:
+      originServerName: "${SECRET_DOMAIN_TOOLS}"
   # BackupRidge public test sites: exact hostnames only (no wildcard, no apex).
   - hostname: "wptest-a.${SECRET_DOMAIN_BRTEST}"
     service: *svc

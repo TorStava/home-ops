@@ -42,3 +42,6 @@ secret.yaml
 !/docs/security-context-audit.md
 !/docs/apps.md
 !/docs/kubeconform.md
+!/docs/README.md
+!/docs/tools-hosting.md
+!/docs/design.md
