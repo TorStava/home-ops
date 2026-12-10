@@ -33,24 +33,48 @@ RULES = {
 }
 
 
-def prometheus_rules():
-    for path in sorted(p for pattern in ("*.yaml", "*.yml") for p in (ROOT / KUBERNETES).rglob(pattern)):
-        text = path.read_text()
-        if "kind: PrometheusRule" not in text:
+def rule_documents(path):
+    """Every PrometheusRule document in a manifest, found by parsing the YAML."""
+    return [
+        doc
+        for doc in yaml.safe_load_all(path.read_text())
+        if isinstance(doc, dict) and doc.get("kind") == "PrometheusRule"
+    ]
+
+
+def prometheus_rules(root=ROOT):
+    """Map each manifest under kubernetes/ that holds a PrometheusRule to its document count."""
+    found = {}
+    for path in sorted(p for pattern in ("*.yaml", "*.yml") for p in (root / KUBERNETES).rglob(pattern)):
+        try:
+            count = len(rule_documents(path))
+        except yaml.YAMLError:
+            # Templated or otherwise unparseable: cannot be a Flux-applied manifest; skip.
             continue
-        for doc in yaml.safe_load_all(text):
-            if isinstance(doc, dict) and doc.get("kind") == "PrometheusRule":
-                yield str(path.relative_to(ROOT))
-                break
+        if count:
+            found[str(path.relative_to(root))] = count
+    return found
+
+
+def coverage_problems(found, mapped):
+    """Messages for manifests that lack a fixture or hold more than one PrometheusRule."""
+    problems = [
+        f"{rule}: no promtool fixture; add one to scripts/tests and to RULES"
+        for rule in sorted(set(found) - set(mapped))
+    ]
+    problems += [
+        f"{rule}: {count} PrometheusRule documents; the test maps one per file, split it"
+        for rule, count in sorted(found.items())
+        if count > 1
+    ]
+    return problems
 
 
 def run(fixture, rule):
     with tempfile.TemporaryDirectory(prefix="alert-rules-test-") as directory:
         path = pathlib.Path(directory)
         path.chmod(0o755)  # The promtool container runs as a non-root user.
-        resource = next(
-            d for d in yaml.safe_load_all((ROOT / rule).read_text()) if d and d.get("kind") == "PrometheusRule"
-        )
+        (resource,) = rule_documents(ROOT / rule)
         (path / "rules.yaml").write_text(yaml.safe_dump({"groups": resource["spec"]["groups"]}))
         (path / "tests.yaml").write_text((TESTS / fixture).read_text())
         print(f"== {fixture} ({rule})", flush=True)
@@ -62,10 +86,9 @@ def run(fixture, rule):
 
 def main():
     failed = []
-    missing = set(prometheus_rules()) - set(RULES.values())
-    for rule in sorted(missing):
-        print(f"{rule}: no promtool fixture; add one to scripts/tests and to RULES", file=sys.stderr)
-        failed.append(rule)
+    for problem in coverage_problems(prometheus_rules(), set(RULES.values())):
+        print(problem, file=sys.stderr)
+        failed.append(problem.split(":")[0])
     only = sys.argv[1:]  # Optional: run just these fixtures.
     for fixture, rule in RULES.items():
         if only and fixture not in only:
