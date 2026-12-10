@@ -26,6 +26,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Seerr migration and rollback](seerr.md): the one-way Jellyseerr migration and how to roll back.
 - [Storage inventory](storage-inventory.md): every PVC with class, requested and used size, backup coverage, orphans and shrink candidates.
 - [Talos reboot investigation](talos-reboot-investigation.md): runbook for an unexplained node reboot.
+- [Observability coverage](observability-coverage.md): which apps have metrics and dashboards, and the gaps.
 - [Public WordPress test platform](wp-public.md): the `wp-public` namespace, its stacks and reset job.
 - [wp-test](wp-test.md): ephemeral WordPress test stacks for plugin development.
 
