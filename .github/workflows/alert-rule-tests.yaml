@@ -1,0 +1,39 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: "Alert Rule Tests"
+
+# Discovery scans every YAML under kubernetes/ for the kind, whatever the file is called, so the
+# trigger covers every manifest filename too (.yaml and .yml, any depth).
+on:
+  pull_request:
+    branches: ["main"]
+    paths: &paths
+      - "kubernetes/**/*.yaml"
+      - "kubernetes/**/*.yml"
+      - scripts/test-alert-rules.py
+      - scripts/tests/*-alerts.yaml
+      - .github/workflows/alert-rule-tests.yaml
+  push:
+    branches: ["main"]
+    paths: *paths
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: promtool test rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run promtool tests
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/test-alert-rules.py

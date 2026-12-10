@@ -6,6 +6,7 @@ paths:
 
 # Observability lessons
 
+- A custom PrometheusRule needs a promtool fixture in `scripts/tests/` and a line in `RULES` in `scripts/test-alert-rules.py` (CI fails without it); `exp_alerts` must list the rendered annotations, and a rule without a `severity` label has none in `exp_labels`.
 - `kube_pod_status_phase` and kube-state-metrics StateSet metrics emit 0 for the states a pod is not in: always `== 1` in alert expressions.
 - Failed mover pods are replaced on each retry, leaving one-sample gaps: wrap the expression in `max_over_time(...[5m:1m])` so `for` does not reset.
 - Test rules with `promtool` in a container (the mount directory must be world-readable). Test kube-state-metrics `customResourceState` by running it locally with `--custom-resource-state-only`.

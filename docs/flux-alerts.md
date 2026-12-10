@@ -7,8 +7,8 @@ through the existing Pushover receiver. This avoids notifications for brief retr
 it does not report resources without a Ready condition or a failed metrics scrape.
 Existing monitoring alerts cover scrape availability.
 
-Run the rule regression test with `task test-flux-alerts` (requires
-PyYAML, Docker access and an available Prometheus image). It checks the 15-minute
+Run the rule regression test with `task test-alert-rules`
+([alert rule tests](alert-rule-tests.md)). Its Flux fixture checks the 15-minute
 boundary, a healthy resource and recovery using the committed rule itself.
 
 For an alert, inspect the named resource's Ready condition and the corresponding Flux
