@@ -96,6 +96,10 @@ No cluster change is needed; the existing pieces already cover `wp-<name>.${SECR
 Check by hand: `getent hosts "$(scripts/wp-test-stack url NAME | sed 's#https://##')"` resolves, and
 `curl -sSI "$(scripts/wp-test-stack url NAME)"` returns a WordPress response without `-k`.
 
+These stacks are internal only. The two public test sites (`wptest-a`, `wptest-b`) are a different platform in
+another zone, with their own external-dns instance fenced to those two names; see
+[wp-public](wp-public.md#zone-safety). A `wp-test` stack never gets a public name.
+
 ## How-to for agents
 
 The script needs the domain: `export WP_TEST_DOMAIN=<internal domain>` (the `wp-test` namespace has no

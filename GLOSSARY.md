@@ -34,6 +34,12 @@ One ephemeral WordPress test environment (WordPress, database, route) created by
 **Tools zone**:
 The public zone `${SECRET_DOMAIN_TOOLS}`: a landing page at the apex and one subdomain per one-page tool, served from the `tools` namespace (`docs/tools-hosting.md`).
 
+**Edge rules** (wp-public):
+The Cloudflare block on `/xmlrpc.php` and the per-IP limit on `/wp-login.php` and `/wp-admin/*` in front of the public WordPress test sites. Applied and verified by the operator with `scripts/wp-public-edge` before any route is published (`docs/wp-public.md`).
+
+**Zone fence** (wp-public):
+The set of limits that keep the shared BackupRidge test zone reachable only through `wptest-a` and `wptest-b`: exact-host external-dns filters on a dedicated `upsert-only` instance with its own owner id, host-guarded edge rules, and `scripts/check-wp-public-zone-safety.py` (`docs/adr/0004-wp-public-zone-fence.md`).
+
 ## Monitoring
 
 **Gateway certificate probe**:
