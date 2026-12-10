@@ -46,8 +46,15 @@ The copy needs a real `.git` directory (flux-local calls `git rev-parse`); in a 
 ## The allow-list
 
 `scripts/kubeconform.allowlist` has one line per failure that is not a defect, each with a reason:
-`<Kind> <name-glob> <json-pointer-prefix>  # <reason>`. A resource is allowed only when every error
-sits under a listed pointer, so a new kind of error on the same object still fails. A line that no
+`<Kind> <name-glob> <json-pointer>[ props=<a,b>]  # <reason>`. A resource is allowed only when every
+error is covered by a line, so a new kind of error on the same object still fails. A plain line covers
+its pointer and everything under it (used for render artifacts). A `props=` line covers only the
+"additional properties ... not allowed" error at exactly that pointer, and only when the rejected
+names are exactly the listed ones: a new typo in an allow-listed `securityContext` fails the PR. Use
+`props=` for every real defect.
+
+Empty and comment-only YAML documents in the render (flux-local emits some) are dropped before
+validation. A nonempty document with no `kind` is not: kubeconform reports it and the check fails. A line that no
 longer matches anything fails the check; delete it. To allow a new failure, first decide whether it is
 real: fix it if so, and list it only when the render, not the manifest, is wrong.
 

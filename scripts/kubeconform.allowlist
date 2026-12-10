@@ -1,5 +1,6 @@
 # Failures kubeconform reports on flux-local's render that are not defects. See docs/kubeconform.md.
-# Format: <Kind> <name-glob> <json-pointer-prefix>  # <reason>   (the reason is required)
+# Format: <Kind> <name-glob> <json-pointer>[ props=<a,b>]  # <reason>   (the reason is required)
+# `props=` pins the exact rejected property names at exactly that pointer; use it for any real defect.
 
 # flux-local drops the quotes around a substituted value, so `'${SCALER_THRESHOLD}'` renders as a
 # number. The source quotes it and Flux keeps the string, so the live object is valid.
@@ -17,15 +18,15 @@ PushSecret lets-encrypt-tls /spec/selector/secret/name  # `${SECRET_DOMAIN/./-}-
 # Real, pre-existing: fsGroup / fsGroupChangePolicy sit in a container securityContext, where
 # Kubernetes ignores them. Moving them to the pod would start chowning volumes, a runtime change
 # that needs a live check per app. Tracked in docs/kubeconform.md.
-Deployment tdarr /spec/template/spec/containers/0/securityContext  # container-level fsGroup is ignored
-Deployment tdarr-node /spec/template/spec/containers/0/securityContext  # container-level fsGroup is ignored
-Deployment calibre /spec/template/spec/containers/0/securityContext  # container-level fsGroup is ignored
-Deployment bambu-studio /spec/template/spec/containers/0/securityContext  # container-level fsGroup is ignored
-Deployment bambu-studio /spec/template/spec/containers/1/securityContext  # container-level fsGroup is ignored
-Deployment pgadmin /spec/template/spec/initContainers/0/securityContext  # init-container-level fsGroup is ignored
+Deployment tdarr /spec/template/spec/containers/0/securityContext props=fsGroup,fsGroupChangePolicy  # container-level fsGroup is ignored
+Deployment tdarr-node /spec/template/spec/containers/0/securityContext props=fsGroup  # container-level fsGroup is ignored
+Deployment calibre /spec/template/spec/containers/0/securityContext props=fsGroup,fsGroupChangePolicy  # container-level fsGroup is ignored
+Deployment bambu-studio /spec/template/spec/containers/0/securityContext props=fsGroup,fsGroupChangePolicy  # container-level fsGroup is ignored
+Deployment bambu-studio /spec/template/spec/containers/1/securityContext props=fsGroup,fsGroupChangePolicy  # container-level fsGroup is ignored
+Deployment pgadmin /spec/template/spec/initContainers/0/securityContext props=fsGroup  # init-container-level fsGroup is ignored
 
 # Real, pre-existing: `readOnlyRootFileSystem` is a typo for `readOnlyRootFilesystem`, so the
 # hardening is not applied today. Fixing it turns read-only on; cluster.md asks for a live
 # read-only run first, and dnscrypt-proxy is on the DNS path. Tracked in docs/kubeconform.md.
-Deployment dnscrypt-proxy /spec/template/spec/containers/0/securityContext  # readOnlyRootFileSystem typo, not enforced
-StatefulSet pihole /spec/template/spec/containers/0/securityContext  # readOnlyRootFileSystem typo and container-level fsGroup
+Deployment dnscrypt-proxy /spec/template/spec/containers/0/securityContext props=readOnlyRootFileSystem  # readOnlyRootFileSystem typo, not enforced
+StatefulSet pihole /spec/template/spec/containers/0/securityContext props=fsGroup,fsGroupChangePolicy,readOnlyRootFileSystem  # readOnlyRootFileSystem typo and container-level fsGroup

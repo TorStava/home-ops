@@ -15,9 +15,12 @@ Two subcommands:
                       values, run kubeconform, and compare failures with
                       scripts/kubeconform.allowlist.
 
-Allow-list line: `<Kind> <name-glob> <json-pointer-prefix>  # <reason>`. A reason is
-required. A failure is allowed only when every leaf error of the resource sits under a listed
-pointer. A listed entry that no longer matches anything fails the check: remove the stale line.
+Allow-list line: `<Kind> <name-glob> <json-pointer>[ props=<a,b>]  # <reason>`. A reason is
+required. A failure is allowed only when every leaf error of the resource is covered by a line.
+Without `props=` a line covers every error at or under the pointer. With `props=` it covers only
+the "additional properties ... not allowed" error at exactly that pointer, and only when the
+rejected property names are exactly the listed ones, so a new typo beside a known one still
+fails. A listed entry that no longer matches anything fails the check: remove the stale line.
 
 Exit status 1 with one line per problem, 0 when everything passes.
 """
@@ -46,6 +49,7 @@ CATALOG = (
 )
 PLACEHOLDER = re.compile(r"\.\.PLACEHOLDER_([A-Z0-9_]+)\.\.")
 LEAF_ERROR = re.compile(r"at '([^']*)': (?!validation failed)")
+ADDITIONAL = re.compile(r"^additional properties (.+) not allowed$")
 
 
 def fixture_text() -> str:
@@ -84,29 +88,70 @@ def load_allowlist() -> list[dict]:
             continue
         spec, _, reason = line.partition("#")
         parts = spec.split()
+        props = None
+        if len(parts) == 4 and parts[3].startswith("props=") and len(parts[3]) > 6:
+            props = frozenset(parts[3][6:].split(","))
+            parts = parts[:3]
         if len(parts) != 3 or not reason.strip():
-            sys.exit(f"{ALLOWLIST}:{number}: want `<Kind> <name-glob> <pointer>  # <reason>`")
+            sys.exit(
+                f"{ALLOWLIST}:{number}: want `<Kind> <name-glob> <pointer>[ props=<a,b>]  # <reason>`"
+            )
         entries.append(
-            {"kind": parts[0], "name": parts[1], "pointer": parts[2], "line": number, "used": False}
+            {
+                "kind": parts[0], "name": parts[1], "pointer": parts[2], "props": props,
+                "line": number, "used": False,
+            }
         )
     return entries
 
 
-def covered(entries: list[dict], kind: str, name: str, pointer: str) -> bool:
+def rejected_properties(message: str) -> frozenset[str] | None:
+    """Names in kubeconform's `additional properties 'a', 'b' not allowed`, else None."""
+    match = ADDITIONAL.match(message)
+    return frozenset(re.findall(r"'([^']*)'", match.group(1))) if match else None
+
+
+def covered(entries: list[dict], kind: str, name: str, pointer: str, message: str = "") -> bool:
     for entry in entries:
-        if (
-            entry["kind"] == kind
-            and fnmatch.fnmatchcase(name, entry["name"])
-            and (pointer == entry["pointer"] or pointer.startswith(entry["pointer"] + "/"))
-        ):
+        if entry["kind"] != kind or not fnmatch.fnmatchcase(name, entry["name"]):
+            continue
+        if entry["props"] is not None:
+            ok = pointer == entry["pointer"] and rejected_properties(message) == entry["props"]
+        else:
+            ok = pointer == entry["pointer"] or pointer.startswith(entry["pointer"] + "/")
+        if ok:
             entry["used"] = True
             return True
     return False
 
 
+def leaf_errors(res: dict) -> list[tuple[str, str]]:
+    """(pointer, message) of every leaf error of an invalid resource."""
+    structured = [(e.get("path", ""), e.get("msg", "")) for e in res.get("validationErrors") or []]
+    if structured:
+        return structured
+    return [(p, "") for p in LEAF_ERROR.findall(res.get("msg", ""))]
+
+
+def is_blank_document(text: str) -> bool:
+    """True for an empty or comment-only YAML document."""
+    return all(not line.strip() or line.lstrip().startswith("#") for line in text.splitlines())
+
+
+def strip_blank_documents(text: str) -> str:
+    """Drop empty and comment-only documents (flux-local emits them between some objects).
+
+    A nonempty document stays, so one with no `kind` still reaches kubeconform and fails.
+    """
+    documents = re.split(r"^---[ \t]*$", text, flags=re.M)
+    kept = [d for d in documents if not is_blank_document(d)]
+    return "".join(f"---\n{d.strip(chr(10))}\n" for d in kept)
+
+
 def cmd_check(rendered: Path) -> int:
     values = yaml.safe_load(FIXTURE.read_text())["stringData"]
     text = PLACEHOLDER.sub(lambda m: str(values.get(m.group(1), m.group(0))), rendered.read_text())
+    text = strip_blank_documents(text)
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "rendered.yaml"
         source.write_text(text)
@@ -132,11 +177,8 @@ def cmd_check(rendered: Path) -> int:
         status, kind, name, msg = res["status"], res["kind"], res["name"], res.get("msg", "")
         if status in ("statusValid", "statusSkipped"):
             continue
-        # flux-local emits comment-only documents between the objects of some charts.
-        if status == "statusError" and msg == "error while parsing: missing 'kind' key":
-            continue
-        pointers = LEAF_ERROR.findall(msg) if status == "statusInvalid" else []
-        if pointers and all(covered(entries, kind, name, p) for p in pointers):
+        errors = leaf_errors(res) if status == "statusInvalid" else []
+        if errors and all(covered(entries, kind, name, p, m) for p, m in errors):
             allowed += 1
             continue
         problems.append(f"{kind}/{name}: {msg}")
