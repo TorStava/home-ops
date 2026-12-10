@@ -39,3 +39,4 @@ secret.yaml
 !/docs/observability-coverage.md
 !/docs/storage-inventory.md
 !/docs/security-context-audit.md
+!/docs/apps.md
