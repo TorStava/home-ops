@@ -40,25 +40,3 @@ subjects:
   - kind: ServiceAccount
     name: builders-conductor
     namespace: builders
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: builders-conductor-nodes
-rules:
-  - apiGroups: [""]
-    resources: [nodes]
-    verbs: [get, list]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: builders-conductor-nodes
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: builders-conductor-nodes
-subjects:
-  - kind: ServiceAccount
-    name: builders-conductor
-    namespace: builders
