@@ -20,9 +20,11 @@ The two public WordPress test sites live in a zone that also carries a live site
   passes `--zone-id-filter` from a cluster variable (an object id, so not in the public repo); the exact-host filters
   still decide which records can change.
 - **Enforced, not described.** `scripts/check-wp-public-zone-safety.py` runs in CI and fails when a filter widens, the
-  policy loosens, the owner is shared, a source is added, a rule loses its host guard or the edge script accepts an
+  policy loosens, the owner is shared, a source is added, an `extraArgs` entry or `env` var appears that is not on
+  the reviewed list (allowlists, because the chart renders `extraArgs` last and every flag has an `EXTERNAL_DNS_*`
+  env var), a rule loses its host guard or the edge script accepts an
   apex or `www`.
-- **Dry run before apply.** The plan against the live zone is compared with the mail baseline before anything is applied.
+- **Dry run before merge.** Merge starts the writes, so the plan against the live zone (zone id set, the DNSEndpoint in a scratch namespace) is compared with the mail baseline before it.
 - **A missing key fails small** (#1389 was reverted for this). Shared files use `${SECRET_DOMAIN_BRTEST:-brtest.invalid}`
   and fixed Secret names; `scripts/check-cluster-secret-keys.py` checks the key before merge.
 

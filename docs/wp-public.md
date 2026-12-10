@@ -58,9 +58,16 @@ That zone also carries a live site and its mail. Three conditions hold, each enf
    plan must hold only creates of the two CNAMEs and their TXT ownership records. The operator who holds the
    Cloudflare token runs it and keeps the output outside Git.
 
-Order: (1) merge, Flux applies; (2) the zone's owner has seen the dry run, before anything is applied to the zone;
-(3) `wp-public-edge apply`; (4) routes; (5) `wp-public-edge verify`. After each apply, diff `dig` for MX, SPF, DMARC,
-DKIM and NS against the baseline.
+Merging starts the writes: Flux installs the instance and the `wp-public` DNSEndpoint, and the instance
+(`triggerLoopOnEvent`) writes to the zone within minutes. The dry run therefore happens **before** the merge, with
+the full `cloudflare-dns-brtest` arguments including `--zone-id-filter`, and the DNSEndpoint applied into a scratch
+namespace that `--namespace=` points at (the only changed argument; delete the namespace afterwards). Expect records
+read greater than zero and exactly four creates (the two CNAMEs and their two `k8s.cname-*` TXT records), no update
+and no delete. A dry run without the zone id selects no zone and proves nothing.
+
+Order: (1) the dry run as above, seen by the zone's owner; (2) check the live `cluster-secrets` holds
+`SECRET_CF_ZONE_ID_BRTEST`; (3) merge; (4) diff `dig` for MX, SPF, DMARC, DKIM and NS against the baseline;
+(5) `wp-public-edge apply`; (6) routes; (7) `wp-public-edge verify`, with the same `dig` diff after each apply.
 
 The cert-manager DNS-01 solver lists the zone too: it can write only `_acme-challenge` TXT records for the two
 certificate names.

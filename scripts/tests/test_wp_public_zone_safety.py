@@ -50,6 +50,16 @@ def test_repo_passes():
         ("      - --namespace=network\n", "", "--namespace"),
         ("      - --namespace=network\n", "      - --namespace=network\n      - --regex-domain-filter=.*\n", "regex-domain-filter"),
         ("      - --namespace=network\n", "      - --namespace=network\n      - --exclude-domains=mail\n", "exclude-domains"),
+        ("      - --namespace=network\n", "      - --namespace=network\n      - --policy=sync\n", "--policy=sync"),
+        ("      - --namespace=network\n", "      - --namespace=network\n      - --txt-owner-id=default\n", "--txt-owner-id=default"),
+        ("      - --namespace=network\n", "      - --namespace=network\n      - --source=service\n", "--source=service"),
+        ("      - --namespace=network\n", "      - --namespace=\n", "--namespace="),
+        ("      - --namespace=network\n", "      - --namespace=network\n      - --managed-record-types=MX\n", "managed-record-types"),
+        (
+            "    extraArgs:\n",
+            "    env:\n      - name: EXTERNAL_DNS_REGEX_DOMAIN_FILTER\n        value: \".*\"\n    extraArgs:\n",
+            "EXTERNAL_DNS_REGEX_DOMAIN_FILTER",
+        ),
         ("      - --zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}\n", "", "zone-id-filter"),
         ("--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}", "--zone-id-filter=0123456789abcdef", "zone-id-filter"),
         (

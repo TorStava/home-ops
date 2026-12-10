@@ -31,6 +31,16 @@ HOSTS = {f"wptest-a.${{{VAR}:-brtest.invalid}}", f"wptest-b.${{{VAR}:-brtest.inv
 DNS_DIR = "kubernetes/apps/network/cloudflare-dns/app"
 BRTEST_RELEASE = "cloudflare-dns-brtest"
 FORBIDDEN_ARGS = ("--regex-domain-filter", "--exclude-domains", "--regex-domain-exclusion", "--domain-filter")
+ALLOWED_ARGS = sorted([
+    "--cloudflare-dns-records-per-page=1000",
+    "--cloudflare-proxied",
+    "--crd-source-apiversion=externaldns.k8s.io/v1alpha1",
+    "--crd-source-kind=DNSEndpoint",
+    "--namespace=network",
+    "--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}",
+    "--annotation-prefix=external-dns.alpha.kubernetes.io/",
+])
+ALLOWED_ENV = {"CF_API_TOKEN"}
 ZONE_ID_ARG = "--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}"
 EDGE_EXAMPLE = "wptest-a.example.com wptest-b.example.com"
 
@@ -80,6 +90,15 @@ def check_external_dns(root: Path, problems: list[str]) -> None:
             zone_args = [a for a in args if a.startswith("--zone-id-filter")]
             if zone_args != [ZONE_ID_ARG]:
                 problems.append(f"{path}: {name} must pass exactly one {ZONE_ID_ARG}, got {zone_args}")
+            # Allowlists: the chart renders extraArgs after its own flags and external-dns reads every flag
+            # from EXTERNAL_DNS_* env vars, so a denylist cannot close either route.
+            if sorted(args) != ALLOWED_ARGS:
+                extra = sorted(set(args) - set(ALLOWED_ARGS)) + [a for a in set(args) if args.count(a) > 1]
+                missing = sorted(set(ALLOWED_ARGS) - set(args))
+                problems.append(f"{path}: {name} extraArgs must be exactly the reviewed list; unexpected {extra}, missing {missing}")
+            env_names = {str(e.get("name")) for e in values.get("env") or []}
+            if env_names != ALLOWED_ENV or len(values.get("env") or []) != 1:
+                problems.append(f"{path}: {name} env must be exactly {sorted(ALLOWED_ENV)}, got {sorted(env_names)} (EXTERNAL_DNS_* env vars can override any flag)")
             for a in args:
                 if a.startswith(FORBIDDEN_ARGS):
                     problems.append(f"{path}: {name} must not pass {a.split('=')[0]} (it can widen the scope)")
