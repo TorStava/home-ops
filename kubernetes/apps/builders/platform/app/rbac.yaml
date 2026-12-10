@@ -4,6 +4,12 @@ metadata:
   name: builders-conductor
 automountServiceAccountToken: false
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: builders-job
+automountServiceAccountToken: false
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -16,7 +22,7 @@ rules:
     resources: [pods, pods/log]
     verbs: [get, list, watch]
   - apiGroups: [""]
-    resources: [resourcequotas]
+    resources: [resourcequotas, events]
     verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

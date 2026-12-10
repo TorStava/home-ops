@@ -4,11 +4,26 @@ metadata:
   name: builders
 spec:
   hard:
+    requests.ephemeral-storage: 100Gi
+    limits.ephemeral-storage: 100Gi
     requests.cpu: "40"
     requests.memory: 200Gi
     limits.cpu: "40"
     limits.memory: 200Gi
     pods: "200"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: require-low-priority
+spec:
+  hard:
+    pods: "0"
+  scopeSelector:
+    matchExpressions:
+      - scopeName: PriorityClass
+        operator: NotIn
+        values: [builders-low]
 ---
 apiVersion: v1
 kind: LimitRange
@@ -18,9 +33,11 @@ spec:
   limits:
     - type: Container
       default:
+        ephemeral-storage: 10Gi
         cpu: "1"
         memory: 5Gi
       defaultRequest:
+        ephemeral-storage: 1Gi
         cpu: 100m
         memory: 256Mi
 ---

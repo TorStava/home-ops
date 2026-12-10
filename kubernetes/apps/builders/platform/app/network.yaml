@@ -28,6 +28,8 @@ spec:
         - matchName: ${BUILDERS_GITHUB_DOMAIN}
         - matchPattern: "*.${BUILDERS_GITHUB_DOMAIN}"
         - matchPattern: "*.${BUILDERS_GITHUB_CONTENT_DOMAIN}"
+        - matchName: ${BUILDERS_CHATGPT_DOMAIN}
+        - matchPattern: "*.${BUILDERS_CHATGPT_DOMAIN}"
         - matchName: ${BUILDERS_OPENAI_DOMAIN}
         - matchPattern: "*.${BUILDERS_OPENAI_DOMAIN}"
         - matchName: ${BUILDERS_NPM_DOMAIN}
@@ -36,6 +38,7 @@ spec:
         - matchPattern: "*.${BUILDERS_PACKAGIST_DOMAIN}"
         - matchName: ${BUILDERS_DOCKER_DOMAIN}
         - matchPattern: "*.${BUILDERS_DOCKER_DOMAIN}"
+        - matchName: ${BUILDERS_DOCKER_CDN_DOMAIN}
         - matchName: ${BUILDERS_GHCR_DOMAIN}
         - matchPattern: "*.${BUILDERS_GHCR_DOMAIN}"
         - matchName: ${BUILDERS_QUAY_DOMAIN}
