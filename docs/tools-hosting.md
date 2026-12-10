@@ -23,15 +23,20 @@ for a hostname in the zone, to a Service in `tools`. Admission refuses anything 
 
 ## Cluster key
 
-`SECRET_DOMAIN_TOOLS` comes from `cluster-secrets` and is listed in `scripts/cluster-secrets.keys`. Flux fails a
-Kustomization that uses a variable the Secret lacks, so the zone is built to fail small:
+`SECRET_DOMAIN_TOOLS` comes from `cluster-secrets` and is listed in `scripts/cluster-secrets.keys`. The
+kustomize-controller does not fail on a variable the Secret lacks: it substitutes an empty string (only `flux-local`
+is strict, and its CI fixture always supplies the key). So the zone is built to fail small on purpose:
 
 - Shared Kustomizations (cert-manager, cilium-gateway, cloudflare-dns, cloudflare-tunnel) write
   `${SECRET_DOMAIN_TOOLS:-tools.invalid}`. A missing key leaves a harmless `tools.invalid` listener, filter and tunnel
   rule, and they keep reconciling. The gateway refers to the fixed Secret name `tools-production-tls`, not to a name
   built from the domain.
-- Only tools Kustomizations (`tools-edge`, `tools-platform`, `tools-site`, `tools-<tool>`) use the bare variable, so
-  only they fail. A new `${SECRET_*}` name needs a line in `scripts/cluster-secrets.keys` in the same PR.
+- Only tools Kustomizations (`tools-edge`, `tools-platform`, `tools-site`, `tools-<tool>`) use the bare variable.
+  `tools-edge`, `tools-platform` and `tools-site` each carry a `zone-guard.yaml` ConfigMap named
+  `tools-zone-guard-<part>-${SECRET_DOMAIN_TOOLS}`: with the key missing the name ends in `-`, the API server rejects
+  it and the whole apply stops, so those Kustomizations go not-Ready and apply nothing (the objects already in the
+  cluster stay). `tools-<tool>` depends on `tools-platform`, so it waits. `scripts/tests/test_tools_zone_guard.py`
+  checks the guards and that no shared path uses the bare variable. A new `${SECRET_*}` name needs a line in `scripts/cluster-secrets.keys` in the same PR.
 
 ## Add a tool
 

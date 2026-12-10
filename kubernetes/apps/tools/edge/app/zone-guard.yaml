@@ -1,0 +1,12 @@
+---
+# Fails this Kustomization when SECRET_DOMAIN_TOOLS is missing. The kustomize-controller replaces an unset variable
+# with an empty string (it has no strict mode), so the name below becomes "tools-zone-guard-edge-", which the API
+# server rejects (a DNS-1123 name cannot end in "-"): the apply stops before anything else in this Kustomization is
+# applied. Shared Kustomizations use a default instead and never carry a guard (docs/tools-hosting.md, "Cluster key").
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tools-zone-guard-edge-${SECRET_DOMAIN_TOOLS}
+  namespace: tools
+data:
+  zone: "set"
