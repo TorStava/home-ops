@@ -1,0 +1,55 @@
+# Applies to runner pods only (label set in the scale set template). The controller and
+# the listener need the Kubernetes API and are not selected.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runners-default-deny
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: runner
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: runners-egress
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: runner
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: ${RUNNERS_GITHUB_DOMAIN}
+        - matchPattern: "*.${RUNNERS_GITHUB_DOMAIN}"
+        - matchPattern: "*.${RUNNERS_GITHUB_CONTENT_DOMAIN}"
+        - matchPattern: "*.${RUNNERS_ACTIONS_BLOB_DOMAIN}"
+        - matchName: ${RUNNERS_GHCR_DOMAIN}
+        - matchPattern: "*.${RUNNERS_GHCR_DOMAIN}"
+        - matchName: ${RUNNERS_NPM_DOMAIN}
+        - matchPattern: "*.${RUNNERS_NPM_DOMAIN}"
+        - matchName: ${RUNNERS_PYPI_DOMAIN}
+        - matchPattern: "*.${RUNNERS_PYPI_DOMAIN}"
+        - matchName: ${RUNNERS_PYPI_FILES_DOMAIN}
+        - matchName: ${RUNNERS_PACKAGIST_DOMAIN}
+        - matchPattern: "*.${RUNNERS_PACKAGIST_DOMAIN}"
+        - matchName: ${RUNNERS_DOCKER_DOMAIN}
+        - matchPattern: "*.${RUNNERS_DOCKER_DOMAIN}"
+        - matchName: ${RUNNERS_DOCKER_CDN_DOMAIN}
+        - matchName: ${RUNNERS_QUAY_DOMAIN}
+        - matchPattern: "*.${RUNNERS_QUAY_DOMAIN}"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

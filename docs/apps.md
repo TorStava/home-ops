@@ -6,6 +6,9 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 
 | App | Namespace | Image | Route gateway | VolSync | Gatus | Depends on |
 | --- | --- | --- | --- | --- | --- | --- |
+| controller | actions-runners | — | — | no | no | flux-system/actions-runners-platform |
+| platform | actions-runners | — | — | no | no | external-secrets/bitwarden |
+| repo-1 | actions-runners | actions-runner | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-platform |
 | platform | builders | — | — | no | no | — |
 | cert-manager | cert-manager | — | — | no | no | — |
 | cnpg | database | pgadmin4, plugin-barman-cloud | internal | yes | yes | database/cnpg-crds, openebs-system/openebs, volsync-system/volsync |
