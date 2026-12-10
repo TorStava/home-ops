@@ -136,3 +136,25 @@ def test_repo_allowlist_pins_every_securitycontext_entry():
         spec_part = line.partition("#")[0].split()
         if len(spec_part) >= 3 and spec_part[2].endswith("/securityContext"):
             assert len(spec_part) == 4 and spec_part[3].startswith("props="), line
+
+
+def test_parent_validation_failed_entry_is_not_a_leaf(tmp_path, monkeypatch):
+    allow = entries("ScaledObject * /spec/triggers/1/metadata/value  # why\n", tmp_path, monkeypatch)
+    res = {
+        "validationErrors": [
+            {"path": "/spec/triggers/0/metadata", "msg": "validation failed"},
+            {"path": "/spec/triggers/1/metadata/value", "msg": "got number, want string"},
+        ]
+    }
+    assert kc.leaf_errors(res) == [("/spec/triggers/1/metadata/value", "got number, want string")]
+    assert all(kc.covered(allow, "ScaledObject", "x", p, m) for p, m in kc.leaf_errors(res))
+
+
+def test_strip_drops_helm_pull_noise_only():
+    noise = (
+        "Pulled: ghcr.io/org/chart:1.0.0\nDigest: sha256:abc\nmetadata:\n  annotations:\n"
+        "    config.kubernetes.io/index: '0'\n    internal.config.kubernetes.io/index: '0'\n"
+    )
+    out = kc.strip_blank_documents(f"kind: A\n---\n{noise}---\n{noise}extra: 1\n")
+    assert "Pulled" not in out.split("extra")[0] and "extra: 1" in out
+    assert out.count("Pulled:") == 1

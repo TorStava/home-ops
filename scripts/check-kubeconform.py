@@ -127,7 +127,12 @@ def covered(entries: list[dict], kind: str, name: str, pointer: str, message: st
 
 def leaf_errors(res: dict) -> list[tuple[str, str]]:
     """(pointer, message) of every leaf error of an invalid resource."""
-    structured = [(e.get("path", ""), e.get("msg", "")) for e in res.get("validationErrors") or []]
+    # An anyOf/oneOf failure adds a parent entry, "validation failed", above its leaves: skip it.
+    structured = [
+        (e.get("path", ""), e.get("msg", ""))
+        for e in res.get("validationErrors") or []
+        if e.get("msg") != "validation failed"
+    ]
     if structured:
         return structured
     return [(p, "") for p in LEAF_ERROR.findall(res.get("msg", ""))]
@@ -138,13 +143,37 @@ def is_blank_document(text: str) -> bool:
     return all(not line.strip() or line.lstrip().startswith("#") for line in text.splitlines())
 
 
-def strip_blank_documents(text: str) -> str:
-    """Drop empty and comment-only documents (flux-local emits them between some objects).
+def is_helm_pull_noise(text: str) -> bool:
+    """True for the stray document flux-local emits when Helm pulls an OCI chart.
 
-    A nonempty document stays, so one with no `kind` still reaches kubeconform and fails.
+    It is exactly `Pulled: <ref>`, `Digest: <sha>` and a `metadata` holding only the
+    kustomize index annotations: no `kind`, no `apiVersion`. Anything else stays.
+    """
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return False
+    if not isinstance(doc, dict) or set(doc) != {"Pulled", "Digest", "metadata"}:
+        return False
+    meta = doc["metadata"]
+    annotations = meta.get("annotations") if isinstance(meta, dict) else None
+    return (
+        isinstance(doc["Pulled"], str)
+        and isinstance(doc["Digest"], str)
+        and isinstance(meta, dict)
+        and set(meta) == {"annotations"}
+        and isinstance(annotations, dict)
+        and set(annotations) <= {"config.kubernetes.io/index", "internal.config.kubernetes.io/index"}
+    )
+
+
+def strip_blank_documents(text: str) -> str:
+    """Drop empty, comment-only and Helm-pull-noise documents that flux-local emits.
+
+    Any other document stays, so one with no `kind` still reaches kubeconform and fails.
     """
     documents = re.split(r"^---[ \t]*$", text, flags=re.M)
-    kept = [d for d in documents if not is_blank_document(d)]
+    kept = [d for d in documents if not is_blank_document(d) and not is_helm_pull_noise(d)]
     return "".join(f"---\n{d.strip(chr(10))}\n" for d in kept)
 
 

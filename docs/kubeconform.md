@@ -53,8 +53,8 @@ its pointer and everything under it (used for render artifacts). A `props=` line
 names are exactly the listed ones: a new typo in an allow-listed `securityContext` fails the PR. Use
 `props=` for every real defect.
 
-Empty and comment-only YAML documents in the render (flux-local emits some) are dropped before
-validation. A nonempty document with no `kind` is not: kubeconform reports it and the check fails. A line that no
+Empty and comment-only YAML documents in the render, and the stray `Pulled:`/`Digest:` document
+flux-local emits for each OCI chart, are dropped before validation. A nonempty document with no `kind` is not: kubeconform reports it and the check fails. A line that no
 longer matches anything fails the check; delete it. To allow a new failure, first decide whether it is
 real: fix it if so, and list it only when the render, not the manifest, is wrong.
 
