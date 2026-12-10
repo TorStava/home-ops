@@ -24,3 +24,4 @@ resources:
   - ./tautulli/ks.yaml
   - ./tdarr/ks.yaml
   - ./tubearchivist/ks.yaml
+  - ./unpackerr/ks.yaml
