@@ -31,6 +31,7 @@ secret.yaml
 /NOTES.md
 /docs/*
 !/docs/adr/
+!/docs/README.md
 !/docs/tools-hosting.md
 !/docs/design.md
 !/docs/cert-expiry.md
