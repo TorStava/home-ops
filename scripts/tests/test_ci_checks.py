@@ -336,6 +336,24 @@ def test_secret_keys_per_kustomization_substitute(tmp_path):
     assert result.returncode == 0, result.stdout
 
 
+def test_secret_keys_substitute_is_scoped_to_its_kustomization(tmp_path):
+    ks = """kind: Kustomization
+spec:
+  path: ./kubernetes/one
+  postBuild:
+    substitute:
+      SECRET_NEW: demo
+"""
+    result = secret_keys(
+        tmp_path,
+        {"ks.yaml": ks, "one/a.yaml": "x: ${SECRET_NEW}\n", "two/b.yaml": "x: ${SECRET_NEW}\n"},
+    )
+    assert result.returncode == 1, result.stdout
+    assert "SECRET_NEW" in result.stdout
+    assert "two/b.yaml" in result.stdout
+    assert "one/a.yaml" not in result.stdout
+
+
 def test_secret_keys_substitution_disabled_generator_file(tmp_path):
     kustomization = """generatorOptions:
   annotations:

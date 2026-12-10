@@ -10,7 +10,7 @@ fixture in .github/workflows/flux-local.yaml supplies, and compares the names wi
 committed list scripts/cluster-secrets.keys (names only, never values).
 
 Ignored: `$${VAR}` (escaped), `${VAR:-default}` style references (they cannot fail), any
-name set per Kustomization in `postBuild.substitute`, and files that a configMapGenerator
+name a Kustomization sets in its own `postBuild.substitute` (only for the files it builds), and files that a configMapGenerator
 marks with `kustomize.toolkit.fluxcd.io/substitute: disabled` (Flux leaves them literal).
 
 Runs without a cluster. Exit status 1 with one line per unknown key, 0 when all pass.
@@ -33,6 +33,11 @@ WORKFLOW = Path(".github/workflows/flux-local.yaml")
 REFERENCE = re.compile(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])(?!:?[-=])")
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 FIXTURE_KEY = re.compile(r"^\s+([A-Za-z_][A-Za-z0-9_]*):", re.M)
+
+# Referenced in a base manifest but replaced by a patch before Flux substitutes, so it never
+# reaches envsubst: components/keda/prometheus-scaler sets `query: ${SCALER_QUERY}` and
+# components/keda/nfs-scaler patches the value away for every app that uses it.
+PATCHED_AWAY = {"SCALER_QUERY"}
 
 HELP = """
 Add the key to the secret store first, then add its name to scripts/cluster-secrets.keys
@@ -70,11 +75,13 @@ def fixture_keys(path: Path) -> set[str]:
 
 
 def walk(node):
-    """Yield every `postBuild.substitute` mapping under node."""
+    """Yield (spec.path, spec.components, postBuild.substitute) for every Kustomization under node."""
     if isinstance(node, dict):
-        post = node.get("postBuild")
-        if isinstance(post, dict) and isinstance(post.get("substitute"), dict):
-            yield post["substitute"]
+        spec = node.get("spec")
+        if isinstance(spec, dict):
+            post = spec.get("postBuild")
+            if isinstance(post, dict) and isinstance(post.get("substitute"), dict):
+                yield spec.get("path"), spec.get("components"), post["substitute"]
         for value in node.values():
             yield from walk(value)
     elif isinstance(node, list):
@@ -88,9 +95,42 @@ def files():
             yield file
 
 
-def local_names() -> set[str]:
-    """Names some Kustomization sets itself in postBuild.substitute."""
-    names = set()
+def reachable_dirs(base: Path, components=None) -> set[Path]:
+    """Directories a Kustomization at `base` builds: base plus every directory its
+    kustomization.yaml files pull in through `resources` and `components`, transitively."""
+    seen: set[Path] = set()
+    todo = [base]
+    for entry in components or []:
+        todo.append((base / str(entry)).resolve())
+    while todo:
+        directory = todo.pop()
+        if directory in seen or not directory.is_dir():
+            continue
+        seen.add(directory)
+        for name in ("kustomization.yaml", "kustomization.yml"):
+            kfile = directory / name
+            if not kfile.is_file():
+                continue
+            try:
+                doc = yaml.load(kfile.read_text(), Loader=Loader)
+            except (yaml.YAMLError, UnicodeDecodeError):
+                continue
+            if not isinstance(doc, dict):
+                continue
+            for key in ("resources", "components"):
+                for entry in doc.get(key) or []:
+                    target = (directory / str(entry)).resolve()
+                    todo.append(target if target.is_dir() else target.parent)
+    return seen
+
+
+def local_scopes() -> list[tuple[set[Path], set[str]]]:
+    """(directories, names) for each Kustomization that sets names in postBuild.substitute.
+
+    A name is local only to the files that Kustomization builds (its spec.path and what that
+    pulls in); the same name used under another Kustomization is still a cluster-wide reference.
+    """
+    scopes = []
     for file in files():
         if file.suffix not in (".yaml", ".yml"):
             continue
@@ -99,9 +139,10 @@ def local_names() -> set[str]:
         except (yaml.YAMLError, UnicodeDecodeError):
             continue
         for doc in docs:
-            for mapping in walk(doc):
-                names.update(str(k) for k in mapping)
-    return names
+            for path, components, mapping in walk(doc):
+                base = Path(str(path)).resolve() if path else file.parent.resolve()
+                scopes.append((reachable_dirs(base, components), {str(k) for k in mapping}))
+    return scopes
 
 
 SKIP_ANNOTATION = "kustomize.toolkit.fluxcd.io/substitute"
@@ -147,7 +188,7 @@ def references(checked) -> dict[str, list[str]]:
         except (UnicodeDecodeError, OSError):
             continue
         for name in sorted(set(REFERENCE.findall(text))):
-            if checked(name):
+            if checked(name, file):
                 found.setdefault(name, []).append(str(file))
     return found
 
@@ -159,10 +200,13 @@ def main() -> int:
         print(f"{KEYS}: not a variable name: {', '.join(bad)}")
         return 1
     fixture = fixture_keys(WORKFLOW)
-    local = local_names()
+    scopes = local_scopes()
 
-    def checked(name: str) -> bool:
-        return (name.startswith("SECRET_") or name in fixture) and name not in local
+    def checked(name: str, file: Path) -> bool:
+        if name in PATCHED_AWAY or not (name.startswith("SECRET_") or name in fixture):
+            return False
+        here = file.resolve()
+        return not any(name in names and here.parent in dirs for dirs, names in scopes)
 
     problems = []
     for name, where in sorted(references(checked).items()):
