@@ -60,6 +60,9 @@ def test_repo_passes():
             "    env:\n      - name: EXTERNAL_DNS_REGEX_DOMAIN_FILTER\n        value: \".*\"\n    extraArgs:\n",
             "EXTERNAL_DNS_REGEX_DOMAIN_FILTER",
         ),
+        ("    txtOwnerId: brtest\n", "    txtOwnerId: brtest\n    managedRecordTypes: [MX, TXT, A, CNAME]\n", "values keys"),
+        ("    txtOwnerId: brtest\n", "    txtOwnerId: brtest\n    registry: noop\n", "values keys"),
+        ("    txtPrefix: k8s.\n", "    txtPrefix: x-\n", "txtPrefix"),
         ("      - --zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}\n", "", "zone-id-filter"),
         ("--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}", "--zone-id-filter=0123456789abcdef", "zone-id-filter"),
         (

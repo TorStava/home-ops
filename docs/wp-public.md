@@ -61,10 +61,11 @@ That zone also carries a live site and its mail. Three conditions hold, each enf
 Merging starts the writes: Flux installs the instance and the `wp-public` DNSEndpoint, and the instance
 (`triggerLoopOnEvent`) writes to the zone within minutes. The dry run therefore happens **before** the merge, with
 the full `cloudflare-dns-brtest` arguments including `--zone-id-filter`, and the DNSEndpoint applied into a scratch
-namespace that `--namespace=` points at, and the object carries `external-dns.alpha.kubernetes.io/controller: dryrun`
-(the main instance ignores it) plus a private `dryrun.x/controller: dns-controller`, read by the dry-run pod through
-`--annotation-prefix=dryrun.x/`. Without that, the main `sync` instance would pick the object up and write the
-records. These two (`--namespace=`, `--annotation-prefix=`) are the only changed arguments; delete the namespace
+namespace that `--namespace=` points at (the only changed argument). The external-dns CRD source does not read the
+controller annotation, so an annotation cannot hide the object from another instance. What keeps the main `sync`
+instance out is that its domain filters do not include the test zone;
+`scripts/check-wp-public-zone-safety.py` enforces that. Never copy this recipe for names inside a zone the main
+instance lists. Delete the namespace
 afterwards. Expect records
 read greater than zero and exactly four creates (the two CNAMEs and their two `k8s.cname-*` TXT records), no update
 and no delete. A dry run without the zone id selects no zone and proves nothing.

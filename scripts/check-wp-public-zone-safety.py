@@ -31,6 +31,10 @@ HOSTS = {f"wptest-a.${{{VAR}:-brtest.invalid}}", f"wptest-b.${{{VAR}:-brtest.inv
 DNS_DIR = "kubernetes/apps/network/cloudflare-dns/app"
 BRTEST_RELEASE = "cloudflare-dns-brtest"
 FORBIDDEN_ARGS = ("--regex-domain-filter", "--exclude-domains", "--regex-domain-exclusion", "--domain-filter")
+ALLOWED_VALUE_KEYS = {
+    "provider", "env", "extraArgs", "triggerLoopOnEvent", "policy", "sources", "txtPrefix", "txtOwnerId",
+    "domainFilters", "serviceMonitor", "podAnnotations", "fullnameOverride",
+}
 ALLOWED_ARGS = sorted([
     "--cloudflare-dns-records-per-page=1000",
     "--cloudflare-proxied",
@@ -82,7 +86,15 @@ def check_external_dns(root: Path, problems: list[str]) -> None:
                 problems.append(f"{path}: {name} needs its own txtOwnerId (not 'default'), got {owner!r}")
             if values.get("sources") != ["crd"]:
                 problems.append(f"{path}: {name} sources must be ['crd'], got {values.get('sources')!r}")
-            args = [str(a) for a in values.get("extraArgs") or []]
+            # Every values key can render a flag (managedRecordTypes, registry, namespaced ...): pin the key set.
+            keys = set(values)
+            if keys != ALLOWED_VALUE_KEYS:
+                problems.append(f"{path}: {name} values keys must be exactly the reviewed set; unexpected {sorted(keys - ALLOWED_VALUE_KEYS)}, missing {sorted(ALLOWED_VALUE_KEYS - keys)}")
+            if values.get("txtPrefix") != "k8s.":
+                problems.append(f"{path}: {name} txtPrefix must be 'k8s.', got {values.get('txtPrefix')!r}")
+            if not isinstance(values.get("extraArgs"), list):
+                problems.append(f"{path}: {name} extraArgs must be a list (the chart also accepts a map)")
+            args = [str(a) for a in (values.get("extraArgs") if isinstance(values.get("extraArgs"), list) else [])]
             if not any(a.startswith("--namespace=") for a in args):
                 problems.append(f"{path}: {name} must pass --namespace=<ns> so it reads one namespace")
             # v0.23 matches the zone NAME against domainFilters, so the two exact hosts never select a zone.
