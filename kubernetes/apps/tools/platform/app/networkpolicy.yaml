@@ -1,0 +1,14 @@
+---
+# Default deny both ways. A static site needs no egress at all (no DNS, no database, no internet), so there is no
+# allow-dns either. The only way in is the gateway allow in ciliumnetworkpolicy.yaml. Not covered, because Cilium
+# lets host traffic in: the node, hostNetwork pods and anyone with pods/portforward or services/proxy rights.
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/networking.k8s.io/networkpolicy_v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

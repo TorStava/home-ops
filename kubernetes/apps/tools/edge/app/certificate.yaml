@@ -1,0 +1,16 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cert-manager.io/certificate_v1.json
+# Wildcard certificate for the tools zone, issued by DNS-01. It lives with the gateway (a listener reads its Secret
+# from its own namespace). The name is fixed so the shared gateway file needs no variable to refer to it.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: tools-production
+  namespace: kube-system
+spec:
+  secretName: tools-production-tls
+  issuerRef:
+    name: letsencrypt-production
+    kind: ClusterIssuer
+  commonName: "${SECRET_DOMAIN_TOOLS}"
+  dnsNames: ["${SECRET_DOMAIN_TOOLS}", "*.${SECRET_DOMAIN_TOOLS}"]

@@ -11,6 +11,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 
 - [App inventory](apps.md): generated app, route, backup, monitoring and dependency overview.
 
+- [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
@@ -34,6 +35,8 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Storage inventory](storage-inventory.md): every PVC with class, requested and used size, backup coverage, orphans and shrink candidates.
 - [Tools zone takedown](tools-takedown.md): take tools dark and restore them with `scripts/tools-takedown`; snapshots, held merges, exit codes.
 - [Tools zone takedown: state table](tools-takedown-state-table.md): design of the scripted takedown (#1428): states, snapshot format, resume rules.
+- [Tools zone hosting](tools-hosting.md): add or remove a tool, take one tool or the whole zone offline by hand, bring it back.
+- [Public design](design.md): how the public screens look and what they must meet.
 - [Talos reboot investigation](talos-reboot-investigation.md): runbook for an unexplained node reboot.
 - [Observability coverage](observability-coverage.md): which apps have metrics and dashboards, and the gaps.
 - [Public WordPress test platform](wp-public.md): the `wp-public` namespace, its stacks and reset job.
@@ -43,3 +46,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 
 - [ADR 0001](adr/0001-authentik-config-as-blueprints.md): Authentik configuration as blueprints, not Terraform.
 - [ADR 0002](adr/0002-pod-security-and-network-policy.md): Pod Security exemptions and NetworkPolicy rollout order.
+- [ADR 0003](adr/0003-tools-zone-wildcard.md): the tools zone on a wildcard listener, with an admission-checked namespace.
