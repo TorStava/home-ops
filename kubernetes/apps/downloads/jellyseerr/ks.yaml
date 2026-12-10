@@ -16,6 +16,8 @@ spec:
   dependsOn:
     - name: openebs
       namespace: openebs-system
+    - name: volsync
+      namespace: volsync-system
   interval: 1h
   path: ./kubernetes/apps/downloads/jellyseerr/app
   postBuild:
