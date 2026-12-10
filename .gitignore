@@ -32,6 +32,7 @@ secret.yaml
 /docs/*
 !/docs/adr/
 !/docs/ci-lint.md
+!/docs/cluster-secret-keys.md
 !/docs/alert-rule-tests.md
 !/docs/flux-alerts.md
 !/docs/cert-expiry.md
