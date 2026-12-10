@@ -84,6 +84,8 @@ spec:
       namespace: database
     - name: tubearchivist-elasticsearch
       namespace: *namespace
+    - name: volsync
+      namespace: volsync-system
   components:
     - ../../../../components/common
     - ../../../../components/gatus/guarded
