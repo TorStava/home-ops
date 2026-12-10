@@ -32,4 +32,5 @@ secret.yaml
 /docs/*
 !/docs/adr/
 !/docs/cert-expiry.md
+!/docs/flux-reconcile-audit.md
 !/docs/immich-metrics.md

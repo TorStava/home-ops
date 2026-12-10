@@ -12,10 +12,12 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
+- [Flux Kustomization audit](flux-reconcile-audit.md): timeouts, health checks and dependsOn per Kustomization, and what was left.
 - [Fleet status page](fleet-status-page.md): the self-contained HTML page about the agents' work.
 - [Flux reconciliation alerts](flux-alerts.md): the alert for a Ready condition that stays False.
 - [Gatus coverage](gatus.md): which routes have a Gatus check, and the reason for those that have none.
 - [Immich direct upload](immich-direct.md): a second address for large phone uploads that bypasses Cloudflare.
+- [Immich metrics targets](immich-metrics.md): the two metrics ports the ServiceMonitor scrapes.
 - [Logs: backup of Loki's volume](logs-backup.md): VolSync schedules and restic repositories for Loki.
 - [Logs](logs.md): labels, retention and alerts for Alloy and Loki.
 - [Maintainerr upgrades](maintainerr.md): where its state lives and what to check before an upgrade.

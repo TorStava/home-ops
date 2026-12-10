@@ -29,6 +29,8 @@ spec:
       namespace: database
     - name: dragonfly-cluster
       namespace: database
+    - name: volsync
+      namespace: volsync-system
   components:
     - ../../../../components/common
     - ../../../../components/gatus/guarded
