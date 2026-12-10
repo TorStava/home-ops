@@ -1,0 +1,857 @@
+#!/usr/bin/env python3
+"""Take tools in the tools zone dark, and bring them back exactly as they were.
+
+The design, every rule and its test: docs/tools-takedown-state-table.md. Operator notes: docs/tools-takedown.md.
+Standard library only; kubectl and flux run as subprocesses with JSON output.
+"""
+
+import argparse
+import copy
+import datetime
+import fcntl
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+NS = "tools"
+FLUX_NS = "flux-system"
+PLATFORM = "tools-platform"
+RUNBOOK = 'docs/tools-hosting.md, "Takedown"'
+
+KS_NAME = "kustomize.toolkit.fluxcd.io/name"
+KS_NS = "kustomize.toolkit.fluxcd.io/namespace"
+HR_NAME = "helm.toolkit.fluxcd.io/name"
+HR_NS = "helm.toolkit.fluxcd.io/namespace"
+LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
+
+KS_RESOURCE = "kustomizations.kustomize.toolkit.fluxcd.io"
+HR_RESOURCE = "helmreleases.helm.toolkit.fluxcd.io"
+TOOLS_RESOURCES = [
+    HR_RESOURCE,
+    "deployments.apps",
+    "statefulsets.apps",
+    "daemonsets.apps",
+    "cronjobs.batch",
+    "jobs.batch",
+    "pods",
+    "horizontalpodautoscalers.autoscaling",
+    "scaledobjects.keda.sh",
+    "httproutes.gateway.networking.k8s.io",
+    "grpcroutes.gateway.networking.k8s.io",
+]
+WORKLOADS = {"Deployment": "deployment.apps", "StatefulSet": "statefulset.apps"}
+ROUTES = {"HTTPRoute": "httproute.gateway.networking.k8s.io", "GRPCRoute": "grpcroute.gateway.networking.k8s.io"}
+# Kinds that undo or escape a scale to 0, or that the script cannot restore: any of them refuses a takedown.
+REFUSED_KINDS = {
+    "DaemonSet": "a DaemonSet cannot be scaled to 0",
+    "CronJob": "a CronJob starts new pods on its schedule",
+    "Job": "a Job's pods are not scaled",
+    "HorizontalPodAutoscaler": "an HPA undoes a scale to 0",
+    "ScaledObject": "a KEDA ScaledObject undoes a scale to 0",
+}
+PHASES = ("recorded", "dark", "restoring")
+SCOPES = ("zone", "tools")
+
+DESCRIPTION = """\
+Take tools in the tools zone dark, and bring them back exactly as they were.
+
+  down <tool>...      take the named tools dark
+  down --zone         take every tool and the landing page (tools-site) dark; never tools-platform
+  up <tool>...        restore the named tools to their snapshot
+  up --all            restore every recorded tool
+  status              read only: each recorded tool, its state, and tools live under a zone takedown
+
+A tool is named by its Kustomization (tools-foo) or its HelmRelease (foo). down suspends the Flux objects first,
+then scales Deployments and StatefulSets to 0 and deletes HTTPRoutes and GRPCRoutes. up creates the recorded
+routes and scales back while Flux is still suspended, resumes and reconciles only what was active before, then
+converges again and verifies.
+
+The snapshot wins over git: up restores the recorded replicas and routes even if a merge changed them while the
+tool was dark. Merges to kubernetes/apps/tools/ stay held while any tool is dark. A tool you want kept dark
+(under investigation) stays dark by not naming it in up.
+
+Snapshots are kept in $TOOLS_TAKEDOWN_STATE, else ${XDG_STATE_HOME:-~/.local/state}/tools-takedown. They hold
+real hostnames: the directory must not be inside a git work tree. A verified up moves a snapshot to restored/.
+
+Exit codes: 0 done and verified; 2 refused before any change (usage, unknown or ambiguous name, unmatched
+resource in tools, invalid snapshot); 1 failed or not verified after changes began (the snapshot is kept, so a
+re-run resumes); 3 another run holds the lock.
+
+If the script refuses, take the tool down by hand: docs/tools-hosting.md, "Takedown".
+"""
+
+
+class Refused(Exception):
+    """Stop before any change: exit 2."""
+
+
+class Failed(Exception):
+    """Stop after changes began, or a read failed: exit 1."""
+
+
+def now_utc():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def say(msg=""):
+    print(msg, flush=True)
+
+
+def warn(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+# Reading the cluster
+
+
+def kubectl_get(resources, namespace):
+    argv = ["kubectl", "get", resources, *(["-A"] if namespace is None else ["-n", namespace]), "-o", "json"]
+    p = subprocess.run(argv, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise Failed(f"{shlex.join(argv)} failed: {p.stderr.strip()}")
+    try:
+        return json.loads(p.stdout).get("items", [])
+    except ValueError as e:
+        raise Failed(f"{shlex.join(argv)}: output is not JSON ({e})")
+
+
+def read_flux():
+    return kubectl_get(KS_RESOURCE, None), kubectl_get(HR_RESOURCE, NS)
+
+
+def read_tools_namespace():
+    try:
+        return kubectl_get(",".join(TOOLS_RESOURCES), NS)
+    except Failed as e:
+        if "doesn't have a resource type" not in str(e):
+            raise
+    items = []  # one kind is not installed (no KEDA, no GRPCRoute): read the others one at a time
+    for resource in TOOLS_RESOURCES:
+        try:
+            items += kubectl_get(resource, NS)
+        except Failed as e:
+            if "doesn't have a resource type" not in str(e):
+                raise
+    return items
+
+
+def read_cluster():
+    return Model(kubectl_get(KS_RESOURCE, None), read_tools_namespace())
+
+
+def labels(obj):
+    return obj.get("metadata", {}).get("labels") or {}
+
+
+def name_of(obj):
+    return obj["metadata"]["name"]
+
+
+def suspended(obj):
+    return bool((obj.get("spec") or {}).get("suspend", False))
+
+
+def replicas(obj):
+    value = (obj.get("spec") or {}).get("replicas")
+    return 1 if value is None else value
+
+
+def running(obj):
+    return (obj.get("status") or {}).get("replicas") or 0
+
+
+def reconciling(obj):
+    return any(c.get("type") == "Reconciling" and c.get("status") == "True"
+               for c in (obj.get("status") or {}).get("conditions") or [])
+
+
+class Tool:
+    def __init__(self, ks):
+        self.name = name_of(ks)
+        self.ks = ks
+        self.hrs = {}
+        self.workloads = {}
+        self.routes = {}
+
+
+class Model:
+    """One read of the cluster: the tools, each with what it owns, and what belongs to no tool."""
+
+    def __init__(self, ks_items, items):
+        self.tools = {}
+        self.unmatched = []  # (kind, name, reason)
+        self.unmatched_workloads = {}
+        self.routes_in_ns = set()
+        self.workloads_in_ns = {}
+        for ks in ks_items:
+            meta = ks["metadata"]
+            if (ks.get("spec") or {}).get("targetNamespace") != NS:
+                continue
+            if meta.get("namespace") == FLUX_NS and meta["name"] == PLATFORM:
+                continue
+            if meta.get("namespace") == FLUX_NS and meta["name"].startswith("tools-"):
+                self.tools[meta["name"]] = Tool(ks)
+            else:
+                self.unmatched.append(("Kustomization", f"{meta.get('namespace')}/{meta['name']}",
+                                       "targets tools but is not a flux-system Kustomization named tools-*"))
+        hr_owner = {}
+        for obj in items:
+            if obj.get("kind") != "HelmRelease":
+                continue
+            lab = labels(obj)
+            tool = self.tools.get(lab.get(KS_NAME)) if lab.get(KS_NS) == FLUX_NS else None
+            if tool is None:
+                self.unmatched.append(("HelmRelease", name_of(obj), "no tool Kustomization owns it"))
+            else:
+                tool.hrs[name_of(obj)] = obj
+                hr_owner[name_of(obj)] = tool
+        for obj in items:
+            kind, name = obj.get("kind"), name_of(obj)
+            if kind in REFUSED_KINDS:
+                self.unmatched.append((kind, name, REFUSED_KINDS[kind]))
+            elif kind == "Pod":
+                if not obj["metadata"].get("ownerReferences"):
+                    self.unmatched.append((kind, name, "a Pod without an owner"))
+            elif kind in WORKLOADS or kind in ROUTES:
+                if kind in ROUTES:
+                    self.routes_in_ns.add((kind, name))
+                else:
+                    self.workloads_in_ns[(kind, name)] = obj
+                tool = self.owner(obj, hr_owner)
+                if tool is None:
+                    self.unmatched.append((kind, name, "no tool or HelmRelease of a tool owns it"))
+                    if kind in WORKLOADS:
+                        self.unmatched_workloads[(kind, name)] = obj
+                elif kind in WORKLOADS:
+                    tool.workloads[(kind, name)] = obj
+                else:
+                    tool.routes[(kind, name)] = obj
+
+    def owner(self, obj, hr_owner):
+        lab = labels(obj)
+        if lab.get(HR_NAME):
+            return hr_owner.get(lab[HR_NAME]) if lab.get(HR_NS) == NS else None
+        if lab.get(KS_NAME) and lab.get(KS_NS) == FLUX_NS:
+            return self.tools.get(lab[KS_NAME])
+        return None
+
+
+def describe(unmatched):
+    return "\n".join(f"  {kind} {name}: {reason}" for kind, name, reason in unmatched)
+
+
+# Snapshots
+
+
+def state_dir():
+    path = os.environ.get("TOOLS_TAKEDOWN_STATE")
+    if not path:
+        base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+        path = os.path.join(base, "tools-takedown")
+    return Path(path).expanduser().absolute()
+
+
+def git_work_tree(path):
+    for d in [path, *path.parents]:
+        if (d / ".git").exists():
+            return d
+    return None
+
+
+def snapshot_files(state):
+    if not state.is_dir():
+        return {}
+    return {p.stem: p for p in sorted(state.glob("*.json")) if p.is_file()}
+
+
+def validate(data, stem):
+    """Every rule from the "Snapshot" section; returns the first problem, or None."""
+    if not isinstance(data, dict):
+        return "not a JSON object"
+    if data.get("version") != 1:
+        return f"version is {data.get('version')!r}, not 1"
+    if data.get("tool") != stem:
+        return f"tool {data.get('tool')!r} does not match the file name"
+    if data.get("phase") not in PHASES:
+        return f"phase {data.get('phase')!r} is not one of {', '.join(PHASES)}"
+    if data.get("scope") not in SCOPES:
+        return f"scope {data.get('scope')!r} is not one of {', '.join(SCOPES)}"
+    if not isinstance(data.get("taken_at"), str):
+        return "taken_at is missing"
+    ks = data.get("kustomization")
+    if not isinstance(ks, dict) or ks.get("name") != stem or not isinstance(ks.get("suspended"), bool):
+        return "kustomization must be {name: <file name>, suspended: true|false}"
+    for key in ("helmreleases", "workloads", "routes"):
+        if not isinstance(data.get(key), list):
+            return f"{key} must be a list"
+    seen = set()
+    for hr in data["helmreleases"]:
+        if not isinstance(hr, dict) or not isinstance(hr.get("name"), str) or not isinstance(hr.get("suspended"), bool):
+            return "every helmrelease needs a name and a boolean suspended"
+        if hr["name"] in seen:
+            return f"helmrelease {hr['name']} is listed twice"
+        seen.add(hr["name"])
+    seen = set()
+    for w in data["workloads"]:
+        if not isinstance(w, dict) or w.get("kind") not in WORKLOADS or not isinstance(w.get("name"), str):
+            return f"workload {w!r}: kind must be one of {', '.join(WORKLOADS)}, with a name"
+        n = w.get("replicas")
+        if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+            return f"workload {w['name']}: replicas {n!r} is not an integer of 0 or more"
+        if w.get("found") not in ("snapshot", "after-suspend"):
+            return f"workload {w['name']}: found must be snapshot or after-suspend"
+        if (w["kind"], w["name"]) in seen:
+            return f"workload {w['kind']}/{w['name']} is listed twice"
+        seen.add((w["kind"], w["name"]))
+    seen = set()
+    for r in data["routes"]:
+        meta = r.get("metadata") if isinstance(r, dict) else None
+        if not isinstance(meta, dict) or r.get("kind") not in ROUTES or not isinstance(meta.get("name"), str):
+            return f"route: kind must be one of {', '.join(ROUTES)}, with metadata.name"
+        if not isinstance(r.get("apiVersion"), str) or not isinstance(r.get("spec"), dict):
+            return f"route {meta['name']}: apiVersion and spec are required"
+        if meta.get("namespace") != NS:
+            return f"route {meta['name']}: metadata.namespace is {meta.get('namespace')!r}, not {NS}"
+        if r.get("found", "snapshot") not in ("snapshot", "after-suspend"):
+            return f"route {meta['name']}: found must be snapshot or after-suspend"
+        if (r["kind"], meta["name"]) in seen:
+            return f"route {r['kind']}/{meta['name']} is listed twice"
+        seen.add((r["kind"], meta["name"]))
+    return None
+
+
+def load_snapshot(path):
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise Refused(f"invalid snapshot {path}: {e}. Nothing was changed; fix or move the file.")
+    problem = validate(data, path.stem)
+    if problem:
+        raise Refused(f"invalid snapshot {path}: {problem}. Nothing was changed; fix or move the file.")
+    return data
+
+
+def write_snapshot(state, snap):
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = state / f"{snap['tool']}.json"
+    tmp = state / f".{snap['tool']}.json.tmp"
+    with open(tmp, "w") as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(json.dumps(snap, indent=2) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def set_phase(state, snap, phase):
+    if snap["phase"] != phase:
+        snap["phase"] = phase
+        write_snapshot(state, snap)
+
+
+def archive(state, snap):
+    dest_dir = state / "restored"
+    dest_dir.mkdir(mode=0o700, exist_ok=True)
+    stamp = now_utc().strftime("%Y%m%dT%H%M%SZ")
+    dest, n = dest_dir / f"{snap['tool']}-{stamp}.json", 1
+    while dest.exists():
+        dest, n = dest_dir / f"{snap['tool']}-{stamp}-{n}.json", n + 1
+    os.replace(state / f"{snap['tool']}.json", dest)
+    return dest
+
+
+def clean_route(obj, found):
+    """Keep what recreates the route and keeps Helm's ownership: labels and meta.helm.sh/* annotations."""
+    meta = obj["metadata"]
+    out_meta = {"name": meta["name"], "namespace": meta.get("namespace", NS)}
+    if meta.get("labels"):
+        out_meta["labels"] = dict(meta["labels"])
+    annotations = {k: v for k, v in (meta.get("annotations") or {}).items() if k != LAST_APPLIED}
+    if annotations:
+        out_meta["annotations"] = annotations
+    return {"apiVersion": obj["apiVersion"], "kind": obj["kind"], "metadata": out_meta,
+            "spec": copy.deepcopy(obj.get("spec") or {}), "found": found}
+
+
+def new_snapshot(tool, scope):
+    return {
+        "version": 1,
+        "tool": tool.name,
+        "taken_at": now_utc().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "scope": scope,
+        "phase": "recorded",
+        "kustomization": {"name": tool.name, "suspended": suspended(tool.ks)},
+        "helmreleases": [{"name": n, "suspended": suspended(o)} for n, o in sorted(tool.hrs.items())],
+        "workloads": [{"kind": k, "name": n, "replicas": replicas(o), "found": "snapshot"}
+                      for (k, n), o in sorted(tool.workloads.items())],
+        "routes": [clean_route(o, "snapshot") for _, o in sorted(tool.routes.items())],
+    }
+
+
+def record_new(snap, tool):
+    """Row 9: add what the snapshot lacks, with its live values. A recorded entry is never changed."""
+    added = []
+    hrs = {h["name"] for h in snap["helmreleases"]}
+    for name, obj in sorted(tool.hrs.items()):
+        if name not in hrs:
+            snap["helmreleases"].append({"name": name, "suspended": suspended(obj)})
+            added.append(f"HelmRelease {name}")
+    workloads = {(w["kind"], w["name"]) for w in snap["workloads"]}
+    for (kind, name), obj in sorted(tool.workloads.items()):
+        if (kind, name) not in workloads:
+            snap["workloads"].append({"kind": kind, "name": name, "replicas": replicas(obj), "found": "after-suspend"})
+            added.append(f"{kind} {name}")
+    routes = {(r["kind"], r["metadata"]["name"]) for r in snap["routes"]}
+    for key, obj in sorted(tool.routes.items()):
+        if key not in routes:
+            snap["routes"].append(clean_route(obj, "after-suspend"))
+            added.append(f"{key[0]} {key[1]}")
+    return added
+
+
+# Commands
+
+
+def ns_of(kind):
+    return FLUX_NS if kind == "kustomization" else NS
+
+
+class Runner:
+    def __init__(self, timeout, poll, dry_run):
+        self.timeout = timeout
+        self.poll = poll
+        self.dry_run = dry_run
+
+    def run(self, argv, stdin=None, note=""):
+        line = shlex.join(argv) + (f"   # {note}" if note else "")
+        if self.dry_run:
+            say(f"  {line}")
+            return
+        say(f"+ {line}")
+        p = subprocess.run(argv, input=stdin, capture_output=True, text=True)
+        if p.returncode != 0:
+            raise Failed(f"{shlex.join(argv)} failed: {(p.stderr or p.stdout).strip()}")
+
+    def suspend(self, kind, name):
+        self.run(["flux", "suspend", kind, name, "-n", ns_of(kind)])
+
+    def resume(self, kind, name):
+        self.run(["flux", "resume", kind, name, "-n", ns_of(kind)])
+
+    def reconcile(self, kind, name):
+        # flux reconcile waits until the controller has handled this request, and fails on a failed reconcile.
+        self.run(["flux", "reconcile", kind, name, "-n", ns_of(kind), f"--timeout={self.timeout}s"])
+
+    def scale(self, kind, name, n):
+        self.run(["kubectl", "scale", "-n", NS, f"{WORKLOADS[kind]}/{name}", f"--replicas={n}"])
+
+    def delete_route(self, kind, name):
+        self.run(["kubectl", "delete", "-n", NS, f"{ROUTES[kind]}/{name}", "--ignore-not-found"])
+
+    def create_route(self, route):
+        obj = {k: v for k, v in route.items() if k != "found"}
+        self.run(["kubectl", "create", "-n", NS, "-f", "-"], stdin=json.dumps(obj),
+                 note=f"{route['kind']}/{route['metadata']['name']} from the snapshot")
+
+    def wait(self, what, check):
+        """Poll check() until it returns an empty list of problems, or fail at the timeout."""
+        deadline = time.monotonic() + self.timeout
+        while True:
+            problems = check()
+            if not problems or time.monotonic() >= deadline:
+                return problems
+            time.sleep(self.poll)
+
+
+def resolve(names, model, files):
+    """Each name to a tool's Kustomization name, from the cluster, else from the snapshots (a tool gone from git)."""
+    tools = []
+    for name in names:
+        if name == PLATFORM:
+            raise Refused(f"{PLATFORM} holds the zone's policies and is never taken down or restored by this script.")
+        found = set()
+        if name in model.tools:
+            found.add(name)
+        found |= {t.name for t in model.tools.values() if name in t.hrs}
+        if not found:
+            if name in files:
+                found.add(name)
+            else:
+                for stem, path in files.items():
+                    try:
+                        data = json.loads(path.read_text())
+                        if any(h.get("name") == name for h in data.get("helmreleases", [])):
+                            found.add(stem)
+                    except (OSError, ValueError, AttributeError):
+                        pass
+        if not found:
+            raise Refused(f"no tool named {name!r}: it matches no Kustomization or HelmRelease of a tool in {NS}, "
+                          f"and no snapshot. Nothing was changed.")
+        if len(found) > 1:
+            raise Refused(f"{name!r} is ambiguous: it names {', '.join(sorted(found))}. "
+                          f"Use the Kustomization name. Nothing was changed.")
+        tool = found.pop()
+        if tool not in tools:
+            tools.append(tool)
+    return sorted(tools)
+
+
+def dark_problems(model, scope):
+    problems = []
+    for name in scope:
+        tool = model.tools.get(name)
+        if tool is None:
+            continue
+        if not suspended(tool.ks):
+            problems.append(f"{name}: Kustomization not suspended")
+        problems += [f"{name}: HelmRelease {n} not suspended" for n, o in sorted(tool.hrs.items()) if not suspended(o)]
+        for (kind, n), obj in sorted(tool.workloads.items()):
+            if replicas(obj) != 0 or running(obj) != 0:
+                problems.append(f"{name}: {kind} {n} has {replicas(obj)} replicas, {running(obj)} running")
+        problems += [f"{name}: {kind} {n} still exists" for (kind, n) in sorted(tool.routes)]
+    return problems
+
+
+def restored_problems(model, snap):
+    name = snap["tool"]
+    tool = model.tools[name]
+    problems = []
+    if suspended(tool.ks) != snap["kustomization"]["suspended"]:
+        problems.append(f"{name}: Kustomization suspend is {suspended(tool.ks)}, recorded "
+                        f"{snap['kustomization']['suspended']}")
+    for hr in snap["helmreleases"]:
+        obj = tool.hrs.get(hr["name"])
+        if obj is not None and suspended(obj) != hr["suspended"]:
+            problems.append(f"{name}: HelmRelease {hr['name']} suspend is {suspended(obj)}, recorded {hr['suspended']}")
+    for w in snap["workloads"]:
+        obj = tool.workloads.get((w["kind"], w["name"]))
+        if obj is not None and replicas(obj) != w["replicas"]:
+            problems.append(f"{name}: {w['kind']} {w['name']} has {replicas(obj)} replicas, recorded {w['replicas']}")
+    recorded = {(r["kind"], r["metadata"]["name"]) for r in snap["routes"]}
+    for kind, n in sorted(recorded - set(tool.routes)):
+        problems.append(f"{name}: {kind} {n} is missing")
+    for kind, n in sorted(set(tool.routes) - recorded):
+        problems.append(f"{name}: {kind} {n} exists but was not recorded")
+    return problems
+
+
+# down
+
+
+def down(args, state, runner):
+    model = read_cluster()
+    files = snapshot_files(state)
+    scope = sorted(set(model.tools) | set(files)) if args.zone else resolve(args.tools, model, files)
+    snaps = {name: load_snapshot(files[name]) for name in scope if name in files}
+    gone = [name for name in scope if name not in model.tools]
+    for name in gone:
+        say(f"notice: {name}: its Kustomization is gone; skipped. `up {name}` archives the snapshot.")
+    scope = [name for name in scope if name in model.tools]
+    new = [name for name in scope if name not in snaps]
+    if new and model.unmatched:
+        raise Refused(f"these resources in {NS} belong to no tool, or cannot be taken dark by scaling to 0:\n"
+                      f"{describe(model.unmatched)}\nNothing was changed. Take the tools down by hand: {RUNBOOK}.")
+    if not scope:
+        raise Refused("no tool to take down. Nothing was changed.")
+    scope_name = "zone" if args.zone else "tools"
+    if runner.dry_run:
+        say(f"Dry run: nothing is changed. down would snapshot {', '.join(new) or 'nothing new'} "
+            f"(resuming {', '.join(sorted(snaps)) or 'none'}), then run:")
+        for name in scope:
+            runner.suspend("kustomization", name)
+        for name in scope:
+            for hr in sorted(model.tools[name].hrs):
+                runner.suspend("helmrelease", hr)
+        say("  (wait out reconciles in flight, re-read and record anything new, then:)")
+        for name in scope:
+            for kind, n in sorted(model.tools[name].workloads):
+                runner.scale(kind, n, 0)
+            for kind, n in sorted(model.tools[name].routes):
+                runner.delete_route(kind, n)
+        return 0
+
+    for name in new:
+        snaps[name] = new_snapshot(model.tools[name], scope_name)
+        write_snapshot(state, snaps[name])
+        say(f"snapshot {state / (name + '.json')}")
+    for name in scope:
+        if snaps[name]["phase"] == "restoring":
+            set_phase(state, snaps[name], "recorded")
+
+    # Rows 7 to 9: suspend every Kustomization, then every HelmRelease; wait out reconciles in flight; re-read and
+    # record what appeared. A HelmRelease that appeared is recorded before it is suspended, so loop until none does.
+    for name in scope:
+        runner.suspend("kustomization", name)
+    to_suspend = sorted({(name, hr) for name in scope for hr in model.tools[name].hrs})
+    for _ in range(5):
+        for _, hr in to_suspend:
+            runner.suspend("helmrelease", hr)
+        problems = runner.wait("reconciles in flight", lambda: settled_problems(scope))
+        if problems:
+            raise Failed("still reconciling after the timeout:\n  " + "\n  ".join(problems))
+        model = read_cluster()
+        to_suspend = []
+        for name in scope:
+            tool = model.tools.get(name)
+            if tool is None:
+                continue
+            before = {h["name"] for h in snaps[name]["helmreleases"]}
+            added = record_new(snaps[name], tool)
+            if added:
+                write_snapshot(state, snaps[name])
+                say(f"{name}: recorded after suspension: {', '.join(added)}")
+            to_suspend += [(name, hr) for hr in sorted(tool.hrs) if hr not in before]
+        if not to_suspend:
+            break
+    else:
+        raise Failed("HelmReleases kept appearing after suspension; take the tools down by hand: " + RUNBOOK)
+
+    # Rows 10 and 11: scale every workload to 0, delete every route, by name.
+    for name in scope:
+        tool = model.tools.get(name)
+        for kind, n in sorted(tool.workloads if tool else {}):
+            runner.scale(kind, n, 0)
+    unmatched = list(model.unmatched)
+    if args.zone:
+        for kind, n in sorted(model.unmatched_workloads):
+            runner.scale(kind, n, 0)
+    for name in scope:
+        tool = model.tools.get(name)
+        for kind, n in sorted(tool.routes if tool else {}):
+            runner.delete_route(kind, n)
+
+    # Row 12: verify dark.
+    problems = runner.wait("dark", lambda: dark_problems(read_cluster(), scope))
+    failed = {p.split(":", 1)[0] for p in problems}
+    for name in scope:
+        if name not in failed:
+            set_phase(state, snaps[name], "dark")
+    if problems:
+        raise Failed("not dark after the timeout; the snapshots are kept, run down again:\n  " + "\n  ".join(problems))
+    if unmatched:
+        what = "scaled to 0 (not recorded: up will not restore them)" if args.zone else "left alone (single-tool down)"
+        raise Failed(f"{', '.join(scope)} dark, but these resources in {NS} belong to no tool; workloads were {what}:\n"
+                     f"{describe(unmatched)}\nCheck them by hand: {RUNBOOK}.")
+    say(f"dark: {', '.join(scope)}")
+    return 0
+
+
+def settled_problems(scope):
+    ks_items, hr_items = read_flux()
+    problems = [f"Kustomization {name_of(o)}" for o in ks_items
+                if o["metadata"].get("namespace") == FLUX_NS and name_of(o) in scope and reconciling(o)]
+    owned = [o for o in hr_items if labels(o).get(KS_NAME) in scope and labels(o).get(KS_NS) == FLUX_NS]
+    return problems + [f"HelmRelease {name_of(o)}" for o in owned if reconciling(o)]
+
+
+# up
+
+
+def converge(runner, model, snap, notices):
+    """Rows 16 and 18: make the tool's suspends, routes and replicas match the snapshot, Flux still as it is."""
+    tool = model.tools[snap["tool"]]
+    if snap["kustomization"]["suspended"] and not suspended(tool.ks):
+        runner.suspend("kustomization", tool.name)
+    for hr in snap["helmreleases"]:
+        obj = tool.hrs.get(hr["name"])
+        if obj is not None and hr["suspended"] and not suspended(obj):
+            runner.suspend("helmrelease", hr["name"])
+    recorded = {(r["kind"], r["metadata"]["name"]): r for r in snap["routes"]}
+    for key, route in sorted(recorded.items()):
+        if key not in model.routes_in_ns:
+            runner.create_route(route)
+    for kind, n in sorted(set(tool.routes) - set(recorded)):
+        runner.delete_route(kind, n)
+    for w in snap["workloads"]:
+        obj = tool.workloads.get((w["kind"], w["name"]))
+        if obj is None:
+            notices.add(f"notice: {tool.name}: recorded {w['kind']} {w['name']} is gone; it cannot be rebuilt "
+                        f"from a replica count. The rest of the tool is restored.")
+        elif replicas(obj) != w["replicas"]:
+            runner.scale(w["kind"], w["name"], w["replicas"])
+
+
+def resume(runner, model, snap):
+    """Row 17: resume and reconcile what was active, the Kustomization before its HelmReleases. Never --force."""
+    tool = model.tools[snap["tool"]]
+    if not snap["kustomization"]["suspended"]:
+        if suspended(tool.ks):
+            runner.resume("kustomization", tool.name)
+        runner.reconcile("kustomization", tool.name)
+    for hr in snap["helmreleases"]:
+        obj = tool.hrs.get(hr["name"])
+        if hr["suspended"] or obj is None:
+            continue
+        if suspended(obj):
+            runner.resume("helmrelease", hr["name"])
+        runner.reconcile("helmrelease", hr["name"])
+
+
+def up(args, state, runner):
+    model = read_cluster()
+    files = snapshot_files(state)
+    if args.all:
+        scope = sorted(files)
+        if not scope:
+            raise Refused(f"no snapshot in {state}: nothing is recorded, so there is nothing to restore.")
+    else:
+        scope = resolve(args.tools, model, files)
+        missing = [name for name in scope if name not in files]
+        if missing:
+            raise Refused(f"no snapshot for {', '.join(missing)} in {state}: up restores only what down recorded. "
+                          f"Nothing was changed.")
+    snaps = {name: load_snapshot(files[name]) for name in scope}
+    gone = [name for name in scope if name not in model.tools]
+    active = [name for name in scope if name in model.tools]
+    notices = set()
+    if runner.dry_run:
+        say("Dry run: nothing is changed. up would run, while Flux is still suspended:")
+        for name in gone:
+            say(f"  (archive {name}: its Kustomization is gone)")
+        for name in active:
+            converge(runner, model, snaps[name], notices)
+        say("  then resume and reconcile what was active:")
+        for name in active:
+            resume(runner, model, snaps[name])
+        say("  then converge again and verify.")
+        for line in sorted(notices):
+            say(line)
+        return 0
+
+    for name in scope:
+        set_phase(state, snaps[name], "restoring")
+    for name in gone:
+        dest = archive(state, snaps[name])
+        say(f"notice: {name}: its Kustomization is gone (removed from git while dark), so nothing is restored. "
+            f"Snapshot archived to {dest}.")
+    for name in active:
+        converge(runner, model, snaps[name], notices)
+    for name in active:
+        resume(runner, model, snaps[name])
+    model = read_cluster()
+    for name in active:
+        if name not in model.tools:
+            raise Failed(f"{name}: its Kustomization disappeared during up; run up again.")
+        converge(runner, model, snaps[name], notices)
+    model = read_cluster()
+    problems = []
+    for name in active:
+        mine = restored_problems(model, snaps[name])
+        if mine:
+            problems += mine
+        else:
+            say(f"restored: {name} (snapshot archived to {archive(state, snaps[name])})")
+    for line in sorted(notices):
+        say(line)
+    if problems:
+        raise Failed("not restored; the snapshots are kept, run up again:\n  " + "\n  ".join(problems))
+    return 0
+
+
+# status
+
+
+def status(args, state, runner):
+    model = read_cluster()
+    files = snapshot_files(state)
+    snaps = {name: load_snapshot(path) for name, path in files.items()}
+    if not snaps:
+        say(f"no snapshot in {state}: no tool is recorded as taken down.")
+    for name, snap in sorted(snaps.items()):
+        if name not in model.tools:
+            cluster = "Kustomization gone; `up` archives the snapshot"
+        else:
+            dark = dark_problems(model, [name])
+            restored = restored_problems(model, snap)
+            cluster = "dark" if not dark else ("as recorded (restored)" if not restored else
+                                               "NOT dark: " + "; ".join(p.split(": ", 1)[1] for p in dark))
+        say(f"{name:<28} {snap['phase'].upper():<10} scope={snap['scope']:<6} taken {snap['taken_at']}  "
+            f"cluster: {cluster}")
+    zone = any(s["scope"] == "zone" for s in snaps.values())
+    for name in sorted(set(model.tools) - set(snaps)):
+        if zone:
+            say(f"{name:<28} LIVE       not recorded, and live while a zone takedown is recorded: "
+                f"run `down --zone` again")
+        else:
+            say(f"{name:<28} LIVE")
+    if model.unmatched:
+        say(f"resources in {NS} that belong to no tool (down refuses while they exist):\n{describe(model.unmatched)}")
+    return 0
+
+
+# Entry
+
+
+def parse(argv):
+    parser = argparse.ArgumentParser(prog="tools-takedown", description=DESCRIPTION,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True, metavar="{down,up,status}")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--dry-run", action="store_true", help="read only: print the planned commands")
+    common.add_argument("--timeout", type=int, default=None,
+                        help="seconds to wait for reconciles and for dark (default $TOOLS_TAKEDOWN_TIMEOUT or 300)")
+    p_down = sub.add_parser("down", parents=[common], help="take tools dark")
+    p_down.add_argument("tools", nargs="*", metavar="tool")
+    p_down.add_argument("--zone", action="store_true", help="every tool and the landing page")
+    p_up = sub.add_parser("up", parents=[common], help="restore tools to their snapshot")
+    p_up.add_argument("tools", nargs="*", metavar="tool")
+    p_up.add_argument("--all", action="store_true", help="every recorded tool")
+    sub.add_parser("status", help="read only: recorded tools and the cluster")
+    args = parser.parse_args(argv)
+    if args.command == "down" and bool(args.tools) == bool(args.zone):
+        p_down.error("name one or more tools, or --zone (not both)")
+    if args.command == "up" and bool(args.tools) == bool(args.all):
+        p_up.error("name one or more tools, or --all (not both)")
+    if args.command != "status":
+        timeout = args.timeout if args.timeout is not None else os.environ.get("TOOLS_TAKEDOWN_TIMEOUT", "300")
+        try:
+            args.timeout = int(timeout)
+        except ValueError:
+            args.timeout = -1
+        if args.timeout <= 0:
+            (p_down if args.command == "down" else p_up).error("timeout must be a whole number of seconds above 0")
+    try:
+        args.poll = float(os.environ.get("TOOLS_TAKEDOWN_POLL", "2"))
+    except ValueError:
+        parser.error("TOOLS_TAKEDOWN_POLL must be a number of seconds")
+    return args
+
+
+def main(argv):
+    args = parse(argv)
+    state = state_dir()
+    repo = git_work_tree(state)
+    if repo is not None:
+        warn(f"refused: the state directory {state} is inside the git work tree {repo}. Snapshots hold real "
+             f"hostnames and must never be committed. Set TOOLS_TAKEDOWN_STATE to a directory outside it.")
+        return 2
+    dry_run = getattr(args, "dry_run", False)
+    runner = Runner(getattr(args, "timeout", 300), args.poll, dry_run)
+    lock = None
+    if args.command != "status" and not dry_run:
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = open(state / ".lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            warn(f"another tools-takedown run holds {state / '.lock'}; nothing was read or changed.")
+            return 3
+    try:
+        return {"down": down, "up": up, "status": status}[args.command](args, state, runner)
+    except Refused as e:
+        warn(f"refused: {e}")
+        return 2
+    except Failed as e:
+        warn(f"failed: {e}")
+        return 1
+    finally:
+        if lock is not None:
+            lock.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

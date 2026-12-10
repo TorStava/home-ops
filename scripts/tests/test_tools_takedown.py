@@ -31,7 +31,7 @@ HR_NS = "helm.toolkit.fluxcd.io/namespace"
 LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
 RUNBOOK = "docs/tools-hosting.md"
 
-STUB = """#!{python} -I -S
+STUB = """#!{python} -IS
 import sys
 sys.path.insert(0, {here!r})
 import fake_flux_cluster

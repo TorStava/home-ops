@@ -234,6 +234,12 @@ def kubectl(cluster, pos, flags, stdin):
         return 0
     if verb == "create" and flags.get("f") == "-":
         obj = json.loads(stdin)
+        # Like kubectl's default strict field validation and the API server's create checks.
+        unknown = sorted(set(obj) - {"apiVersion", "kind", "metadata", "spec"})
+        if unknown:
+            return fail(f'Error from server (BadRequest): strict decoding error: unknown field "{unknown[0]}"')
+        if obj["metadata"].get("resourceVersion"):
+            return fail("Error from server (BadRequest): resourceVersion should not be set on objects to be created")
         obj["metadata"].setdefault("namespace", ns)
         if obj["metadata"]["namespace"] != ns:
             return fail("error: the namespace from the provided object does not match")
