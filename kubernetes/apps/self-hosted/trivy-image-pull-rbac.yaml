@@ -6,7 +6,11 @@ metadata:
   name: trivy-image-pulls
 rules:
   - apiGroups: [""]
-    resources: ["secrets", "serviceaccounts"]
+    resources: ["secrets"]
+    resourceNames: ["afterword-ghcr", "slektly-ghcr", "turvis-ghcr"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
     verbs: ["get"]
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/rbac.authorization.k8s.io/rolebinding_v1.json

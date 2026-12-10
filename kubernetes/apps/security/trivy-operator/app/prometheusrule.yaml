@@ -13,11 +13,12 @@ spec:
             max by (namespace, k8s_label_app_kubernetes_io_instance) (
               trivy_image_vulnerabilities{
                 namespace="self-hosted",
-                k8s_label_app_kubernetes_io_instance=~"turvis|slektly|afterword",
+                k8s_label_app_kubernetes_io_instance=~"turvis|turvis-.+|slektly|afterword",
                 severity="Critical"
               }
             ) > 0
           for: 15m
+          keep_firing_for: 1h
           labels:
             severity: warning
           annotations:

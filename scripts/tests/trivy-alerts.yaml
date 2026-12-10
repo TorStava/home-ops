@@ -32,6 +32,33 @@ tests:
             exp_annotations:
               summary: "Critical image vulnerability in turvis"
               description: "At least one image report in self-hosted has shown a critical vulnerability for 15 minutes. Check VulnerabilityReport for the affected image and available fixes."
-      - eval_time: 20m
+      - eval_time: 80m
         alertname: TrivyProductionCriticalVulnerability
         exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'trivy_image_vulnerabilities{namespace="self-hosted",k8s_label_app_kubernetes_io_instance="slektly",severity="Critical"}'
+        values: '1x30 stale 1x31'
+      - series: 'trivy_image_vulnerabilities{namespace="self-hosted",k8s_label_app_kubernetes_io_instance="turvis-keycloak",severity="Critical"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: TrivyProductionCriticalVulnerability
+        exp_alerts: &production_alerts
+          - exp_labels:
+              namespace: self-hosted
+              k8s_label_app_kubernetes_io_instance: slektly
+              severity: warning
+            exp_annotations:
+              summary: "Critical image vulnerability in slektly"
+              description: "At least one image report in self-hosted has shown a critical vulnerability for 15 minutes. Check VulnerabilityReport for the affected image and available fixes."
+          - exp_labels:
+              namespace: self-hosted
+              k8s_label_app_kubernetes_io_instance: turvis-keycloak
+              severity: warning
+            exp_annotations:
+              summary: "Critical image vulnerability in turvis-keycloak"
+              description: "At least one image report in self-hosted has shown a critical vulnerability for 15 minutes. Check VulnerabilityReport for the affected image and available fixes."
+      - eval_time: 40m
+        alertname: TrivyProductionCriticalVulnerability
+        exp_alerts: *production_alerts

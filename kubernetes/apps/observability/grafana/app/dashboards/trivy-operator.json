@@ -84,7 +84,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (k8s_label_app_kubernetes_io_instance) (trivy_image_vulnerabilities{namespace=\"self-hosted\",k8s_label_app_kubernetes_io_instance=~\"turvis|slektly|afterword\",severity=\"Critical\"})",
+          "expr": "sum by (k8s_label_app_kubernetes_io_instance) (trivy_image_vulnerabilities{namespace=\"self-hosted\",k8s_label_app_kubernetes_io_instance=~\"turvis|turvis-.+|slektly|afterword\",severity=\"Critical\"})",
           "legendFormat": "{{k8s_label_app_kubernetes_io_instance}}",
           "instant": false,
           "range": true
