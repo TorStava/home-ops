@@ -1,0 +1,32 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: "Tools Site"
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - kubernetes/apps/tools/tools.yaml
+      - kubernetes/apps/tools/site/**
+      - scripts/render-tools-site.py
+      - .github/workflows/tools-site.yaml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Tools pages are rendered from tools.yaml
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check rendered pages
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/render-tools-site.py --check

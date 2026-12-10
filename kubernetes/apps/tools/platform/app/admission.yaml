@@ -1,0 +1,72 @@
+---
+# The external gateway accepts routes from every namespace, and every gateway shares one ingress identity (see
+# ciliumnetworkpolicy.yaml), so what a route may attach to is the real boundary. A route in tools must name the
+# tools listeners of the external gateway, carry hostnames under the tools zone only, and send traffic only to
+# Services in tools. The tools listeners in turn accept routes from the tools namespace only, so a route elsewhere
+# cannot take over a tools hostname.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tools-routes-restricted
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [gateway.networking.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [httproutes]
+  validations:
+    - expression: >-
+        has(object.spec.parentRefs) && size(object.spec.parentRefs) > 0 &&
+        object.spec.parentRefs.all(p, p.name == 'external' && p.?namespace.orValue('') == 'kube-system' &&
+        p.?sectionName.orValue('') in ['https-tools', 'https-tools-apex'])
+      message: routes in tools may attach only to the external gateway's tools listeners (kube-system/external, sections https-tools and https-tools-apex)
+    - expression: >-
+        has(object.spec.hostnames) && size(object.spec.hostnames) > 0 &&
+        object.spec.hostnames.all(h, !h.contains('*') && (h == '${SECRET_DOMAIN_TOOLS}' || h.endsWith('.${SECRET_DOMAIN_TOOLS}')))
+      message: routes in tools need explicit hostnames in the tools zone
+    - expression: >-
+        !has(object.spec.rules) || object.spec.rules.all(r, !has(r.backendRefs) ||
+        r.backendRefs.all(b, b.?namespace.orValue('tools') == 'tools' && b.?kind.orValue('Service') == 'Service'))
+      message: routes in tools may reference Services in tools only
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tools-routes-restricted
+spec:
+  policyName: tools-routes-restricted
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: tools
+---
+# No cross-namespace ReferenceGrants: none in tools (which would expose its Services to routes elsewhere) and
+# none anywhere that names tools as a source (which would let its routes reach other namespaces).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tools-no-referencegrants
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [gateway.networking.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [referencegrants]
+  validations:
+    - expression: >-
+        object.metadata.namespace != 'tools' &&
+        !(has(object.spec.from) && object.spec.from.exists(f, f.?namespace.orValue('') == 'tools'))
+      message: ReferenceGrants in or from tools are forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tools-no-referencegrants
+spec:
+  policyName: tools-no-referencegrants
+  validationActions: [Deny]
