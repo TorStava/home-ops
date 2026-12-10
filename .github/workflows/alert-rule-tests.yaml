@@ -2,14 +2,20 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 name: "Alert Rule Tests"
 
+# Discovery scans every YAML under kubernetes/ for the kind, whatever the file is called, so the
+# trigger covers every manifest filename too (.yaml and .yml, any depth).
 on:
   pull_request:
     branches: ["main"]
-    paths:
-      - "kubernetes/**/*prometheusrule*.yaml"
+    paths: &paths
+      - "kubernetes/**/*.yaml"
+      - "kubernetes/**/*.yml"
       - scripts/test-alert-rules.py
       - scripts/tests/*-alerts.yaml
       - .github/workflows/alert-rule-tests.yaml
+  push:
+    branches: ["main"]
+    paths: *paths
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.number || github.ref }}

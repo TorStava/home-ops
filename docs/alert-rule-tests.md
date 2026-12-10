@@ -25,20 +25,20 @@ change). The tests therefore run against the real expression, not a copy.
 | `cloudflare-dns-alerts.yaml` | ExternalDNS sync |
 | `gatus-alerts.yaml` | Gatus endpoints |
 | `cert-expiry-alerts.yaml` | Gateway certificate expiry (blackbox-exporter) |
-
-The TrueNAS and VM monitoring rules have no fixture yet; they are listed in `UNTESTED` in
-the script and each needs its own follow-up.
+| `truenas-alerts.yaml` | TrueNAS exporters, pools, pressure and disk health |
+| `vm-alerts.yaml` | VM exporter, memory, swap, CPU and I/O pressure |
 
 ## Adding a rule or a fixture
 
 1. Write `scripts/tests/<name>-alerts.yaml` with `rule_files: [rules.yaml]`.
-2. Add it to `RULES` in the script. The script fails when a PrometheusRule under
-   `kubernetes/apps` is neither in `RULES` nor in `UNTESTED`.
+2. Add it to `RULES` in the script. The script fails when a PrometheusRule anywhere
+   under `kubernetes/` (any YAML filename) is not in `RULES`.
 3. `exp_alerts` must list the rendered annotations (templates expanded). A rule without a
    `severity` label has none in `exp_labels`.
 4. Check the fixture can fail: change the threshold in the rule, run, expect FAILED, revert.
 
 ## CI
 
-The `Alert Rule Tests` workflow runs on pull requests that change a PrometheusRule
-manifest, the fixtures, the script or the workflow. It does not run for other changes.
+The `Alert Rule Tests` workflow runs on pull requests and on pushes to `main` that change
+any YAML under `kubernetes/` (discovery looks at the kind, not the filename), the fixtures,
+the script or the workflow. It does not run for other changes.

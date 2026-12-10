@@ -13,18 +13,22 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
 - [Alert rule tests](alert-rule-tests.md): promtool unit tests for the custom PrometheusRules, and how to add one.
+- [Flux Kustomization audit](flux-reconcile-audit.md): timeouts, health checks and dependsOn per Kustomization, and what was left.
 - [Fleet status page](fleet-status-page.md): the self-contained HTML page about the agents' work.
 - [Flux reconciliation alerts](flux-alerts.md): the alert for a Ready condition that stays False.
 - [Gatus coverage](gatus.md): which routes have a Gatus check, and the reason for those that have none.
 - [Immich metrics](immich-metrics.md): what the Immich metrics endpoints expose and how they are scraped.
 - [Immich direct upload](immich-direct.md): a second address for large phone uploads that bypasses Cloudflare.
+- [Immich metrics targets](immich-metrics.md): the two metrics ports the ServiceMonitor scrapes.
 - [Logs: backup of Loki's volume](logs-backup.md): VolSync schedules and restic repositories for Loki.
 - [Logs](logs.md): labels, retention and alerts for Alloy and Loki.
 - [Maintainerr upgrades](maintainerr.md): where its state lives and what to check before an upgrade.
 - [Music Assistant namespace migration](music-assistant.md): the staged move to its own namespace.
 - [Cluster node exporter](node-exporter.md): the standalone HelmRelease and the access it needs.
 - [Seerr migration and rollback](seerr.md): the one-way Jellyseerr migration and how to roll back.
+- [Storage inventory](storage-inventory.md): every PVC with class, requested and used size, backup coverage, orphans and shrink candidates.
 - [Talos reboot investigation](talos-reboot-investigation.md): runbook for an unexplained node reboot.
+- [Observability coverage](observability-coverage.md): which apps have metrics and dashboards, and the gaps.
 - [Public WordPress test platform](wp-public.md): the `wp-public` namespace, its stacks and reset job.
 - [wp-test](wp-test.md): ephemeral WordPress test stacks for plugin development.
 

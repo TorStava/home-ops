@@ -11,6 +11,9 @@ spec:
       app.kubernetes.io/name: *app
   components:
     - ../../../../components/volsync
+  dependsOn:
+    - name: volsync
+      namespace: volsync-system
   interval: 1h
   retryInterval: 2m
   path: ./kubernetes/apps/downloads/recyclarr/app

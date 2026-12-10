@@ -3,7 +3,7 @@
 
 Each fixture in scripts/tests/ names the manifest it tests in RULES below. The `spec` of the
 manifest is extracted into rules.yaml, which the fixture lists as its only rule_file. A
-PrometheusRule under kubernetes/ without a fixture fails the run, so a new rule ships its tests.
+PrometheusRule anywhere under kubernetes/ without a fixture fails the run, so a new rule ships its tests.
 """
 
 import pathlib
@@ -16,6 +16,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TESTS = ROOT / "scripts/tests"
 APPS = "kubernetes/apps"
+KUBERNETES = "kubernetes"
 # Pinned promtool: the Prometheus release that ships it, by version and digest.
 IMAGE = "quay.io/prometheus/prometheus:v3.9.1@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702"
 
@@ -27,16 +28,13 @@ RULES = {
     "cloudflare-dns-alerts.yaml": f"{APPS}/network/cloudflare-dns/app/prometheusrule.yaml",
     "gatus-alerts.yaml": f"{APPS}/observability/gatus/app/prometheusrule.yaml",
     "cert-expiry-alerts.yaml": f"{APPS}/observability/blackbox-exporter/app/prometheusrule.yaml",
-}
-# Custom rules that still lack a fixture; remove an entry when its fixture lands.
-UNTESTED = {
-    f"{APPS}/external-services/truenas/app/prometheusrule.yaml",
-    f"{APPS}/observability/vm-monitoring/app/prometheusrule.yaml",
+    "truenas-alerts.yaml": f"{APPS}/external-services/truenas/app/prometheusrule.yaml",
+    "vm-alerts.yaml": f"{APPS}/observability/vm-monitoring/app/prometheusrule.yaml",
 }
 
 
 def prometheus_rules():
-    for path in sorted((ROOT / APPS).rglob("*.yaml")):
+    for path in sorted(p for pattern in ("*.yaml", "*.yml") for p in (ROOT / KUBERNETES).rglob(pattern)):
         text = path.read_text()
         if "kind: PrometheusRule" not in text:
             continue
@@ -64,7 +62,7 @@ def run(fixture, rule):
 
 def main():
     failed = []
-    missing = set(prometheus_rules()) - set(RULES.values()) - UNTESTED
+    missing = set(prometheus_rules()) - set(RULES.values())
     for rule in sorted(missing):
         print(f"{rule}: no promtool fixture; add one to scripts/tests and to RULES", file=sys.stderr)
         failed.append(rule)
