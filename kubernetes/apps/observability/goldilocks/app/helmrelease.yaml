@@ -31,8 +31,8 @@ spec:
         containers:
           app:
             image: &image
-              repository: quay.io/fairwinds/goldilocks
-              tag: v4.6.0@sha256:dcbe25a2bb12fdf053ab8d91e0e98ff0eb09790e5db841ed7d076bfd01281088
+              repository: us-docker.pkg.dev/fairwinds-ops/oss/goldilocks
+              tag: v4.16.5@sha256:87bda72af34f87feae3a3c5893c17f486c7609576dd463f0f5034b7516374fc2
             command: [/goldilocks]
             args: [controller]
             resources:
