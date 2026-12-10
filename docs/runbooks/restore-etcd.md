@@ -16,7 +16,7 @@
    ```
 
    Check the role, node, endpoint, and expiry. Renew before expiry and whenever the Talos CA or address changes.
-3. Create a new Bitwarden item with the fields below. Use rclone's interactive `rclone config` to generate independent random crypt passwords for `password` and `password2`. Copy the resulting obscured values from the local private config. Keep the same values for future uploads, and store a recovery copy of the crypt config and access to R2 outside Kubernetes. Treat obscured values as secrets. [rclone crypt documentation](https://rclone.org/crypt/)
+3. Create a Bitwarden Secrets Manager secret in the cluster's project. Its value must be a JSON object with the keys below. Use rclone's interactive `rclone config` to generate independent random crypt passwords for `password` and `password2`. Copy the resulting obscured values from the local private config. Keep the same values for future uploads, and store a recovery copy of the crypt config and access to R2 outside Kubernetes. Treat obscured values as secrets. [rclone crypt documentation](https://rclone.org/crypt/)
 
    | Field | Value |
    | --- | --- |
@@ -26,7 +26,24 @@
    | `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` | Bucket-scoped R2 credential |
    | `CRYPT_PASSWORD` and `CRYPT_SALT` | Obscured rclone `password` and `password2` values |
 
-   Set `SECRET_ETCD_BACKUP_ITEM` in the cluster substitution store to the new item's lookup key before merge. Confirm that the key reaches the live `cluster-secrets` Secret without displaying its value.
+   In the private directory containing `backup.talosconfig`, generate the JSON with `jq` so the multiline Talos config is escaped correctly.
+
+   ```sh
+   umask 077
+   jq -n --rawfile talosconfig ./backup.talosconfig '{
+     TALOSCONFIG: $talosconfig,
+     S3_ENDPOINT: "",
+     S3_BUCKET: "",
+     S3_ACCESS_KEY_ID: "",
+     S3_SECRET_ACCESS_KEY: "",
+     CRYPT_PASSWORD: "",
+     CRYPT_SALT: ""
+   }' > ./backup-secret.json
+   ```
+
+   Open `backup-secret.json` in a local editor, fill the empty strings, and paste the entire JSON object into the secret's Value field. Remove the temporary JSON file after saving the secret. This keeps credential values out of shell history.
+
+   Set `SECRET_ETCD_BACKUP_ITEM` in the cluster substitution store to the new secret's lookup key before merge. Confirm that the key reaches the live `cluster-secrets` Secret without displaying its value.
 4. After Flux reconciles the CronJob, check ExternalSecret readiness and run a one-off backup.
 
    ```sh
@@ -53,7 +70,7 @@
    ```
 
    Check the decrypted snapshot's revision and key count. Keep the snapshot in a private directory on the operator host.
-2. Install the replacement node and apply the original control-plane machine configuration with the original cluster secrets. Retain an admin talosconfig and the machine configuration independently of Kubernetes. For recovery on an existing node with member data, follow Sidero's recovery procedure to prepare the node first. Check that etcd is preparing on the target node before bootstrapping. [Talos disaster recovery](https://docs.siderolabs.com/talos/v1.14/build-and-extend-talos/cluster-operations-and-maintenance/disaster-recovery)
+2. Install the replacement node and apply the original control-plane machine configuration with the original cluster secrets. Retain an admin talosconfig and the machine configuration independently of Kubernetes. For recovery on an existing node with member data, follow Sidero's recovery procedure to prepare the node first. Check that etcd is preparing on the target node before bootstrapping. [Talos disaster recovery](https://docs.siderolabs.com/talos/v1.13/build-and-extend-talos/cluster-operations-and-maintenance/disaster-recovery)
 
    ```sh
    node=192.0.2.10
