@@ -42,3 +42,4 @@ secret.yaml
 !/docs/security-context-audit.md
 !/docs/apps.md
 !/docs/tools-takedown-state-table.md
+!/docs/tools-takedown.md
