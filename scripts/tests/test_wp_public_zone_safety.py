@@ -63,6 +63,7 @@ def test_repo_passes():
         ("    txtOwnerId: brtest\n", "    txtOwnerId: brtest\n    managedRecordTypes: [MX, TXT, A, CNAME]\n", "values keys"),
         ("    txtOwnerId: brtest\n", "    txtOwnerId: brtest\n    registry: noop\n", "values keys"),
         ("    txtPrefix: k8s.\n", "    txtPrefix: x-\n", "txtPrefix"),
+        ("txtOwnerId: brtest", "txtOwnerId: other", "txtOwnerId"),
         ("      - --zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}\n", "", "zone-id-filter"),
         ("--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}", "--zone-id-filter=0123456789abcdef", "zone-id-filter"),
         (
@@ -86,6 +87,47 @@ def test_the_main_instance_listing_the_zone_fails(tree):
     edit(tree, f"{DNS}/helmrelease.yaml", '      - "${SECRET_DOMAIN_TURVIS}"\n',
          '      - "${SECRET_DOMAIN_TURVIS}"\n      - "${SECRET_DOMAIN_BRTEST:-brtest.invalid}"\n')
     assert any("must not list the test zone" in p for p in problems(tree))
+
+
+def _main_filters_block(tree):
+    text = (tree / DNS / "helmrelease.yaml").read_text()
+    a = text.index("    domainFilters:\n")
+    b = text.index("    serviceMonitor:")
+    return text[a:b]
+
+
+def test_the_main_instance_without_filters_fails(tree):
+    edit(tree, f"{DNS}/helmrelease.yaml", _main_filters_block(tree), "")
+    assert any("reviewed non-empty zone list" in p for p in problems(tree)), problems(tree)
+
+
+def test_the_main_instance_with_empty_filters_fails(tree):
+    edit(tree, f"{DNS}/helmrelease.yaml", _main_filters_block(tree), "    domainFilters: []\n")
+    assert any("reviewed non-empty zone list" in p for p in problems(tree)), problems(tree)
+
+
+def test_the_main_instance_losing_a_filter_fails(tree):
+    edit(tree, f"{DNS}/helmrelease.yaml", '      - "${SECRET_DOMAIN_TURVIS}"\n', "")
+    assert any("reviewed non-empty zone list" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("      - --gateway-name=external\n", "      - --gateway-name=external\n      - --regex-domain-filter=.*\n"),
+        ("      - --gateway-name=external\n", "      - --gateway-name=external\n      - --zone-id-filter=0123\n"),
+        ("      - --gateway-name=external\n", ""),
+        ("    provider: cloudflare\n", "    provider: cloudflare\n    env:\n      - name: EXTERNAL_DNS_REGEX_DOMAIN_FILTER\n        value: .*\n"),
+    ],
+)
+def test_the_main_instance_args_and_env_are_pinned(tree, old, new):
+    p = tree / DNS / "helmrelease.yaml"
+    text = p.read_text()
+    assert old in text
+    if "env:" in new:
+        text = text.replace("    env:\n", "    env0:\n", 1)  # keep one env key only
+    p.write_text(text.replace(old, new, 1))
+    assert problems(tree), "main instance args/env change passed"
 
 
 def test_missing_brtest_instance_fails(tree):

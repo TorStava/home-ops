@@ -23,7 +23,8 @@ The two public WordPress test sites live in a zone that also carries a live site
   policy loosens, the owner is shared, a source is added, an `extraArgs` entry, `env` var or chart `values` key appears that is not on
   the reviewed list (allowlists, because the chart renders `extraArgs` last and every flag has an `EXTERNAL_DNS_*`
   env var), a rule loses its host guard or the edge script accepts an
-  apex or `www`.
+  apex or `www`. It also pins the main instance's non-empty zone list, args and env (removing its filters would make
+  it manage every zone the token reaches) and the exact owner `brtest`.
 - **Dry run before merge.** Merge starts the writes, so the plan against the live zone (zone id set, the DNSEndpoint in a scratch namespace) is compared with the mail baseline before it.
 - **A missing key fails small** (#1389 was reverted for this). Shared files use `${SECRET_DOMAIN_BRTEST:-brtest.invalid}`
   and fixed Secret names; `scripts/check-cluster-secret-keys.py` checks the key before merge.

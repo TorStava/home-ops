@@ -31,6 +31,17 @@ HOSTS = {f"wptest-a.${{{VAR}:-brtest.invalid}}", f"wptest-b.${{{VAR}:-brtest.inv
 DNS_DIR = "kubernetes/apps/network/cloudflare-dns/app"
 BRTEST_RELEASE = "cloudflare-dns-brtest"
 FORBIDDEN_ARGS = ("--regex-domain-filter", "--exclude-domains", "--regex-domain-exclusion", "--domain-filter")
+MAIN_RELEASE = "cloudflare-dns"
+# The shared sync instance: its zones are pinned so removing or emptying the filters (which would make it
+# manage every zone the token reaches, the test zone included) fails. Changing this set is a reviewed edit here.
+MAIN_FILTERS = {
+    "${SECRET_DOMAIN}", "${SECRET_DOMAIN_SLEKTLY}", "${SECRET_DOMAIN_SLEKTLY_COM}", "${SECRET_DOMAIN_AFTERWORD}",
+    "${SECRET_DOMAIN_TURVIS}", "${SECRET_DOMAIN_TOOLS:-tools.invalid}",
+}
+MAIN_ARGS = sorted([
+    "--cloudflare-dns-records-per-page=1000", "--cloudflare-proxied", "--crd-source-apiversion=externaldns.k8s.io/v1alpha1",
+    "--crd-source-kind=DNSEndpoint", "--gateway-name=external", "--annotation-prefix=external-dns.alpha.kubernetes.io/",
+])
 ALLOWED_VALUE_KEYS = {
     "provider", "env", "extraArgs", "triggerLoopOnEvent", "policy", "sources", "txtPrefix", "txtOwnerId",
     "domainFilters", "serviceMonitor", "podAnnotations", "fullnameOverride",
@@ -72,6 +83,15 @@ def check_external_dns(root: Path, problems: list[str]) -> None:
             name = d["metadata"]["name"]
             filters = values.get("domainFilters") or []
             mentions = [f for f in filters if VAR in str(f)]
+            if name == MAIN_RELEASE:
+                if set(map(str, filters)) != MAIN_FILTERS or len(filters) != len(MAIN_FILTERS):
+                    problems.append(f"{path}: {name} domainFilters must be exactly the reviewed non-empty zone list, got {len(filters)} entries (missing {sorted(MAIN_FILTERS - set(map(str, filters)))}, unexpected {sorted(set(map(str, filters)) - MAIN_FILTERS)})")
+                margs = values.get("extraArgs")
+                if not isinstance(margs, list) or sorted(map(str, margs)) != MAIN_ARGS:
+                    problems.append(f"{path}: {name} extraArgs must be exactly the reviewed list (no regex, exclude or zone-id changes), got {margs!r}")
+                menv = values.get("env") or []
+                if {str(e.get("name")) for e in menv} != ALLOWED_ENV or len(menv) != 1:
+                    problems.append(f"{path}: {name} env must be exactly {sorted(ALLOWED_ENV)}")
             if name != BRTEST_RELEASE:
                 if mentions:
                     problems.append(f"{path}: external-dns {name} must not list the test zone (filters: {mentions})")
@@ -82,8 +102,8 @@ def check_external_dns(root: Path, problems: list[str]) -> None:
             if values.get("policy") != "upsert-only":
                 problems.append(f"{path}: {name} policy must be upsert-only, got {values.get('policy')!r}")
             owner = values.get("txtOwnerId")
-            if not owner or owner == "default":
-                problems.append(f"{path}: {name} needs its own txtOwnerId (not 'default'), got {owner!r}")
+            if owner != "brtest":
+                problems.append(f"{path}: {name} txtOwnerId must be exactly 'brtest', got {owner!r}")
             if values.get("sources") != ["crd"]:
                 problems.append(f"{path}: {name} sources must be ['crd'], got {values.get('sources')!r}")
             # Every values key can render a flag (managedRecordTypes, registry, namespaced ...): pin the key set.
