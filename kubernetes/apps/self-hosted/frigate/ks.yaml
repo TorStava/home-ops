@@ -12,12 +12,15 @@ spec:
       app.kubernetes.io/name: *app
   components:
     - ../../../../components/gatus/guarded
+    - ../../../../components/gatus/internal
     - ../../../../components/volsync
   dependsOn:
     - name: openebs
       namespace: openebs-system
     - name: bitwarden
       namespace: external-secrets
+    - name: volsync
+      namespace: volsync-system
   interval: 1h
   retryInterval: 2m
   timeout: 5m

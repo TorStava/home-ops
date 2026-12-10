@@ -24,3 +24,23 @@ A standalone access group for agent accounts, not nested under the other groups;
 **Authentik Role**:
 Authentik's own permission set for administering Authentik objects; it never decides who may open an application.
 _Avoid_: using "role" to mean an access group
+
+**Stack manager**:
+The namespace-scoped ServiceAccount in `wp-test` that creates and deletes the ephemeral WordPress test stacks; it has no access outside that namespace (`docs/wp-test.md`).
+
+**Stack** (wp-test):
+One ephemeral WordPress test environment (WordPress, database, route) created by `scripts/wp-test-stack`; every object carries `wp-test/name`, and the anchor ConfigMap `<name>-stack` claims the name, records its expiry and owns every other object. The reaper CronJob deletes expired stacks (by anchor UID) (`docs/wp-test.md`).
+
+**Tools zone**:
+The public zone `${SECRET_DOMAIN_TOOLS}`: a landing page at the apex and one subdomain per one-page tool, served from the `tools` namespace (`docs/tools-hosting.md`).
+
+**Edge rules** (wp-public):
+The Cloudflare block on `/xmlrpc.php` and the per-IP limit on `/wp-login.php` and `/wp-admin/*` in front of the public WordPress test sites. Applied and verified by the operator with `scripts/wp-public-edge` before any route is published (`docs/wp-public.md`).
+
+**Zone fence** (wp-public):
+The set of limits that keep the shared BackupRidge test zone reachable only through `wptest-a` and `wptest-b`: exact-host external-dns filters on a dedicated `upsert-only` instance with its own owner id, host-guarded edge rules, and `scripts/check-wp-public-zone-safety.py` (`docs/adr/0004-wp-public-zone-fence.md`).
+
+## Monitoring
+
+**Gateway certificate probe**:
+A blackbox-exporter `Probe` that reads the certificate one gateway (internal, external or direct) serves for a representative host; it feeds the `GatewayCert*` alerts (`docs/cert-expiry.md`).

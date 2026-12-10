@@ -11,6 +11,12 @@ spec:
     labels:
       app.kubernetes.io/name: *app
   path: ./kubernetes/apps/volsync-system/volsync/app
+  # Ready means the chart is installed and its CRDs exist (the volsync component's dependents rely on it).
+  healthChecks:
+    - apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      name: *app
+      namespace: *namespace
   dependsOn:
     - name: snapshot-controller
       namespace: kube-system

@@ -17,6 +17,7 @@ spec:
       namespace: volsync-system
   components:
     - ../../../../components/gatus/guarded
+    - ../../../../components/gatus/internal
     - ../../../../components/volsync
   interval: 1h
   path: ./kubernetes/apps/downloads/tdarr/app

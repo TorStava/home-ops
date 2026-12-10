@@ -1,0 +1,12 @@
+---
+# Ephemeral WordPress plugin test stacks (docs/wp-test.md). Flux owns the platform only (quota, policies, RBAC);
+# the stacks themselves are created in here by the stack manager's ServiceAccount, outside GitOps.
+# No `namespace:` and no common component: the Kustomization object is placed in flux-system (see platform/ks.yaml)
+# and no copy of cluster-secrets may exist in wp-test.
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./namespace.yaml
+  - ./platform/ks.yaml
+  - ./reaper/ks.yaml

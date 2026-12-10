@@ -1,0 +1,35 @@
+# Sized for maxRunners 4 plus the controller and one listener per scale set.
+# Runner pod: requests 1 CPU / 2Gi memory / 2Gi ephemeral, limits 3 CPU / 7Gi / 9Gi.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: actions-runners
+spec:
+  hard:
+    pods: "8"
+    requests.cpu: "8"
+    limits.cpu: "16"
+    requests.memory: 16Gi
+    limits.memory: 32Gi
+    requests.ephemeral-storage: 20Gi
+    limits.ephemeral-storage: 40Gi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: actions-runners
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 500m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+        ephemeral-storage: 256Mi
+      max:
+        cpu: "4"
+        memory: 8Gi
+        ephemeral-storage: 10Gi

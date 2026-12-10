@@ -1,0 +1,35 @@
+---
+# Both Gateways accept routes from every namespace, and the public one (`external`) reaches the internet. The
+# stack manager may create HTTPRoutes, so without this it could publish a test stack publicly. Routes in wp-test
+# may attach to the internal gateway's https listener only.
+# yaml-language-server: $schema=https://kubernetesjsonschema.dev/master/validatingadmissionpolicy-admissionregistration-v1.json
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: wp-test-routes-internal-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["httproutes"]
+  validations:
+    - expression: >-
+        has(object.spec.parentRefs) && size(object.spec.parentRefs) > 0 &&
+        object.spec.parentRefs.all(p, p.name == 'internal' && p.?namespace.orValue('') == 'kube-system' &&
+        p.?sectionName.orValue('') == 'https')
+      message: routes in wp-test may attach only to the internal gateway (kube-system/internal, section https)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: wp-test-routes-internal-only
+spec:
+  policyName: wp-test-routes-internal-only
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: wp-test

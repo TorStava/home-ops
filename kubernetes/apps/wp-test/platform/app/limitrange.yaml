@@ -1,0 +1,23 @@
+---
+# A pod without limits would be rejected by the quota (it counts limits), so give every container a default.
+# max keeps one container inside the per-stack sizing (WordPress 2 CPU / 2Gi); the PVC max is 30Gi / 6 PVCs.
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/v1/limitrange_v1.json
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: wp-test
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "1"
+        memory: 1Gi
+      defaultRequest:
+        cpu: 100m
+        memory: 256Mi
+      max:
+        cpu: "2"
+        memory: 2Gi
+    - type: PersistentVolumeClaim
+      max:
+        storage: 5Gi

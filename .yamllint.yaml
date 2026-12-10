@@ -1,0 +1,12 @@
+extends: default
+rules:
+  # Existing manifests use long templated lines and several spacing styles.
+  line-length: disable
+  braces: disable
+  comments: disable
+  comments-indentation: disable
+  document-start: disable
+  new-line-at-end-of-file: disable
+  truthy: disable
+  empty-lines: disable
+  colons: disable

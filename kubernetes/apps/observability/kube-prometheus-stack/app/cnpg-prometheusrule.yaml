@@ -1,0 +1,51 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cnpg-backup-rules
+spec:
+  groups:
+    - name: cnpg-backup.rules
+      rules:
+        # The barman-cloud plugin sidecar of every instance (primary and replicas) exports the
+        # timestamp of the last completed base backup, in seconds. Measured live: all pods carry
+        # it, and 0 is the "none yet" value (the legacy cnpg_collector_last_available_backup_timestamp
+        # is 0 on every pod when the plugin does the backups, so never use it). Aggregating with
+        # max by cluster (job is namespace/cluster) gives one alert per cluster and survives a
+        # failover. The second branch fires for a cluster that reports up but exports no barman
+        # series at all (sidecar missing or broken).
+        - alert: CNPGBackupStale
+          expr: |
+            (time() - max by (namespace, job) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp) > 36 * 3600)
+            or
+            (count by (namespace, job) (cnpg_collector_up)
+              unless on (namespace, job)
+              count by (namespace, job) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp))
+          for: 15m
+          annotations:
+            summary: A CNPG cluster has no completed base backup for over 36 hours
+            description: >-
+              The last completed barman base backup of cluster {{ $labels.job }} is older than
+              36 hours (or there never was one, or the plugin exports no metric). Check the
+              ScheduledBackup and the latest Backup resources, the plugin sidecar logs and the
+              object store credentials.
+            runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md
+          labels:
+            severity: critical
+
+        # failed_count only grows while archive_command fails; WAL piles up on the primary until
+        # it succeeds. 30m of continuous growth filters out a single retried upload.
+        - alert: CNPGWalArchiveFailing
+          expr: |
+            increase(cnpg_pg_stat_archiver_failed_count[10m]) > 0
+          for: 30m
+          annotations:
+            summary: WAL archiving of a CNPG cluster has been failing for 30 minutes
+            description: >-
+              Pod {{ $labels.pod }} in {{ $labels.namespace }} keeps failing to archive WAL to the
+              object store. Point-in-time recovery has a gap and WAL accumulates on the volume.
+              Check the plugin sidecar logs and the object store credentials and reachability.
+            runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md
+          labels:
+            severity: critical

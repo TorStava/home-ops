@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Integration test for scripts/wp-test-stack and the reaper, against a real cluster (docs/wp-test.md, "Tests").
+# Use a throwaway cluster that has the wp-test platform (namespace, RBAC) and an HTTPRoute CRD, and a kubeconfig for
+# the stack-manager ServiceAccount. It creates and removes stacks named wpt-test-*. Needs WP_TEST_DOMAIN (any
+# domain, e.g. example.test: nothing resolves it).
+#   KUBECONFIG=... WP_TEST_DOMAIN=example.test scripts/test-wp-test-stack
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+stack="$here/wp-test-stack"
+reap="$here/../kubernetes/apps/wp-test/reaper/app/reap.sh"
+ns="${WP_TEST_NAMESPACE:-wp-test}"
+: "${WP_TEST_DOMAIN:?set WP_TEST_DOMAIN}"
+export WP_TEST_DOMAIN WP_TEST_READY_TIMEOUT="${WP_TEST_READY_TIMEOUT:-300s}"
+work="$(mktemp -d)"
+fails=0
+
+ok() { printf 'ok   %s\n' "$1"; }
+bad() {
+  printf 'FAIL %s\n' "$1"
+  fails=$((fails + 1))
+}
+check() { # check "description" command...
+  local d="$1"
+  shift
+  if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi
+}
+cleanup() {
+  local n
+  for n in wpt-test-race wpt-test-wp wpt-test-replace; do "$stack" down "$n" >/dev/null 2>&1 || true; done
+  rm -rf "$work"
+}
+trap cleanup EXIT
+kubectl_ns() { kubectl -n "$ns" "$@"; }
+
+# 1. Concurrent `up` of one name: exactly one wins, the losers change nothing.
+for i in 1 2 3 4; do
+  ("$stack" test-db wpt-test-race --ttl 20m >"$work/race$i.log" 2>&1 && echo won >>"$work/winners" || true) &
+done
+wait
+check "concurrent same-name up: one winner" test "$(wc -l <"$work/winners")" -eq 1
+check "winner's database and Secret exist" kubectl_ns get statefulset/wpt-test-race-db secret/wpt-test-race-db
+check "winner reports READY=yes" bash -c "'$stack' list | grep -q '^wpt-test-race.*yes$'"
+check "creds are never printed" bash -c "! grep -qiE 'password: [0-9a-f]{32}|[0-9a-f]{32}' '$work'/race?.log"
+# shellcheck disable=SC2016  # the variable is for the child shell
+check "with-creds hands the password to the command" "$stack" with-creds wpt-test-race -- sh -c '[ -n "$WP_TEST_DB_PASSWORD" ]'
+
+# 2. Replacement race: a stale reap (old anchor UID) must not remove the recreated stack.
+old="$(kubectl_ns get configmap wpt-test-race-stack -o jsonpath='{.metadata.uid}')"
+"$stack" down wpt-test-race >/dev/null
+"$stack" test-db wpt-test-race --ttl 20m >/dev/null 2>&1
+new="$(kubectl_ns get configmap wpt-test-race-stack -o jsonpath='{.metadata.uid}')"
+check "recreated stack is a new anchor" test "$old" != "$new"
+bash -c ". '$reap'; reap_one wpt-test-race '$old'" >/dev/null 2>&1 || true
+check "stale reaper leaves the replacement alone" kubectl_ns get statefulset/wpt-test-race-db secret/wpt-test-race-db
+bash -c ". '$reap'; reap_one wpt-test-race '$new'" >/dev/null 2>&1 || true
+check "reaper with the current UID removes the stack" bash -c "
+  for _ in \$(seq 30); do kubectl -n '$ns' get configmap wpt-test-race-stack >/dev/null 2>&1 || exit 0; sleep 2; done; exit 1"
+
+# 3. A full stack: real install (wp-cli sidecar has the database settings), seed twice, host prefix.
+mkdir -p "$work/plug/tests"
+printf '<?php\n/* Plugin Name: wpt */\n' >"$work/plug/plug.php"
+printf "<?php\nwp_insert_post(['post_title' => 'Seeded post', 'post_status' => 'publish']);\n" >"$work/plug/tests/seed.php"
+check "full up installs WordPress and seeds" "$stack" up wpt-test-wp --ttl 20m --plugin "$work/plug" --seed-script tests/seed.php
+check "URL carries the wp- prefix" bash -c "[ \"\$('$stack' url wpt-test-wp)\" = 'https://wp-wpt-test-wp.$WP_TEST_DOMAIN' ]"
+check "the route hostname has the prefix" bash -c "kubectl -n '$ns' get httproute wpt-test-wp -o jsonpath='{.spec.hostnames[0]}' | grep -q '^wp-wpt-test-wp\\.'"
+check "wp-cli runs in the sidecar" "$stack" wp wpt-test-wp core is-installed
+"$stack" seed wpt-test-wp --seed-script tests/seed.php >/dev/null 2>&1 || bad "second seed run"
+count() { "$stack" wp wpt-test-wp post list --post_title='Seeded post' --format=count; }
+check "same seed twice: one post" test "$(count)" = 1
+"$stack" seed wpt-test-wp --seed-script tests/seed.php --force >/dev/null 2>&1 || true
+check "--force runs it again" test "$(count)" = 2
+
+# 4. READY: a pending WordPress pod, or a stack without its WordPress pod, is not ready.
+admin_kc="${WP_TEST_ADMIN_KUBECONFIG:-}"
+if [ -n "$admin_kc" ]; then
+  KUBECONFIG="$admin_kc" kubectl -n "$ns" patch deployment/wpt-test-wp-wordpress \
+    -p '{"spec":{"template":{"spec":{"nodeSelector":{"wp-test/none":"x"}}}}}' >/dev/null
+  check "pending pod is not READY" bash -c "
+    for _ in \$(seq 30); do '$stack' list | grep -q '^wpt-test-wp.*no\$' && exit 0; sleep 2; done; exit 1"
+else
+  printf 'skip pending-pod check (set WP_TEST_ADMIN_KUBECONFIG)\n'
+fi
+kubectl_ns delete deployment/wpt-test-wp-wordpress >/dev/null
+check "full stack without WordPress is not READY" bash -c "
+  for _ in \$(seq 30); do '$stack' list | grep -q '^wpt-test-wp.*no\$' && exit 0; sleep 2; done; exit 1"
+
+if [ "$fails" -eq 0 ]; then
+  echo "all passed"
+else
+  echo "$fails failed"
+  exit 1
+fi

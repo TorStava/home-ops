@@ -142,6 +142,11 @@ spec:
         main:
           containers:
             main:
+              env:
+                # Immich defaults to binding "::". Its Prometheus exporter builds a base URL from
+                # that host (http://:::8081/), `new URL` throws on it, and every scrape gets
+                # "400 Bad Request". An IPv4 wildcard gives a valid URL; the cluster is IPv4-only.
+                IMMICH_HOST: 0.0.0.0
               resources:
                 requests:
                   cpu: 1000m

@@ -1,0 +1,13 @@
+---
+# Not the common component: that renders an ExternalSecret copying the shared cluster-secrets into the namespace,
+# and the stack manager can read every Secret in here. The platform Kustomization lives in flux-system instead,
+# where it reads cluster-secrets in place (docs/wp-test.md). Pod Security enforce is added by the cluster-apps patch.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wp-test
+  labels:
+    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/audit: baseline
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled

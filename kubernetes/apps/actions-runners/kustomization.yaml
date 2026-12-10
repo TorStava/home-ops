@@ -1,0 +1,7 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./namespace.yaml
+  - ./platform/ks.yaml
+  - ./controller/ks.yaml
+  - ./repo-1/ks.yaml

@@ -1,0 +1,14 @@
+---
+# Public one-page tools zone (docs/tools-hosting.md). Flux owns the platform (quota, policies, admission) and
+# the landing and links site; each tool is one more folder with its own ks.yaml, listed here.
+# No `namespace:` and no common component: the Kustomization objects are placed in flux-system (see
+# platform/ks.yaml) and no copy of cluster-secrets may exist in tools. Pod Security enforce is added by the
+# cluster-apps patch.
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./namespace.yaml
+  - ./platform/ks.yaml
+  - ./edge/ks.yaml
+  - ./site/ks.yaml
