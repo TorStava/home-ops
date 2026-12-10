@@ -7,3 +7,52 @@ resources:
   - ./externalsecret.yaml
   - ./helmrelease.yaml
   - ./ocirepository.yaml
+# Dashboards loaded by the Grafana sidecar (label grafana_dashboard, folder from grafana_folder).
+# Upstream JSON, pinned in docs/observability-coverage.md. Flux applies server-side, so the
+# largest file (about 280 KB) is far below the 1 MiB object limit.
+configMapGenerator:
+  - name: grafana-dashboard-flux-cluster
+    files:
+      - flux-cluster.json=./dashboards/flux-cluster.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Kubernetes
+  - name: grafana-dashboard-flux-control-plane
+    files:
+      - flux-control-plane.json=./dashboards/flux-control-plane.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Kubernetes
+  - name: grafana-dashboard-external-secrets
+    files:
+      - external-secrets.json=./dashboards/external-secrets.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Kubernetes
+  - name: grafana-dashboard-cilium-agent
+    files:
+      - cilium-agent.json=./dashboards/cilium-agent.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Network
+  - name: grafana-dashboard-cloudnative-pg
+    files:
+      - cloudnative-pg.json=./dashboards/cloudnative-pg.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        grafana_folder: Data
