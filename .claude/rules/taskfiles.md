@@ -14,3 +14,4 @@ paths:
 - Validate every option right after parsing, before any side effect.
 - Pause a KEDA-scaled workload with the annotation, not `scale 0`; check VolSync's snapshot count before you trust "Successful".
 - `kubectl delete` has no UID precondition: a lock that must not be released by name is released with `kubectl replace` of the object as read (UID and resourceVersion are checked); an awk SQL guard must parse strings and comments, and collapse strings only when no quote sits in a comment or quoted name (busybox awk is ~6x slower than mawk).
+- A test stub's shebang passes all its flags as one argument on Linux: `#!python -IS`, not `-I -S`. A fake API must reject what the real one rejects (unknown fields on `kubectl create`), or a test passes over a real failure; break the script on purpose to see the tests fail.

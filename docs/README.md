@@ -31,6 +31,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Seerr migration and rollback](seerr.md): the one-way Jellyseerr migration and how to roll back.
 - [securityContext audit](security-context-audit.md): per-app pod and container context, what blocks hardening, and the apps hardened so far.
 - [Storage inventory](storage-inventory.md): every PVC with class, requested and used size, backup coverage, orphans and shrink candidates.
+- [Tools zone takedown](tools-takedown.md): take tools dark and restore them with `scripts/tools-takedown`; snapshots, held merges, exit codes.
 - [Tools zone takedown: state table](tools-takedown-state-table.md): design of the scripted takedown (#1428): states, snapshot format, resume rules.
 - [Talos reboot investigation](talos-reboot-investigation.md): runbook for an unexplained node reboot.
 - [Observability coverage](observability-coverage.md): which apps have metrics and dashboards, and the gaps.

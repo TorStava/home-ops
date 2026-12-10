@@ -4,7 +4,8 @@ Design for the scripted takedown of #1428, written before any code. It replaces 
 after six review rounds. Each row below names the test that proves it, and the verdicts from those rounds map to
 rows in "Verdicts". The manual runbook in `docs/tools-hosting.md` ("Takedown") stays as the fallback.
 
-Status: phase A (design). The script and its tests come in phase B, and nothing live is touched until phase C.
+Status: phase B (script and tests) is done: `scripts/tools-takedown`, tested by `scripts/tests/test_tools_takedown.py`
+against a fake cluster. Nothing live has been touched yet; that is phase C. Operator usage: [tools-takedown.md](tools-takedown.md).
 
 ## Commands
 
@@ -92,6 +93,7 @@ file. A file is written:
 
 - `scope` is `zone` or `tools` and is information for `status`.
 - `found` is `snapshot`, or `after-suspend` for a workload or route first seen after suspension (row 9).
+  On a route it is a top-level key, and `up` removes it before `kubectl create`, which rejects unknown fields.
 - A saved route keeps its labels and its `meta.helm.sh/*` annotations, so Helm still owns a recreated route. The
   following are removed: `status`, `uid`, `resourceVersion`, `generation`, `creationTimestamp`, `managedFields`,
   `ownerReferences` and the `kubectl.kubernetes.io/last-applied-configuration` annotation.
