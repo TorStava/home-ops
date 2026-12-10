@@ -36,3 +36,4 @@ secret.yaml
 !/docs/immich-metrics.md
 !/docs/observability-coverage.md
 !/docs/storage-inventory.md
+!/docs/security-context-audit.md
