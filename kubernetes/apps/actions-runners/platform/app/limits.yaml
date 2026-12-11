@@ -1,4 +1,4 @@
-# Sized for maxRunners 4 plus the controller and one listener per scale set.
+# Sized for two scale sets of up to 4 runners, the controller and two listeners.
 # Runner pod: requests 1 CPU / 2Gi memory / 2Gi ephemeral, limits 3 CPU / 7Gi / 9Gi.
 apiVersion: v1
 kind: ResourceQuota
@@ -6,7 +6,7 @@ metadata:
   name: actions-runners
 spec:
   hard:
-    pods: "8"
+    pods: "12"
     requests.cpu: "8"
     limits.cpu: "16"
     requests.memory: 16Gi
