@@ -72,12 +72,22 @@ or credentials. Keep response bodies and log lines local.
 ```sh
 probe_pair() (
   baseline_status=0
-  curl -q --noproxy '*' --max-time 15 -fsS -A 'gateway-address-check/baseline' "$@" ||
+  printf '\n--- baseline ---\n'
+  curl -q --noproxy '*' --max-time 15 -fsS -A 'gateway-address-check/baseline' "$@" 2>&1 ||
     baseline_status=$?
+  printf '\nbaseline curl exit status: %s\n' "$baseline_status"
+
+  forged_status=0
+  printf '\n--- forged ---\n'
   curl -q --noproxy '*' --max-time 15 -fsS -A 'gateway-address-check/forged' \
     -H 'X-Forwarded-For: 192.0.2.111' \
     -H 'X-Envoy-External-Address: 192.0.2.112' \
-    -H 'CF-Connecting-IP: 192.0.2.113' "$@" || exit "$?"
+    -H 'CF-Connecting-IP: 192.0.2.113' "$@" 2>&1 || forged_status=$?
+  printf '\nforged curl exit status: %s\n' "$forged_status"
+
+  if [ "$forged_status" -ne 0 ]; then
+    exit "$forged_status"
+  fi
   exit "$baseline_status"
 )
 
@@ -89,8 +99,10 @@ probe_pair --resolve "$DIRECT_HOST:443:$DIRECT_GATEWAY_IP" "$DIRECT_PING_URL"
 
 Each host variable must match the host of its URL. With `--resolve`, curl
 connects to the specified listener while preserving the hostname for TLS
-verification and routing. Each pair attempts both requests and returns a
-nonzero status if either fails. Record the status of each request separately.
+verification and routing. Each pair attempts both requests, groups each response
+or curl error under its request label, and prints both curl exit statuses.
+The pair returns a nonzero status if either request fails. Record the labeled
+statuses separately.
 
 | Path | Compare baseline and forged requests |
 | --- | --- |
