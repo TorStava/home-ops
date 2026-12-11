@@ -1,0 +1,39 @@
+---
+# Internal route and Gatus through gateway Envoy on TCP 8000.
+# Egress is limited to DNS and the in-cluster ntfy service.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: healthchecks
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: healthchecks
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/instance: ntfy
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP

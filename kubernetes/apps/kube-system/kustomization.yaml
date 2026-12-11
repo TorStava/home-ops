@@ -8,9 +8,12 @@ components:
 resources:
   - ./cilium/ks.yaml
   - ./coredns/ks.yaml
+  - ./etcd-backup/ks.yaml
   - ./gateway-api-crds/ks.yaml
   - ./generic-device-plugin/ks.yaml
+  - ./headlamp/ks.yaml
   - ./metrics-server/ks.yaml
+  - ./registry-cache/ks.yaml
   - ./reloader/ks.yaml
   - ./snapshot-controller/ks.yaml
 patches:

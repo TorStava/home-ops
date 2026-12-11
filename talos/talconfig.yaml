@@ -54,6 +54,8 @@ patches:
   - "@./patches/global/machine-logging.yaml"
   - "@./patches/global/machine-kernel-watchdog.yaml"
   - "@./patches/global/machine-registries.yaml"
+  - "@./patches/global/registry-mirrors.yaml"
+  - "@./patches/global/builders-volume.yaml"
 
 # Controller patches
 controlPlane:

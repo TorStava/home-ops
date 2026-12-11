@@ -1,0 +1,32 @@
+---
+# Internal HTTPS and Gatus reach the pod through gateway Envoy on TCP 80.
+# App egress is limited to cluster DNS. VolSync movers use their own network identity.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: grocy
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: grocy
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP

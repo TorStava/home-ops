@@ -1,0 +1,75 @@
+---
+# Canary for the downloads namespace (docs/adr/0002-pod-security-and-network-policy.md, #1259).
+# Ingress TCP 5055 (the Service targets the same port), from:
+#   - the gateways' Envoy (entity `ingress`): the public route, and the Gatus check that goes through it;
+#   - Homepage (self-hosted), whose widget calls the in-cluster Service.
+#   - Maintainerr (downloads), which uses the in-cluster Service.
+# Egress: cluster DNS (UDP+TCP 53), Radarr/Sonarr (and 4K) on TCP 80,
+# and world on TCP 443 (metadata and notifications) and 32400 (Plex).
+# Not covered, because Cilium lets host traffic in (host firewall off): the node, hostNetwork pods, and a person
+# with services/proxy or pods/portforward rights. Accepted, as for the other policies in this repo.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: jellyseerr
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: jellyseerr
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "5055"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: self-hosted
+            app.kubernetes.io/name: homepage
+      toPorts:
+        - ports:
+            - port: "5055"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+            app.kubernetes.io/name: maintainerr
+      toPorts:
+        - ports:
+            - port: "5055"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+          matchExpressions:
+            - key: app.kubernetes.io/name
+              operator: In
+              values: [radarr, radarr-4k, sonarr, sonarr-4k]
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+    - toEntities:
+        - world
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "32400"
+              protocol: TCP

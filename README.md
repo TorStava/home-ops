@@ -315,6 +315,8 @@ To enable Renovate, click the 'Configure' button over at their [Github app page]
 
 The base Renovate configuration in your repository can be viewed at [.renovaterc.json5](.renovaterc.json5). By default it is scheduled to be active with PRs every weekend, but you can [change the schedule to anything you want](https://docs.renovatebot.com/presets-schedule), or remove it if you want Renovate to open PRs immediately.
 
+Container image tags include a version and a digest when the registry publishes a version tag for the same digest. If no version tag matches, keep the pinned digest and document the reason next to the tag; do not change the digest merely to add a version. Tdarr server and node updates are grouped because their versions must match.
+
 ## 🐛 Debugging
 
 Below is a general guide on trying to debug an issue with an resource or application. For example, if a workload/resource is not showing up or a pod has started but in a `CrashLoopBackOff` or `Pending` state. These steps do not include a way to fix the problem as the problem could be one of many different things.

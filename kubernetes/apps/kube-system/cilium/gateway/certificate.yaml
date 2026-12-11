@@ -50,3 +50,17 @@ spec:
     kind: ClusterIssuer
   commonName: "${SECRET_DOMAIN_TURVIS}"
   dnsNames: ["${SECRET_DOMAIN_TURVIS}", "*.${SECRET_DOMAIN_TURVIS}"]
+---
+# BackupRidge public test sites: two exact names, no wildcard, so the certificate cannot cover
+# the apex or any other host in that zone.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: "wptest-production"
+spec:
+  secretName: "wptest-production-tls"
+  issuerRef:
+    name: letsencrypt-production
+    kind: ClusterIssuer
+  commonName: "wptest-a.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
+  dnsNames: ["wptest-a.${SECRET_DOMAIN_BRTEST:-brtest.invalid}", "wptest-b.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"]

@@ -38,5 +38,6 @@ A single-node home Kubernetes cluster (Talos Linux, Flux GitOps, Cilium), built 
 - `docs/apps.md`: generated app inventory; regenerate with `python3 scripts/gen-app-inventory.py` after app manifest changes.
 - `docs/README.md`: the index of every operator doc and ADR; add a line for a new doc (CI checks it, and relative Markdown links).
 - `docs/`: `adr/` (decisions), `logs.md` and `logs-backup.md` (logging), `fleet-status-page.md`, `immich-direct.md`, `wp-test.md`, `talos-reboot-investigation.md`.
+- `docs/runbooks/`: recovery procedures, including [Talos etcd restore](docs/runbooks/restore-etcd.md).
 - `GLOSSARY.md`: access groups and other terms.
 - `.claude/rules/<area>.md`: one-line lessons per area (cluster, database, taskfiles, observability, authentik, renovate). Claude loads a file when you touch the paths its frontmatter lists; read the match before editing those files.

@@ -1,0 +1,8 @@
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: runners-low
+value: -10
+preemptionPolicy: Never
+globalDefault: false
+description: Low priority for disposable CI runner pods; they never preempt other workloads.

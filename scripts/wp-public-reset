@@ -16,7 +16,7 @@
 # after SITE in namespace wp-public are touched, so the other site is not. A failed run leaves WordPress scaled to 0
 # (a half-restored site must not serve); running the command again is safe, every step starts from a clean state.
 #
-# Environment: WP_PUBLIC_HOSTS (the two public names; the site's URL comes from it),
+# Environment: WP_PUBLIC_HOSTS (the two public names, as for wp-public-edge; the site's URL comes from it),
 #   WP_PUBLIC_RESET_IMAGE (a wordpress:cli image), WP_PUBLIC_REPLICAS (1), WP_PUBLIC_RESET_TIMEOUT (seconds, 1800),
 #   WP_PUBLIC_HTML_PVC (only SITE-html is accepted, and it must be mounted by the site's Deployment). The namespace is fixed. Needs kubectl with a stack-manager kubeconfig, jq, curl and envsubst.
 # Fixture URLs may carry a signed token: past this script's own arguments they travel in a Secret (built on stdin,
@@ -26,7 +26,6 @@ set -euo pipefail
 
 # Pinned on purpose: no environment variable moves the reset to another namespace or site.
 readonly NS=wp-public
-readonly SITES="wptest-a wptest-b"
 IMAGE="${WP_PUBLIC_RESET_IMAGE:-wordpress:cli-php8.3}"
 REPLICAS="${WP_PUBLIC_REPLICAS:-1}"
 TIMEOUT="${WP_PUBLIC_RESET_TIMEOUT:-1800}"
@@ -48,7 +47,7 @@ k() { kubectl -n "$NS" "$@"; }
 kind_of() {
   case "$1" in
     https://?*) echo url ;;
-    *://*) die "'${1%%://*}://' is not allowed: use https:// or a local file" ;;
+    *://*) die "fixture URLs must use https://" ;;
     *) [ -f "$1" ] || die "fixture '$1' is neither an https:// URL nor a file"; echo upload ;;
   esac
 }
@@ -71,23 +70,23 @@ done
 # Validate everything before the first side effect.
 [ -n "$site" ] || usage
 for c in kubectl jq envsubst curl; do command -v "$c" >/dev/null 2>&1 || die "$c is not installed"; done
-case " $SITES " in *" $site "*) ;; *) die "unknown site '$site' (allowed: $SITES)" ;; esac
+case "$site" in wptest-a | wptest-b) ;; *) die "unknown site '$site' (allowed: wptest-a wptest-b)" ;; esac
 [ -n "$db" ] && [ -n "$content" ] || die "--db and --content are required"
 [[ "$REPLICAS" =~ ^[0-9]+$ ]] && [ "$REPLICAS" -ge 1 ] || die "WP_PUBLIC_REPLICAS must be a positive number"
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] && [ "$TIMEOUT" -ge 60 ] || die "WP_PUBLIC_RESET_TIMEOUT must be at least 60 seconds"
 [[ "$IMAGE" =~ ^(docker\.io/library/)?wordpress:cli[A-Za-z0-9._-]*$ ]] || die "WP_PUBLIC_RESET_IMAGE must be a wordpress:cli image"
-[[ "$from_url" =~ ^(https?://[A-Za-z0-9._:/-]+)?$ ]] || die "--from-url '$from_url' is not a plain URL"
+[[ "$from_url" =~ ^(https?://[A-Za-z0-9._:/-]+)?$ ]] || die "--from-url must be a plain URL"
 db_kind="$(kind_of "$db")"
 content_kind="$(kind_of "$content")"
 plugin_kind=""
 [ -z "$plugin" ] || plugin_kind="$(kind_of "$plugin")"
 
-# The site URL comes from the host list: the name that starts with "<site>.".
+# The site URL comes from the same host list as wp-public-edge: the name that starts with "<site>.".
 host=""
 for h in ${WP_PUBLIC_HOSTS:-}; do
   case "$h" in "$site".*) host="$h" ;; esac
 done
-[[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || die "WP_PUBLIC_HOSTS must list '$site.<zone>'"
+[[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || die "WP_PUBLIC_HOSTS must list '$site.<zone>' (as for wp-public-edge)"
 to_url="https://$host"
 
 pvc="${WP_PUBLIC_HTML_PVC:-$site-html}"
@@ -229,7 +228,7 @@ secret_json="$(SECRET_NAME="$secret" S_DB="$(url_of "$db_kind" "$db")" S_CONTENT
    stringData: ({db: env.S_DB, content: env.S_CONTENT, plugin: env.S_PLUGIN} | with_entries(select(.value != "")))}')"
 # Create only, never apply: an existing Secret of that name is not ours and must stay as it is. The UID is
 # recorded after the API accepted the Secret, so a failed create leaves nothing for cleanup to delete.
-secret_out="$(printf '%s' "$secret_json" | k create -f - -o json)" || die "could not create secret/$secret (it may already exist)"
+secret_out="$(printf '%s' "$secret_json" | k create -f - -o json 2>/dev/null)" || die "could not create secret/$secret (it may already exist)"
 unset secret_json
 secret_uid="$(printf '%s' "$secret_out" | jq -r '.metadata.uid // empty')"
 unset secret_out
@@ -242,19 +241,32 @@ selector="$(k get deployment "$deploy" -o json | jq -r '.spec.selector.matchLabe
 echo "scaling $deploy to 0"
 k scale deployment "$deploy" --replicas=0 >/dev/null
 k wait --for=delete pod -l "$selector" --timeout=120s >/dev/null 2>&1 || true
-[ -z "$(k get pods -l "$selector" -o name)" ] || die "pods of $deploy are still running: not resetting"
+pods="$(k get pods -l "$selector" -o name)" || die "could not verify that pods of $deploy stopped"
+[ -z "$pods" ] || die "pods of $deploy are still running: not resetting"
 k rollout status statefulset "$site-db" --timeout=170s >/dev/null || die "database $site-db is not ready"
 
 render | k create -f - >/dev/null
 echo "reset job $job started"
 
-# Local fixtures are streamed into the Job's pipes in the order the Job reads them.
+# Local database and content fixtures are streamed into the Job's pipes in read order.
 if [ "$db_kind" = upload ] || [ "$content_kind" = upload ] || [ "$plugin_kind" = upload ]; then
-  k wait --for=condition=Ready pod -l "job-name=$job" --timeout=120s >/dev/null || die "the reset pod did not start"
-  pod="$(k get pods -l "job-name=$job" -o jsonpath='{.items[0].metadata.name}')"
-  [ "$db_kind" != upload ] || k exec -i "$pod" -- sh -c 'cat >/scratch/db' <"$db"
-  [ "$content_kind" != upload ] || k exec -i "$pod" -- sh -c 'cat >/scratch/content' <"$content"
-  [ "$plugin_kind" != upload ] || k exec -i "$pod" -- sh -c 'cat >/scratch/plugin.zip.part && mv /scratch/plugin.zip.part /scratch/plugin.zip' <"$plugin"
+  # The Job controller may not have created the pod when the create call returns.
+  upload_deadline=$((SECONDS + 120))
+  while :; do
+    pod="$(k get pods -l "batch.kubernetes.io/job-name=$job" -o jsonpath='{.items[*].metadata.name}')"
+    [ -z "$pod" ] || break
+    [ "$SECONDS" -lt "$upload_deadline" ] || die "the reset pod was not created"
+    sleep 1
+  done
+  remaining=$((upload_deadline - SECONDS))
+  [ "$remaining" -gt 0 ] || die "the reset pod did not start"
+  k wait --for=condition=Ready "pod/$pod" --timeout="${remaining}s" >/dev/null || die "the reset pod did not start"
+  [ "$db_kind" != upload ] || k exec -i "$pod" -- sh -c '[ -p /scratch/db ] && cat >/scratch/db' <"$db"
+  [ "$content_kind" != upload ] || k exec -i "$pod" -- sh -c '[ -p /scratch/content ] && cat >/scratch/content' <"$content"
+  if [ "$plugin_kind" = upload ]; then
+    k cp -- "$plugin" "$pod:/scratch/plugin.zip.part"
+    k exec "$pod" -- mv /scratch/plugin.zip.part /scratch/plugin.zip
+  fi
 fi
 
 # Wait for the Job's verdict.

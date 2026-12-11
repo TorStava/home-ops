@@ -1,0 +1,44 @@
+---
+# ADR 0002. Internal gateway Envoy reaches the UI and Gatus check on TCP 5656.
+# Egress allows cluster DNS and polling the five configured Arr Services on TCP 80.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: unpackerr
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: unpackerr
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "5656"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+          matchExpressions:
+            - key: app.kubernetes.io/name
+              operator: In
+              values: [sonarr, sonarr-4k, radarr, radarr-4k, lidarr]
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP

@@ -1,0 +1,65 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: headlamp
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+  driftDetection:
+    mode: enabled
+  values:
+    controllers:
+      headlamp:
+        serviceAccount:
+          identifier: headlamp
+        pod:
+          automountServiceAccountToken: true
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+        containers:
+          app:
+            image:
+              repository: ghcr.io/headlamp-k8s/headlamp
+              tag: v0.46.0@sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75
+            args:
+              - -in-cluster
+              - -oidc-client-id=headlamp
+              - -oidc-idp-issuer-url=https://auth.${SECRET_DOMAIN}/application/o/headlamp/
+              - -oidc-callback-url=https://headlamp.${SECRET_DOMAIN}/oidc-callback
+              - -oidc-use-pkce
+            probes:
+              liveness: &probe
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: 4466
+              readiness: *probe
+            resources:
+              requests:
+                cpu: 25m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
+    serviceAccount:
+      headlamp: {}
+    service:
+      app:
+        controller: headlamp
+        ports:
+          http:
+            port: 4466

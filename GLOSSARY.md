@@ -34,7 +34,26 @@ One ephemeral WordPress test environment (WordPress, database, route) created by
 **Tools zone**:
 The public zone `${SECRET_DOMAIN_TOOLS}`: a landing page at the apex and one subdomain per one-page tool, served from the `tools` namespace (`docs/tools-hosting.md`).
 
+**Edge rules** (wp-public):
+The Cloudflare block on `/xmlrpc.php` and the per-IP limit on `/wp-login.php` and `/wp-admin/*` in front of the public WordPress test sites. Applied and verified by the operator with `scripts/wp-public-edge` before any route is published (`docs/wp-public.md`).
+
+**Zone fence** (wp-public):
+The set of limits that keep the shared BackupRidge test zone reachable only through `wptest-a` and `wptest-b`: exact-host external-dns filters on a dedicated `upsert-only` instance with its own owner id, host-guarded edge rules, and `scripts/check-wp-public-zone-safety.py` (`docs/adr/0004-wp-public-zone-fence.md`).
+
+**etcd snapshot**:
+A point-in-time backup of Kubernetes API state. The Talos backup job encrypts it before uploading it to object storage. Persistent volume and database contents use their own backups.
+
 ## Monitoring
 
 **Gateway certificate probe**:
 A blackbox-exporter `Probe` that reads the certificate one gateway (internal, external or direct) serves for a representative host; it feeds the `GatewayCert*` alerts (`docs/cert-expiry.md`).
+
+## Container images
+
+**Pull-through cache** — A registry mirror that downloads image manifests and blobs on demand and stores them for later pulls. See the [registry cache operator guide](docs/registry-cache.md).
+
+## Cluster maintenance
+
+**Tuppr**
+A Kubernetes controller that reconciles Talos and Kubernetes version requests. See the
+[cluster upgrade decision](docs/adr/0008-manual-talos-kubernetes-upgrades.md).

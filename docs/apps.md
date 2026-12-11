@@ -6,6 +6,12 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 
 | App | Namespace | Image | Route gateway | VolSync | Gatus | Depends on |
 | --- | --- | --- | --- | --- | --- | --- |
+| controller | actions-runners | — | — | no | no | flux-system/actions-runners-platform |
+| platform | actions-runners | — | — | no | no | external-secrets/bitwarden |
+| repo-1 | actions-runners | actions-runner | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-platform |
+| repo-2 | actions-runners | actions-runner | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-platform |
+| platform | actions-runners-docker | — | — | no | no | external-secrets/bitwarden |
+| runner | actions-runners-docker | actions-runner, docker | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-docker-platform |
 | platform | builders | — | — | no | no | — |
 | cert-manager | cert-manager | — | — | no | no | — |
 | cnpg | database | pgadmin4, plugin-barman-cloud | internal | yes | yes | database/cnpg-crds, openebs-system/openebs, volsync-system/volsync |
@@ -28,6 +34,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | tautulli | downloads | tautulli | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | tdarr | downloads | tdarr | internal | yes | yes | downloads/tdarr, openebs-system/openebs, volsync-system/volsync |
 | tubearchivist | downloads | elasticsearch, tubearchivist | internal | yes | yes | database/dragonfly, database/dragonfly-cluster, downloads/tubearchivist-elasticsearch, observability/keda, openebs-system/openebs, volsync-system/volsync |
+| unpackerr | downloads | unpackerr | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
 | bitwarden | external-secrets | — | — | no | no | — |
 | external-secrets | external-secrets | — | — | no | no | — |
 | garage | external-services | — | internal | no | yes | — |
@@ -43,9 +50,12 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | photos-direct | immich-direct | curl | — | no | no | kube-system/cilium-gateway, network/cloudflare-dns, self-hosted/immich |
 | cilium | kube-system | — | external, internal | no | yes | cert-manager/cert-manager, kube-system/gateway-api-crds |
 | coredns | kube-system | coredns | — | no | no | — |
+| etcd-backup | kube-system | — | — | no | no | — |
 | gateway-api-crds | kube-system | — | — | no | no | — |
 | generic-device-plugin | kube-system | generic-device-plugin | — | no | no | — |
+| headlamp | kube-system | headlamp | internal | no | yes | — |
 | metrics-server | kube-system | — | — | no | no | — |
+| registry-cache | kube-system | — | — | no | no | — |
 | reloader | kube-system | — | — | no | no | — |
 | snapshot-controller | kube-system | — | — | no | no | — |
 | music-assistant | music-assistant | server | internal | yes | no | volsync-system/volsync |
@@ -58,14 +68,18 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | alloy | observability | alloy | — | no | no | observability/loki |
 | blackbox-exporter | observability | blackbox-exporter | — | no | no | observability/kube-prometheus-stack |
 | gatus | observability | gatus, k8s-sidecar | external | no | no | openebs-system/openebs, volsync-system/volsync |
+| goldilocks | observability | goldilocks, vpa-recommender | internal | no | yes | kube-system/metrics-server, observability/goldilocks-vpa |
 | grafana | observability | k8s-sidecar | internal | no | yes | — |
 | keda | observability | — | — | no | no | — |
 | kube-prometheus-stack | observability | prompp | internal | no | yes | external-secrets/bitwarden |
 | loki | observability | — | — | no | no | volsync-system/volsync |
 | redfish-exporter | observability | — | — | no | no | external-secrets/bitwarden, observability/kube-prometheus-stack |
+| scrutiny | observability | influxdb, python, scrutiny | internal | yes | yes | observability/kube-prometheus-stack, volsync-system/volsync |
 | vm-monitoring | observability | — | — | no | no | observability/kube-prometheus-stack |
 | openebs | openebs-system | — | — | no | no | kube-system/snapshot-controller |
+| scrutiny-collector | scrutiny-collector | scrutiny | — | no | no | observability/scrutiny |
 | authentik | security | postgres-init | external | no | yes | database/postgres-cluster, openebs-system/openebs |
+| trivy-operator | security | trivy, trivy-operator | internal | no | yes | observability/kube-prometheus-stack |
 | actual | self-hosted | actual-server | internal | yes | yes | volsync-system/volsync |
 | affine | self-hosted | affine, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
 | afterword | self-hosted | afterword, curl, postgres-init | external | no | no | database/postgres-cluster |
@@ -76,6 +90,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | browserless | self-hosted | chromium | — | yes | no | volsync-system/volsync |
 | calibre | self-hosted | calibre | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | calibre-web-automated | self-hosted | calibre-web-automated | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
+| changedetection | self-hosted | — | internal | yes | yes | self-hosted/browserless, self-hosted/ntfy, volsync-system/volsync |
 | collabora | self-hosted | code | external | no | yes | — |
 | docmost | self-hosted | docmost, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
 | drawio | self-hosted | drawio | internal | no | yes | — |
@@ -86,6 +101,8 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | freshrss | self-hosted | fivefilters-full-text-rss, freshrss, mkfd, postgres-init | internal | yes | yes | volsync-system/volsync |
 | frigate | self-hosted | frigate | internal | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | gods-eye-view | self-hosted | caddy, gods-eye-view | external | no | yes | security/authentik |
+| grocy | self-hosted | grocy | — | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
+| healthchecks | self-hosted | healthchecks | internal | yes | yes | external-secrets/bitwarden, volsync-system/volsync |
 | homebox | self-hosted | homebox, postgres-init | internal | yes | yes | database/postgres-cluster, external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | homepage | self-hosted | homepage | internal | no | yes | — |
 | immich | self-hosted | immich-pet-tagger | external, internal | no | yes | database/cnpg-crds, database/dragonfly-cluster, observability/keda, openebs-system/openebs, self-hosted/immich, self-hosted/immich-init, self-hosted/postgres-immich |
@@ -109,6 +126,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | turvis | self-hosted | curl, garage, rclone, turvis-keycloak, turvis-scheduler, turvis-web | external, internal | no | no | database/cnpg-crds, openebs-system/openebs, self-hosted/postgres-turvis, self-hosted/turvis-garage, self-hosted/turvis-keycloak, self-hosted/turvis-mail |
 | umami | self-hosted | postgres-init, umami | external | no | yes | database/postgres-cluster |
 | vikunja | self-hosted | postgres-init, vikunja | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
+| wallos | self-hosted | wallos | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
 | watchstate | self-hosted | watchstate | internal | yes | yes | volsync-system/volsync |
 | edge | tools | — | — | no | no | kube-system/cilium-gateway |
 | platform | tools | — | — | no | no | kube-system/cilium-gateway |

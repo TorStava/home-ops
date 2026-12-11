@@ -44,4 +44,13 @@ ingress:
     service: *svc
     originRequest:
       originServerName: "${SECRET_DOMAIN_TOOLS:-tools.invalid}"
+  # BackupRidge public test sites: exact hostnames only (no wildcard, no apex).
+  - hostname: "wptest-a.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
+    service: *svc
+    originRequest:
+      originServerName: "wptest-a.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
+  - hostname: "wptest-b.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
+    service: *svc
+    originRequest:
+      originServerName: "wptest-b.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
   - service: http_status:404
