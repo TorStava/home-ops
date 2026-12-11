@@ -3,7 +3,8 @@
 The `actions-runners` namespace runs [Actions Runner Controller](https://github.com/actions/actions-runner-controller)
 (ARC, `gha-runner-scale-set-controller`) and one runner scale set per repository. A workflow opts in with
 `runs-on: k3s-runner` for the first repository or `runs-on: k3s-runner-2` for the second. Runners are ephemeral: one pod per job, deleted when the job ends. A scale set starts at 0 pods
-(`minRunners: 0`) and grows to 4 (`maxRunners: 4`). Raise the maximum only when the host load is GREEN.
+(`minRunners: 0`) and grows to 4 (`maxRunners: 4`), subject to the shared quota. Raise the maximum and quota only
+when the host load is GREEN.
 
 ## Layout
 
@@ -23,7 +24,8 @@ The `actions-runners` namespace runs [Actions Runner Controller](https://github.
 - `runners-low` has a negative value and does not preempt: runners wait behind normal workloads and may be evicted first.
 - ResourceQuota: 12 pods, CPU requests 8 / limits 16, memory requests 16Gi / limits 32Gi, ephemeral storage requests 20Gi /
   limits 40Gi. A runner pod requests 1 CPU, 2Gi memory and 2Gi ephemeral storage, with limits 3 CPU, 7Gi and 9Gi. The
-  controller and listeners count against the same quota; CPU and memory caps bound combined concurrency.
+  controller and listeners count against the same quota. CPU, memory and ephemeral-storage limits allow four runners
+  at once across both sets; a fifth waits for quota. Raising `maxRunners` beyond four also requires raising the quota.
 - Egress of runner pods (label `app.kubernetes.io/component: runner`) is denied except DNS and HTTPS to the names in
   `platform/app/network.yaml`: GitHub, GitHub's content, the Actions service host (a separate variable: Cilium's `*` does not cross dots, so the content rule does not cover it) and Actions blob storage, GHCR, npm, PyPI, Packagist, Docker Hub, Quay, Node and mise.
   The names come from `RUNNERS_*` Flux variables in `cluster-secrets`. Cilium learns addresses from DNS, so this is a

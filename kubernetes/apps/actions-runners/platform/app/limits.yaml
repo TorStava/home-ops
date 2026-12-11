@@ -1,4 +1,5 @@
-# Sized for two scale sets of up to 4 runners, the controller and two listeners.
+# Pod quota allows two scale sets of 4 plus the controller and two listeners.
+# CPU, memory and ephemeral-storage limits allow 4 runners total; a fifth waits for quota.
 # Runner pod: requests 1 CPU / 2Gi memory / 2Gi ephemeral, limits 3 CPU / 7Gi / 9Gi.
 apiVersion: v1
 kind: ResourceQuota
