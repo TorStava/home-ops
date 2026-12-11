@@ -1,0 +1,31 @@
+---
+# The Kubernetes API server calls the admission webhooks on TCP 9443.
+# Prometheus in observability scrapes operator metrics on TCP 8080.
+# Operator egress stays open for the Kubernetes API, instance managers in any namespace,
+# and the Barman Cloud plugin. Cilium allows local host traffic, including hostNetwork
+# pods and requests via services/proxy or pods/portforward.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cnpg
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: cloudnative-pg
+      app.kubernetes.io/instance: cnpg
+  ingress:
+    - fromEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "9443"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP

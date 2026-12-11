@@ -1,0 +1,25 @@
+---
+# The CNPG operator calls the Barman Cloud plugin on TCP 9090. The plugin's
+# Kubernetes API egress stays open. Object-store traffic originates from the
+# backup sidecars in the Postgres pods. Cilium allows local host traffic,
+# including hostNetwork pods and requests via services/proxy or pods/portforward.
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/networking.k8s.io/networkpolicy_v1.json
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cnpg-barman-cloud
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: cnpg-barman-cloud
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+              app.kubernetes.io/instance: cnpg
+      ports:
+        - port: 9090
+          protocol: TCP
