@@ -90,6 +90,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | browserless | self-hosted | chromium | — | yes | no | volsync-system/volsync |
 | calibre | self-hosted | calibre | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | calibre-web-automated | self-hosted | calibre-web-automated | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
+| changedetection | self-hosted | — | internal | yes | yes | self-hosted/browserless, self-hosted/ntfy, volsync-system/volsync |
 | collabora | self-hosted | code | external | no | yes | — |
 | docmost | self-hosted | docmost, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
 | drawio | self-hosted | drawio | internal | no | yes | — |
@@ -100,6 +101,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | freshrss | self-hosted | fivefilters-full-text-rss, freshrss, mkfd, postgres-init | internal | yes | yes | volsync-system/volsync |
 | frigate | self-hosted | frigate | internal | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | gods-eye-view | self-hosted | caddy, gods-eye-view | external | no | yes | security/authentik |
+| grocy | self-hosted | grocy | — | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | healthchecks | self-hosted | healthchecks | internal | yes | yes | external-secrets/bitwarden, volsync-system/volsync |
 | homebox | self-hosted | homebox, postgres-init | internal | yes | yes | database/postgres-cluster, external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | homepage | self-hosted | homepage | internal | no | yes | — |
@@ -124,6 +126,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | turvis | self-hosted | curl, garage, rclone, turvis-keycloak, turvis-scheduler, turvis-web | external, internal | no | no | database/cnpg-crds, openebs-system/openebs, self-hosted/postgres-turvis, self-hosted/turvis-garage, self-hosted/turvis-keycloak, self-hosted/turvis-mail |
 | umami | self-hosted | postgres-init, umami | external | no | yes | database/postgres-cluster |
 | vikunja | self-hosted | postgres-init, vikunja | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
+| wallos | self-hosted | wallos | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
 | watchstate | self-hosted | watchstate | internal | yes | yes | volsync-system/volsync |
 | edge | tools | — | — | no | no | kube-system/cilium-gateway |
 | platform | tools | — | — | no | no | kube-system/cilium-gateway |

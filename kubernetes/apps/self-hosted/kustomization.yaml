@@ -17,6 +17,7 @@ resources:
   - ./browserless/ks.yaml
   - ./calibre/ks.yaml
   - ./calibre-web-automated/ks.yaml
+  - ./changedetection/ks.yaml
   - ./collabora/ks.yaml
   - ./docmost/ks.yaml
   - ./drawio/ks.yaml
@@ -27,6 +28,7 @@ resources:
   - ./freshrss/ks.yaml
   - ./frigate/ks.yaml
   - ./gods-eye-view/ks.yaml
+  - ./grocy/ks.yaml
   - ./healthchecks/ks.yaml
   - ./homebox/ks.yaml
   - ./homepage/ks.yaml
@@ -53,6 +55,7 @@ resources:
   - ./turvis/ks-storage-mail.yaml
   - ./umami/ks.yaml
   - ./vikunja/ks.yaml
+  - ./wallos/ks.yaml
   - ./watchstate/ks.yaml
 patches:
   - target:
