@@ -1,0 +1,115 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app unpackerr
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+  driftDetection:
+    mode: enabled
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    controllers:
+      *app :
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: 'true'
+        containers:
+          app:
+            image:
+              repository: ghcr.io/unpackerr/unpackerr
+              tag: v1.1.0@sha256:36c5d4a0ecb691ad2ac61f2c40741c7b906fa0a26f83786ef79819c076d5472c
+            command: [/bin/sh, -ec]
+            args:
+              # Unpackerr needs an existing config file to persist history beside it.
+              - |
+                umask 022
+                test -f /config/unpackerr.conf || (umask 077; printf '%s\n' '[webserver]' > /config/unpackerr.conf)
+                exec /unpackerr --config /config/unpackerr.conf
+            env:
+              TZ: ${TIMEZONE}
+              UN_WEBSERVER_LISTEN_ADDR: '0.0.0.0:5656'
+              UN_SONARR_0_URL: http://sonarr.downloads.svc.cluster.local
+              UN_SONARR_1_URL: http://sonarr-4k.downloads.svc.cluster.local
+              UN_RADARR_0_URL: http://radarr.downloads.svc.cluster.local
+              UN_RADARR_1_URL: http://radarr-4k.downloads.svc.cluster.local
+              UN_LIDARR_0_URL: http://lidarr.downloads.svc.cluster.local
+              UN_SONARR_0_PATHS_0: &downloads /mnt/data
+              UN_SONARR_1_PATHS_0: *downloads
+              UN_RADARR_0_PATHS_0: *downloads
+              UN_RADARR_1_PATHS_0: *downloads
+              UN_LIDARR_0_PATHS_0: *downloads
+              # SABnzbd handles Usenet unpacking.
+              UN_SONARR_0_PROTOCOLS: &protocols torrent,TorrentDownloadProtocol
+              UN_SONARR_1_PROTOCOLS: *protocols
+              UN_RADARR_0_PROTOCOLS: *protocols
+              UN_RADARR_1_PROTOCOLS: *protocols
+              UN_LIDARR_0_PROTOCOLS: *protocols
+            envFrom:
+              - secretRef:
+                  name: *app
+              - secretRef:
+                  name: unpackerr-ui
+            probes:
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /
+                    port: &port 5656
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: [ALL] }
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64Mi
+              limits:
+                memory: 512Mi
+    defaultPodOptions:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 568
+        runAsGroup: 1234
+        fsGroup: 1234
+        fsGroupChangePolicy: OnRootMismatch
+    service:
+      app:
+        controller: *app
+        ports:
+          http:
+            port: *port
+    route:
+      app:
+        hostnames:
+          - 'unpackerr.${SECRET_DOMAIN}'
+        parentRefs:
+          - name: internal
+            namespace: kube-system
+            sectionName: https
+        rules:
+          - backendRefs:
+              - identifier: app
+                port: *port
+    persistence:
+      config:
+        existingClaim: *app
+        globalMounts:
+          - path: /config
+      data:
+        type: nfs
+        server: ${NAS_IP}
+        path: ${NAS_PATH}/data
+        globalMounts:
+          - path: *downloads

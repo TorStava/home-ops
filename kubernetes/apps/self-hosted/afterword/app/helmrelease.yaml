@@ -36,7 +36,7 @@ spec:
           migrate:
             image: &image
               repository: ghcr.io/torstava/afterword
-              tag: sha-461bc67@sha256:6f41896026919491326c5399e85a84a0fe74f6aff09f8309a610da9a4c83fdcb
+              tag: sha-1ad5cd6@sha256:9f7bf7907d935cee4d2fa3b59806c346781bebfbe71a9da36b1928593c25f51c
             command: ["node", "migrate.mjs"]
             envFrom:
               - secretRef:

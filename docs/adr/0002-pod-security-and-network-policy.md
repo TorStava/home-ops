@@ -26,9 +26,10 @@ The labels come from three places:
 | `kube-system` | none | `privileged` | `kubernetes/apps/kube-system/kustomization.yaml` |
 | `openebs-system` | none | `privileged` | `kubernetes/apps/openebs-system/kustomization.yaml` |
 | `node-exporter` | `privileged` | `privileged` | `kubernetes/apps/node-exporter/kustomization.yaml` |
+| `scrutiny-collector` | `privileged` | `baseline` | `kubernetes/apps/scrutiny-collector/kustomization.yaml` |
 | `music-assistant` | `privileged` | `privileged` | `kubernetes/apps/music-assistant/kustomization.yaml` |
 
-`downloads`, `kube-system`, `openebs-system`, `flux-system`, `node-exporter` and `music-assistant` are the exceptions. The first four have no enforcement; the last two enforce `privileged`, which admits everything.
+`downloads`, `kube-system`, `openebs-system`, `flux-system`, `node-exporter`, `music-assistant` and `scrutiny-collector` are the exceptions. The first four have no enforcement; the last three enforce `privileged`, which admits everything.
 
 ### Why each exception exists, and how to remove it
 
@@ -47,6 +48,9 @@ The labels come from three places:
 **`node-exporter`.** The namespace `kustomization.yaml` states that Node Exporter uses host namespaces, `hostPath` and `hostPort`. The HelmRelease overrides none of these, so they come from the chart. All three labels are `privileged`.
 *Remove it:* not planned. Host metrics need host access.
 
+**`scrutiny-collector`.** The SMART collector needs host block devices and SMART ioctls. Kubernetes hostPath alone does not give a container access to those devices through the runtime's device policy. Only the collector DaemonSet uses privileged mode, with read-only host mounts for `/dev` and `/run/udev`, no host namespaces and no service-account token. Read-only mounts protect the mounted filesystem entries; privileged SMART ioctls still have device access. The web app and its data stay in baseline-enforced `observability`.
+*Remove it:* provision only the inventoried disk devices via a device plugin and grant just the capabilities required by their SMART transports. Verify discovery and SMART reads before removing privileged mode. The remaining hostPath mount still requires a Pod Security exception until it can be removed.
+
 **`flux-system`.** Flux Operator owns the namespace and the FluxInstance HelmRelease patches in `warn` and `audit` at `baseline` only. The README gives the reason enforcement is left off: a rejected replacement source-controller Pod would stop reconciliation (the Flux deployment uses `Recreate`; that setting comes from the operator's chart, not this repo).
 *Remove it:* only after confirming the Flux Pods pass `baseline` with the dry-run command above and a rollback that does not depend on Flux.
 
@@ -59,12 +63,14 @@ Today these workloads have a policy, in the files named:
 | `database` | Dragonfly cluster | NetworkPolicy | `kubernetes/apps/database/dragonfly/cluster/networkpolicy.yaml`, `kubernetes/components/dragonfly/networkpolicy-prometheus.yaml` |
 | `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |
 | `observability` | redfish-exporter | NetworkPolicy | `kubernetes/apps/observability/redfish-exporter/app/networkpolicy.yaml` |
-| `downloads` | Jellyseerr (canary, #1259) | CiliumNetworkPolicy | `kubernetes/apps/downloads/jellyseerr/app/ciliumnetworkpolicy.yaml` (ingress default deny; egress follows in a later PR) |
+| `downloads` | Jellyseerr (canary, #1259) | CiliumNetworkPolicy | `kubernetes/apps/downloads/jellyseerr/app/ciliumnetworkpolicy.yaml` (ingress and egress default deny) |
 | `self-hosted` | fleet-status | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/fleet-status/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Turvis Garage | NetworkPolicy | `kubernetes/apps/self-hosted/turvis/garage/networkpolicy.yaml` |
 | `wp-test` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-test/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/wp-test.md`) |
 | `wp-public` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-public/platform/app/` (`docs/wp-public.md`) |
 | `tools` | every pod (default deny, both directions; ingress only from the gateway identity on 8080) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/tools/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/tools-hosting.md`) |
+| `observability` | Scrutiny hub | CiliumNetworkPolicy | `kubernetes/apps/observability/scrutiny/app/ciliumnetworkpolicy.yaml` |
+| `scrutiny-collector` | Scrutiny collector | NetworkPolicy | `kubernetes/apps/scrutiny-collector/scrutiny-collector/app/networkpolicy.yaml` |
 | `music-assistant` | Music Assistant | CiliumNetworkPolicy | `kubernetes/apps/music-assistant/music-assistant/app/ciliumnetworkpolicy.yaml` (default deny off in both directions) |
 
 The remaining workloads are covered by two issues, which are independent of each other and set no order between the two namespaces: #1259 (`downloads`) and #1260 (`database` and `observability`). The rules they share:

@@ -47,3 +47,7 @@ A point-in-time backup of Kubernetes API state. The Talos backup job encrypts it
 
 **Gateway certificate probe**:
 A blackbox-exporter `Probe` that reads the certificate one gateway (internal, external or direct) serves for a representative host; it feeds the `GatewayCert*` alerts (`docs/cert-expiry.md`).
+
+## Container images
+
+**Pull-through cache** — A registry mirror that downloads image manifests and blobs on demand and stores them for later pulls. See the [registry cache operator guide](docs/registry-cache.md).

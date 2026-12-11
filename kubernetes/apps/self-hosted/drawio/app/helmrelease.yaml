@@ -21,6 +21,7 @@ spec:
           app:
             image:
               repository: jgraph/drawio
+              # No published version tag matches this pinned digest.
               tag: latest@sha256:d9ef3c49cfa59137ff0a14891d27ec3463ab10b6298364dbe4c381fb4531345d
             securityContext:
               allowPrivilegeEscalation: false

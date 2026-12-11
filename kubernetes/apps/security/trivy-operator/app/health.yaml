@@ -1,0 +1,36 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/service_v1.json
+apiVersion: v1
+kind: Service
+metadata:
+  name: trivy-operator-health
+spec:
+  selector:
+    app.kubernetes.io/name: trivy-operator
+    app.kubernetes.io/instance: trivy-operator
+  ports:
+    - name: http
+      port: 80
+      targetPort: probes
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/gateway.networking.k8s.io/httproute_v1.json
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: trivy-operator
+spec:
+  hostnames:
+    - trivy-operator.${SECRET_DOMAIN}
+  parentRefs:
+    - name: internal
+      namespace: kube-system
+      sectionName: https
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /readyz/
+          method: GET
+      backendRefs:
+        - name: trivy-operator-health
+          port: 80

@@ -1,4 +1,4 @@
-# ADR 0005 — Schedule Talos etcd snapshots in Kubernetes
+# ADR 0006 — Schedule Talos etcd snapshots in Kubernetes
 
 The Kubernetes API state lives on the single Talos node. An off-node etcd snapshot preserves this state for a control-plane rebuild.
 
