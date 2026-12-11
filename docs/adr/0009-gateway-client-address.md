@@ -70,13 +70,16 @@ client using public DNS and run the other requests from the LAN. Use no cookies
 or credentials. Keep response bodies and log lines local.
 
 ```sh
-probe_pair() {
-  curl -q --noproxy '*' --max-time 15 -fsS -A 'gateway-address-check/baseline' "$@" &&
+probe_pair() (
+  baseline_status=0
+  curl -q --noproxy '*' --max-time 15 -fsS -A 'gateway-address-check/baseline' "$@" ||
+    baseline_status=$?
   curl -q --noproxy '*' --max-time 15 -fsS -A 'gateway-address-check/forged' \
     -H 'X-Forwarded-For: 192.0.2.111' \
     -H 'X-Envoy-External-Address: 192.0.2.112' \
-    -H 'CF-Connecting-IP: 192.0.2.113' "$@"
-}
+    -H 'CF-Connecting-IP: 192.0.2.113' "$@" || exit "$?"
+  exit "$baseline_status"
+)
 
 probe_pair "$TUNNEL_ECHO_URL"
 probe_pair --resolve "$ECHO_HOST:443:$EXTERNAL_GATEWAY_IP" "$TUNNEL_ECHO_URL"
@@ -86,7 +89,8 @@ probe_pair --resolve "$DIRECT_HOST:443:$DIRECT_GATEWAY_IP" "$DIRECT_PING_URL"
 
 Each host variable must match the host of its URL. With `--resolve`, curl
 connects to the specified listener while preserving the hostname for TLS
-verification and routing.
+verification and routing. Each pair attempts both requests and returns a
+nonzero status if either fails. Record the status of each request separately.
 
 | Path | Compare baseline and forged requests |
 | --- | --- |
