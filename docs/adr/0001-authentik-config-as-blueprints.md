@@ -8,7 +8,8 @@ Blueprints create and update but do not remove objects that drop out of a file; 
 
 For Audiobookshelf and Kavita, the provider and Household policy live in
 blueprints and a matching credential pair is installed through ExternalSecret.
-Each new client has an independent Secret so it can be provisioned after
-merge without blocking the existing clients' credentials. The applications
-take OIDC configuration in their own admin settings. See the
+Each new client has an independent Secret so its reconciliation is isolated
+from existing clients. Create both Bitwarden entries before merge so the
+blueprints can validate once Flux deploys them. The applications take OIDC
+configuration in their own admin settings after merge. See the
 [route audit and rollout](../authentik-route-audit.md).

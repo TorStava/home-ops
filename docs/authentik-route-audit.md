@@ -106,15 +106,20 @@ to be anonymous stay outside the Authentik rollout.
 | WordPress public test platform | external | Local | WordPress accounts for admin. Test pages are public by design. |
 | Zigbee2MQTT | internal | Local? | Optional frontend token or browser proxy. Operator console. |
 
+## Prepare Audiobookshelf and Kavita OIDC before merge
+
+Create the two Bitwarden Secrets Manager secrets named by the
+`dataFrom.extract.key` fields in the
+[Authentik ExternalSecrets](../kubernetes/apps/security/authentik/app/externalsecret-app-credentials.yaml).
+Each secret holds a JSON object with `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
+Generate a distinct client ID and random client secret for each app. Keep the
+PR labeled `needs-tor` until both entries exist. If the PR merges without
+either entry, the affected blueprint cannot validate and the nightly
+`authentik-blueprint-sync` Job fails until both credentials reach the worker.
+
 ## Activate Audiobookshelf and Kavita OIDC after merge
 
-1. Create a distinct client ID and random client secret for each app in the
-   secret store as `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. Set
-   `SECRET_AUDIOBOOKSHELF_OIDC_ITEM` and `SECRET_KAVITA_OIDC_ITEM` in the
-   cluster substitution source to the respective item references. Reconcile
-   the cluster secret and the Authentik Kustomization. Each app has an
-   independent ExternalSecret, so a missing item cannot block rotation of
-   existing Authentik credentials.
+1. Reconcile the Authentik Kustomization and both new ExternalSecrets.
 2. Confirm each ExternalSecret reports Ready. Restart the Authentik server and
    worker if the initial Secret creation did not reload them. Check that both
    blueprint instances are discovered. If either is absent, run
@@ -131,13 +136,13 @@ to be anonymous stay outside the Authentik rollout.
 4. In Kavita's OpenID Connect settings, use the issuer at
    `/application/o/kavita/` on Authentik and its separate credential pair.
    Keep provisioning and role sync disabled. Request `openid profile email
-   offline_access`. Kavita links existing accounts by email on first SSO
-   sign-in. Authentik's default email claim marks addresses unverified. Before
-   temporarily disabling Kavita's Require Verified Emails setting, confirm
-   Household addresses are operator-controlled and match the intended Kavita
-   accounts. Restart Kavita, link the intended accounts by signing in, then
-   restore Require Verified Emails and restart again. Test sign-in and sign-out
-   with the linked accounts.
+   offline_access`. Keep Require Verified Emails enabled. Kavita links
+   existing accounts by email on first SSO sign-in. Its Authentik provider
+   marks email addresses as verified because users cannot change their own
+   addresses. Before linking, confirm that the Authentik setting still
+   disallows self-service email changes and each Household address matches
+   the intended Kavita account. Test sign-in and sign-out with the linked
+   accounts.
 5. Verify a Household member can sign in and a Guests-only account is
    denied by Authentik. Retain local admin access during rollout. To roll back
    the login change, disable OIDC in the affected app and verify local sign-in.
