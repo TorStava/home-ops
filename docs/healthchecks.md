@@ -18,8 +18,9 @@ notification worker against the database.
    `kubectl -n self-hosted exec -it deploy/healthchecks -- /opt/healthchecks/manage.py createsuperuser`.
    Browse to `https://healthchecks.example.com` using the cluster's internal domain
    and sign in with the password. Public registration is disabled.
-3. Add the project's **ntfy** integration. Set its server URL to the internal ntfy route,
-   select a topic, and supply a token for an ntfy account with write access to that topic.
+3. Add the project's **ntfy** integration. Set its server URL to the in-cluster ntfy
+   Service URL over HTTP on port 8080. Select a topic and supply a token for an
+   ntfy account with write access to that topic.
    Subscribe using an account with read access and send a test notification.
 4. Add a check for the remote Healthchecks backup. Use cron schedule `30 3 * * *` in
    UTC and start with two hours of grace for backup completion and heartbeat delivery.

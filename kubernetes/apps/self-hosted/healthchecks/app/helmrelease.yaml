@@ -33,6 +33,7 @@ spec:
               DEBUG: "False"
               GUNICORN_DISABLE_LOGGING: "True"
               GUNICORN_WORKERS: "2"
+              INTEGRATIONS_ALLOW_PRIVATE_IPS: "True"
               REGISTRATION_OPEN: "False"
               SITE_ROOT: "https://healthchecks.${SECRET_DOMAIN}"
               SECURE_PROXY_SSL_HEADER: "HTTP_X_FORWARDED_PROTO,https"
