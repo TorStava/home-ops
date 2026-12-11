@@ -72,6 +72,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | vm-monitoring | observability | — | — | no | no | observability/kube-prometheus-stack |
 | openebs | openebs-system | — | — | no | no | kube-system/snapshot-controller |
 | authentik | security | postgres-init | external | no | yes | database/postgres-cluster, openebs-system/openebs |
+| trivy-operator | security | trivy, trivy-operator | internal | no | yes | observability/kube-prometheus-stack |
 | actual | self-hosted | actual-server | internal | yes | yes | volsync-system/volsync |
 | affine | self-hosted | affine, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
 | afterword | self-hosted | afterword, curl, postgres-init | external | no | no | database/postgres-cluster |

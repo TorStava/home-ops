@@ -42,6 +42,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Public design](design.md): how the public screens look and what they must meet.
 - [Talos reboot investigation](talos-reboot-investigation.md): runbook for an unexplained node reboot.
 - [Observability coverage](observability-coverage.md): which apps have metrics and dashboards, and the gaps.
+- [Trivy Operator](trivy-operator.md) covers image vulnerability reports, configuration audits and the production alert.
 - [Public WordPress test platform](wp-public.md): the `wp-public` namespace, its stacks and reset job.
 - [wp-test](wp-test.md): ephemeral WordPress test stacks for plugin development.
 
