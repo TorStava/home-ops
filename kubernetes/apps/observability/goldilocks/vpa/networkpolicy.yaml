@@ -1,0 +1,14 @@
+---
+# The recommender calls the Kubernetes API. Its metrics port serves only
+# kubelet probes over the node path. Egress remains open.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: goldilocks-vpa-recommender
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: goldilocks-vpa
+      app.kubernetes.io/component: recommender
+  policyTypes:
+    - Ingress

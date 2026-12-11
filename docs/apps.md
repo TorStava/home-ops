@@ -62,6 +62,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | alloy | observability | alloy | — | no | no | observability/loki |
 | blackbox-exporter | observability | blackbox-exporter | — | no | no | observability/kube-prometheus-stack |
 | gatus | observability | gatus, k8s-sidecar | external | no | no | openebs-system/openebs, volsync-system/volsync |
+| goldilocks | observability | goldilocks, vpa-recommender | internal | no | yes | kube-system/metrics-server, observability/goldilocks-vpa |
 | grafana | observability | k8s-sidecar | internal | no | yes | — |
 | keda | observability | — | — | no | no | — |
 | kube-prometheus-stack | observability | prompp | internal | no | yes | external-secrets/bitwarden |

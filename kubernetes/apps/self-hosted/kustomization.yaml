@@ -52,3 +52,13 @@ resources:
   - ./umami/ks.yaml
   - ./vikunja/ks.yaml
   - ./watchstate/ks.yaml
+patches:
+  - target:
+      kind: Namespace
+    patch: |-
+      - op: add
+        path: /metadata/labels/goldilocks.fairwinds.com~1enabled
+        value: "true"
+      - op: add
+        path: /metadata/labels/goldilocks.fairwinds.com~1vpa-update-mode
+        value: "Off"

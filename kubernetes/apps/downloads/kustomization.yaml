@@ -25,3 +25,13 @@ resources:
   - ./tdarr/ks.yaml
   - ./tubearchivist/ks.yaml
   - ./unpackerr/ks.yaml
+patches:
+  - target:
+      kind: Namespace
+    patch: |-
+      - op: add
+        path: /metadata/labels/goldilocks.fairwinds.com~1enabled
+        value: "true"
+      - op: add
+        path: /metadata/labels/goldilocks.fairwinds.com~1vpa-update-mode
+        value: "Off"
