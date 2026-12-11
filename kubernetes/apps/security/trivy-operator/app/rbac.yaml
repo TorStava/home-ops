@@ -21,7 +21,9 @@ rules:
     resources: ["roles", "rolebindings"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["aquasecurity.github.io"]
-    resources: ["rbacassessmentreports"]
+    # Controllers watch SBOM and exposed-secret reports even when disabled.
+    # The findings metrics collector lists infra-assessment reports on every scrape.
+    resources: ["rbacassessmentreports", "sbomreports", "exposedsecretreports", "infraassessmentreports"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["aquasecurity.github.io"]
     resources: ["configauditreports", "vulnerabilityreports"]
@@ -93,7 +95,8 @@ rules:
     resources: ["clusterroles", "clusterrolebindings"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["aquasecurity.github.io"]
-    resources: ["clusterconfigauditreports", "clusterrbacassessmentreports"]
+    # The findings metrics collector lists cluster compliance reports on every scrape.
+    resources: ["clusterconfigauditreports", "clusterrbacassessmentreports", "clustercompliancereports"]
     verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
