@@ -42,6 +42,7 @@ secret.yaml
 !/docs/storage-inventory.md
 !/docs/security-context-audit.md
 !/docs/apps.md
+!/docs/authentik-route-audit.md
 !/docs/kubeconform.md
 !/docs/tools-takedown-state-table.md
 !/docs/tools-takedown.md

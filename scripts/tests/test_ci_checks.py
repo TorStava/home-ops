@@ -56,10 +56,10 @@ def run_check(root, script, *, github=False):
     )
 
 
-def authentik(root, blueprint=BLUEPRINT, generator=GENERATOR, *, outposts=None, github=False):
+def authentik(root, blueprint=BLUEPRINT, generator=GENERATOR, *, outposts=None, github=False, credentials=CREDENTIALS):
     write(root, APP / "resources/blueprints/apps/demo.yaml", blueprint)
     write(root, APP / "kustomization.yaml", generator)
-    write(root, APP / "externalsecret-app-credentials.yaml", CREDENTIALS)
+    write(root, APP / "externalsecret-app-credentials.yaml", credentials)
     if outposts is not None:
         write(root, APP / "resources/blueprints/outposts.yaml", outposts)
     return run_check(root, "check-authentik-blueprints.py", github=github)
@@ -69,6 +69,13 @@ def test_valid_blueprint(tmp_path):
     result = authentik(tmp_path)
     assert result.returncode == 0, result.stderr
     assert "checked 1 app blueprint(s): 0 problem(s)" in result.stdout
+
+
+def test_credentials_from_second_external_secret(tmp_path):
+    credentials = CREDENTIALS + "---\n" + CREDENTIALS.replace("AK_DEMO", "AK_SECOND")
+    blueprint = BLUEPRINT.replace("client_id: !Env AK_DEMO", "client_id: !Env AK_DEMO, client_secret: !Env AK_SECOND")
+    result = authentik(tmp_path, blueprint, credentials=credentials)
+    assert result.returncode == 0, result.stdout
 
 
 @pytest.mark.parametrize(("before", "after", "message"), [

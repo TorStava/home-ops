@@ -10,7 +10,7 @@ resources/blueprints/apps/<slug>.yaml it checks that:
 - there is exactly one policy binding to a nested access group (Guests,
   Household or Operators), plus optionally one to a standalone group;
 - OAuth2 providers set signing_key and list grant_types;
-- every !Env AK_* name exists in the authentik-app-credentials template;
+- every !Env AK_* name exists in an Authentik credentials template;
 - the file is listed in the configMapGenerator as app-<slug>.yaml.
 
 It also checks that outposts.yaml (once it exists) lists every proxy
@@ -104,10 +104,11 @@ def find_name(value) -> str | None:
 
 
 def credential_keys() -> set[str]:
+    keys = set()
     for doc in yaml.safe_load_all(CREDENTIALS.read_text()):
         if doc and doc.get("kind") == "ExternalSecret":
-            return set(doc["spec"]["target"]["template"]["data"])
-    return set()
+            keys.update(doc["spec"]["target"]["template"]["data"])
+    return keys
 
 
 def generator_files() -> dict[str, str]:
@@ -174,7 +175,7 @@ def check_app(path: Path, creds: set[str], generator: dict[str, str]) -> tuple[l
 
     for name in sorted(env_names(entries)):
         if name.startswith("AK_") and name not in creds:
-            bad(f"!Env {name} is not in the authentik-app-credentials template")
+            bad(f"!Env {name} is not in an Authentik credentials template")
 
     key = f"app-{slug}.yaml"
     if generator.get(key) != f"resources/blueprints/apps/{slug}.yaml":

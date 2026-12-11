@@ -5,3 +5,11 @@ Authentik applications, providers, access groups and their bindings are kept in 
 ## Consequences
 
 Blueprints create and update but do not remove objects that drop out of a file; removal needs an explicit `state: absent` entry.
+
+For Audiobookshelf and Kavita, the provider and Household policy live in
+blueprints and a matching credential pair is installed through ExternalSecret.
+Each new client has an independent Secret so its reconciliation is isolated
+from existing clients. Create both Bitwarden entries before merge so the
+blueprints can validate once Flux deploys them. The applications take OIDC
+configuration in their own admin settings after merge. See the
+[route audit and rollout](../authentik-route-audit.md).
