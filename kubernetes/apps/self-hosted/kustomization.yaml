@@ -27,6 +27,7 @@ resources:
   - ./freshrss/ks.yaml
   - ./frigate/ks.yaml
   - ./gods-eye-view/ks.yaml
+  - ./healthchecks/ks.yaml
   - ./homebox/ks.yaml
   - ./homepage/ks.yaml
   - ./immich/ks.yaml

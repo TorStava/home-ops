@@ -1,0 +1,80 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: healthchecks-volsync-heartbeat
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: healthchecks-volsync-heartbeat
+rules:
+  - apiGroups: [volsync.backube]
+    resources: [replicationsources]
+    resourceNames: [healthchecks-remote]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: healthchecks-volsync-heartbeat
+subjects:
+  - kind: ServiceAccount
+    name: healthchecks-volsync-heartbeat
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: healthchecks-volsync-heartbeat
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: healthchecks-volsync-heartbeat
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 90
+      template:
+        spec:
+          serviceAccountName: healthchecks-volsync-heartbeat
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 568
+            runAsGroup: 568
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: heartbeat
+              image: docker.io/healthchecks/healthchecks:v5.0.3@sha256:5eb96eb72dc63ac24743f1c0fc4469931155329e05c9781a0809320de0ae479c
+              command: [python, /scripts/heartbeat.py]
+              env:
+                - name: HEALTHCHECKS_ROOT
+                  value: "https://healthchecks.${SECRET_DOMAIN}"
+                - name: PING_UUID
+                  valueFrom:
+                    secretKeyRef:
+                      name: healthchecks-volsync-ping
+                      key: PING_UUID
+                      optional: true
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: healthchecks-volsync-heartbeat

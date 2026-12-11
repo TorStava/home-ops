@@ -17,6 +17,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
 - [Monthly VolSync restore test](runbooks/volsync-restore-test.md): rotating local backup checks and failure recovery.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
+- [Cluster upgrades](cluster-upgrades.md) covers Talos and Kubernetes preflight, execution and recovery.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
@@ -27,6 +28,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Fleet status page](fleet-status-page.md): the self-contained HTML page about the agents' work.
 - [Flux reconciliation alerts](flux-alerts.md): the alert for a Ready condition that stays False.
 - [Gatus coverage](gatus.md): which routes have a Gatus check, and the reason for those that have none.
+- [Healthchecks](healthchecks.md) covers first-run setup, ntfy delivery and the VolSync heartbeat.
 - [Headlamp](headlamp.md) covers Authentik sign-in and first-run Kubernetes API setup.
 - [Immich metrics](immich-metrics.md): what the Immich metrics endpoints expose and how they are scraped.
 - [Immich direct upload](immich-direct.md): a second address for large phone uploads that bypasses Cloudflare.
@@ -58,4 +60,6 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0004](adr/0004-wp-public-zone-fence.md): the shared BackupRidge test zone is reached through two names only: a second upsert-only external-dns and a CI check.
 - [ADR 0005](adr/0005-registry-pull-through-cache.md) records the choice of a node-local registry cache.
 - [ADR 0006](adr/0006-talos-etcd-backup.md): schedule off-node Talos etcd snapshots in Kubernetes.
+- [ADR 0007](adr/0007-self-hosted-utilities.md): Wallos for subscription renewals and Grocy for pantry stock.
+- [ADR 0008](adr/0008-manual-talos-kubernetes-upgrades.md) keeps Talos and Kubernetes upgrades operator-triggered.
 - [ADR 0009](adr/0009-volsync-restore-test-isolation.md): isolation and cleanup for automated VolSync restore tests.
