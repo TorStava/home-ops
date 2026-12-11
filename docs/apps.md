@@ -126,6 +126,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | turvis | self-hosted | curl, garage, rclone, turvis-keycloak, turvis-scheduler, turvis-web | external, internal | no | no | database/cnpg-crds, openebs-system/openebs, self-hosted/postgres-turvis, self-hosted/turvis-garage, self-hosted/turvis-keycloak, self-hosted/turvis-mail |
 | umami | self-hosted | postgres-init, umami | external | no | yes | database/postgres-cluster |
 | vikunja | self-hosted | postgres-init, vikunja | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
+| wallos | self-hosted | wallos | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
 | watchstate | self-hosted | watchstate | internal | yes | yes | volsync-system/volsync |
 | edge | tools | — | — | no | no | kube-system/cilium-gateway |
 | platform | tools | — | — | no | no | kube-system/cilium-gateway |

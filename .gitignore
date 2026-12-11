@@ -40,6 +40,7 @@ secret.yaml
 !/docs/cert-expiry.md
 !/docs/flux-reconcile-audit.md
 !/docs/healthchecks.md
+!/docs/wallos.md
 !/docs/immich-metrics.md
 !/docs/observability-coverage.md
 !/docs/trivy-operator.md
