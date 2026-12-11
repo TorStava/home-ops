@@ -31,6 +31,7 @@ secret.yaml
 /NOTES.md
 /docs/*
 !/docs/adr/
+!/docs/changedetection.md
 !/docs/ci-lint.md
 !/docs/cluster-secret-keys.md
 !/docs/alert-rule-tests.md

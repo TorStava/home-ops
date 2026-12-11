@@ -15,6 +15,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
+- [changedetection.io](changedetection.md): Playwright proxy, credential handling and first-run checks.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.

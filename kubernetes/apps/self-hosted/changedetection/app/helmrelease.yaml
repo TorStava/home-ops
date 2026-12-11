@@ -31,13 +31,7 @@ spec:
               TZ: "${TIMEZONE}"
               BASE_URL: "https://{{ .Release.Name }}.${SECRET_DOMAIN}"
               ALLOW_NOTIFICATION_DESTINATION_IANA_PRIVATE: "true"
-              BROWSERLESS_TOKEN:
-                secretKeyRef:
-                  name: browserless-secret
-                  key: BROWSERLESS_TOKEN
-              PLAYWRIGHT_DRIVER_URL:
-                dependsOn: BROWSERLESS_TOKEN
-                value: "ws://browserless/chromium?token=$(BROWSERLESS_TOKEN)"
+              PLAYWRIGHT_DRIVER_URL: "ws://127.0.0.1:3001/chromium"
             probes:
               liveness: &probes
                 enabled: true
@@ -69,6 +63,25 @@ spec:
             securityContext:
               allowPrivilegeEscalation: false
               capabilities: { drop: ["ALL"] }
+          browserless-proxy:
+            image:
+              repository: ghcr.io/dgtlmoon/changedetection.io
+              tag: 0.71.2@sha256:23357234e071a2a436d5e52d2b38687d29bedb724cc2376e36ab3777e524db67
+            command: ["python", "/proxy/browserless-proxy.py"]
+            env:
+              BROWSERLESS_TOKEN:
+                secretKeyRef:
+                  name: browserless-secret
+                  key: BROWSERLESS_TOKEN
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 128Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: ["ALL"] }
     defaultPodOptions:
       securityContext:
         runAsNonRoot: true
@@ -93,5 +106,15 @@ spec:
     persistence:
       data:
         existingClaim: *app
-        globalMounts:
-          - path: /datastore
+        advancedMounts:
+          changedetection:
+            app:
+              - path: /datastore
+      browserless-proxy:
+        type: configMap
+        name: changedetection-browserless-proxy
+        advancedMounts:
+          changedetection:
+            browserless-proxy:
+              - path: /proxy
+                readOnly: true
