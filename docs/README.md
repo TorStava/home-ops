@@ -33,6 +33,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Maintainerr upgrades](maintainerr.md): where its state lives and what to check before an upgrade.
 - [Music Assistant namespace migration](music-assistant.md): the staged move to its own namespace.
 - [Cluster node exporter](node-exporter.md): the standalone HelmRelease and the access it needs.
+- [Registry pull-through cache](registry-cache.md) covers rollout, verification and rollback.
 - [Seerr migration and rollback](seerr.md): the one-way Jellyseerr migration and how to roll back.
 - [securityContext audit](security-context-audit.md): per-app pod and container context, what blocks hardening, and the apps hardened so far.
 - [Storage inventory](storage-inventory.md): every PVC with class, requested and used size, backup coverage, orphans and shrink candidates.
@@ -52,3 +53,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0002](adr/0002-pod-security-and-network-policy.md): Pod Security exemptions and NetworkPolicy rollout order.
 - [ADR 0003](adr/0003-tools-zone-wildcard.md): the tools zone on a wildcard listener, with an admission-checked namespace.
 - [ADR 0004](adr/0004-wp-public-zone-fence.md): the shared BackupRidge test zone is reached through two names only: a second upsert-only external-dns and a CI check.
+- [ADR 0005](adr/0005-registry-pull-through-cache.md) records the choice of a node-local registry cache.

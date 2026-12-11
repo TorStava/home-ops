@@ -44,3 +44,7 @@ The set of limits that keep the shared BackupRidge test zone reachable only thro
 
 **Gateway certificate probe**:
 A blackbox-exporter `Probe` that reads the certificate one gateway (internal, external or direct) serves for a representative host; it feeds the `GatewayCert*` alerts (`docs/cert-expiry.md`).
+
+## Container images
+
+**Pull-through cache** — A registry mirror that downloads image manifests and blobs on demand and stores them for later pulls. See the [registry cache operator guide](docs/registry-cache.md).
