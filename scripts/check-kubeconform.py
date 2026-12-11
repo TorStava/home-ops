@@ -190,9 +190,11 @@ def check_gatus(text: str) -> int:
         directory = Path(tmp)
         directory.chmod(0o755)
         count = 0
-        for doc in yaml.safe_load_all(text):
-            if not isinstance(doc, dict) or doc.get("kind") != "ConfigMap":
+        for document in re.split(r"^---[ \t]*$", text, flags=re.M):
+            # Other resources may use YAML 1.2 scalars PyYAML's safe loader rejects.
+            if not re.search(r"^kind:[ \t]+ConfigMap[ \t]*$", document, flags=re.M):
                 continue
+            doc = yaml.safe_load(document)
             metadata = doc["metadata"]
             if metadata.get("labels", {}).get("gatus.io/enabled") != "true":
                 continue
@@ -228,7 +230,8 @@ def check_gatus(text: str) -> int:
                     return 0
                 time.sleep(1)
             print(output, file=sys.stderr)
-            print("Gatus failed to start with the rendered configuration", file=sys.stderr)
+            error = next((line for line in output.splitlines() if line.startswith("panic:")), "")
+            print(f"::error::Gatus failed to start with the rendered configuration. {error}")
             return 1
         finally:
             subprocess.run(["docker", "rm", "--force", container], stdout=subprocess.DEVNULL, check=True)
