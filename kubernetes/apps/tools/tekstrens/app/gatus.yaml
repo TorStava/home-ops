@@ -1,0 +1,9 @@
+endpoints:
+  - name: tekstrens
+    group: external
+    url: 'https://tekstrens.${SECRET_DOMAIN_TOOLS}/'
+    interval: 1m
+    client:
+      dns-resolver: tcp://1.1.1.1:53
+    conditions:
+      - '[STATUS] == 200'
