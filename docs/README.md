@@ -14,6 +14,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Self-hosted Actions runners](actions-runners.md): ARC controller, runner scale sets, limits, egress and how to add a repository.
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
+- [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
@@ -55,3 +56,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0003](adr/0003-tools-zone-wildcard.md): the tools zone on a wildcard listener, with an admission-checked namespace.
 - [ADR 0004](adr/0004-wp-public-zone-fence.md): the shared BackupRidge test zone is reached through two names only: a second upsert-only external-dns and a CI check.
 - [ADR 0005](adr/0005-registry-pull-through-cache.md) records the choice of a node-local registry cache.
+- [ADR 0006](adr/0006-talos-etcd-backup.md): schedule off-node Talos etcd snapshots in Kubernetes.

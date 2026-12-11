@@ -28,7 +28,7 @@ when the host load is GREEN.
   controller and listeners count against the same quota. CPU, memory and ephemeral-storage limits allow four runners
   at once across both sets; a fifth waits for quota. Raising `maxRunners` beyond four also requires raising the quota.
 - Egress of runner pods (label `app.kubernetes.io/component: runner`) is denied except DNS and HTTPS to the names in
-  `platform/app/network.yaml`: GitHub, GitHub's content, the Actions service host (a separate variable: Cilium's `*` does not cross dots, so the content rule does not cover it) and Actions blob storage, GHCR, npm, PyPI, Packagist, Docker Hub, Quay, Node and mise.
+  `platform/app/network.yaml`: GitHub, GitHub's content, the Actions service host (a separate variable: Cilium's `*` does not cross dots, so the content rule does not cover it) and Actions blob storage, GHCR, npm, PyPI, Packagist, Docker Hub, Quay, Node, mise and Sigstore for artifact attestations.
   The names come from `RUNNERS_*` Flux variables in `cluster-secrets`. Cilium learns addresses from DNS, so this is a
   strong filter, not a complete exfiltration boundary. A job that fails to reach a host needs that host added to the
   list: add a variable, never a literal name.
