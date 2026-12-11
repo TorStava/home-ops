@@ -10,6 +10,8 @@ When adding a private app in `self-hosted`, add its image pull Secret name to th
 2. Check for both report kinds with `kubectl -n self-hosted get vulnerabilityreports,configauditreports`. Allow the initial scan queue to drain and verify that vulnerability reports carry the app instance label for Turvis, Slektly and Afterword.
 3. Check the `trivy-operator` Prometheus target and open **Kubernetes → Trivy Operator** in Grafana. Gatus checks `/readyz/` through the internal gateway. Report metrics are scraped directly from the in-cluster Service.
 
+After an RBAC change, confirm the operator stays running for at least six minutes, then check its logs for forbidden errors and confirm both report kinds appear. The workload controller watches SBOM and exposed-secret reports even while those scanners are disabled, so their read permissions remain necessary in both namespaces. Cluster-scoped audit report writes are deliberately denied.
+
 If reports are missing, check `kubectl -n security logs deployment/trivy-operator` and `kubectl -n security get jobs` for database download errors, image registry authentication failures or scan timeouts.
 
 ## Alert

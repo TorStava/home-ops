@@ -21,7 +21,8 @@ rules:
     resources: ["roles", "rolebindings"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["aquasecurity.github.io"]
-    resources: ["rbacassessmentreports"]
+    # Workload controllers watch these reports even when their scanners are disabled.
+    resources: ["rbacassessmentreports", "sbomreports", "exposedsecretreports"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["aquasecurity.github.io"]
     resources: ["configauditreports", "vulnerabilityreports"]
