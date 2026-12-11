@@ -52,9 +52,12 @@ and the client address are separate trust decisions.
 
 ## Verification
 
-The real tunnel and internal listener still need live checks. The external
-bypass and direct results below were recorded on [issue #1261](https://github.com/TorStava/home-ops/issues/1261)
-and in [PR #1574](https://github.com/TorStava/home-ops/pull/1574).
+Keep [issue #1261](https://github.com/TorStava/home-ops/issues/1261) open until
+the remaining deployed results are recorded there. The Cloudflare tunnel and
+internal listener still need all three requests in the matrix. The external
+bypass and direct LAN still need the isolated `envoy-only` request. The baseline
+and combined forged-header results for those two paths came from
+[PR #1574](https://github.com/TorStava/home-ops/pull/1574).
 
 A curl matrix against the chart-pinned Cilium Envoy binary and a local echo
 backend confirmed that the forged XFF address stayed in the chain while Envoy
