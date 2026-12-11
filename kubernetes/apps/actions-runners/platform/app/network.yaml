@@ -53,6 +53,8 @@ spec:
         - matchPattern: "*.${RUNNERS_NODE_DOMAIN}"
         - matchName: ${RUNNERS_MISE_DOMAIN}
         - matchPattern: "*.${RUNNERS_MISE_DOMAIN}"
+        - matchName: ${RUNNERS_SIGSTORE_DOMAIN}
+        - matchPattern: "*.${RUNNERS_SIGSTORE_DOMAIN}"
         - matchName: ${RUNNERS_QUAY_DOMAIN}
         - matchPattern: "*.${RUNNERS_QUAY_DOMAIN}"
       toPorts:
