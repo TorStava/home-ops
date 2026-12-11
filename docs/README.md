@@ -59,3 +59,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0005](adr/0005-registry-pull-through-cache.md) records the choice of a node-local registry cache.
 - [ADR 0006](adr/0006-talos-etcd-backup.md): schedule off-node Talos etcd snapshots in Kubernetes.
 - [ADR 0007](adr/0007-self-hosted-utilities.md): Wallos for subscription renewals and Grocy for pantry stock.
+- [ADR 0008](adr/0008-gateway-client-address.md) records the trusted-hop decision for Cloudflare, LAN and direct ingress.
