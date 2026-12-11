@@ -153,16 +153,20 @@ wp-content` makes it). Fictional data only. The URL inside the fixture is replac
 
     export WP_PUBLIC_HOSTS="wptest-a.<zone> wptest-b.<zone>"
     scripts/wp-public-reset wptest-a \
-      --db https://<fixture host>/site.sql.gz --content https://<fixture host>/content.tgz \
-      [--plugin ./backupridge.zip] [--from-url https://<url in the fixture>]
+      --db https://fixtures.example.com/site.sql.gz --content https://fixtures.example.com/content.tgz \
+      --plugin ./plugin.zip
 
 Each source is an `https://` URL or a local file. A URL is fetched inside the cluster (the platform allows internet
 egress), so a 5 GB fixture does not pass through the operator's machine; a signed URL is kept in a short-lived
-Secret, not in the Job spec or the log. A local file is streamed into the Job with `kubectl exec`: fine for a plugin
-zip, slow for a large fixture. The steps, in order: take the per-site lock; scale WordPress to 0 and wait for its
-pods to go; start the Job (`kubernetes/templates-wp-public/reset-job.yaml`) that empties the database, wipes
+Secret. Local dumps and content archives stream through `kubectl exec`, and local plugin zips use `kubectl cp`.
+Use HTTPS for the 5 GB fixture to keep the transfer inside the cluster. Omit `--plugin` to keep the fixture's
+plugins as restored, or give it the free or Pro zip to install and activate. Use `--from-url` to override the
+source URL read from the restored database.
+
+The script takes the per-site lock, scales WordPress to 0 and waits for its pods to stop. It starts the
+Job (`kubernetes/templates-wp-public/reset-job.yaml`) that drops and recreates the database, wipes
 `wp-content`, restores both, runs `wp search-replace` to the site URL and installs and activates the plugin zip;
-scale WordPress back up and release the lock. Each step logs its elapsed time.
+then the script scales WordPress back up and releases the lock. Each step logs its elapsed time.
 
 - It touches only objects named after the site (`<site>-wordpress`, `<site>-db`, `<site>-html`, `<site>-reset`, `<site>-reset-lock`, and one per-run Secret), so
   the other site keeps serving. Running it again is safe: it drops and wipes before it restores, and a second run
@@ -192,8 +196,8 @@ scale WordPress back up and release the lock. Each step logs its elapsed time.
   `kubectl -n wp-public patch configmap <site>-reset-lock --type merge -p '{"data":{"state":"released"}}'` (or delete the
   ConfigMap). For CI that renders the template itself, create the lock, and set `state: released` after the run; name the
   Secret yourself and pass it as `WPR_SECRET`.
-- The Job restores as the site's own `wordpress` database user (rights on database `wordpress` only, never root): it
-  drops that user's tables, not the database. **That account is the real privilege boundary.** The guard is a second
+- The Job restores as the site's own `wordpress` database user, whose grants on `wordpress.*` survive dropping and
+  recreating the database. This clears old views and routines along with tables. The SQL dump still passes through a second
   line: it stops the dump at the first statement that leaves the database (`USE`, `CREATE/DROP/ALTER DATABASE`,
   `SCHEMA`, `USER`, `GRANT`/`REVOKE`, `SET GLOBAL`/`PASSWORD`, client commands such as `source` and `\!`, `LOAD`,
   `SHUTDOWN`, and any table written as `` `db`.`table` ``, including a `DELIMITER` other than `;` or `;;`).
@@ -213,8 +217,8 @@ scale WordPress back up and release the lock. Each step logs its elapsed time.
   30-40 MB/s, and a quote-aware `sed` guard under 2.5 MB/s. No busybox regex tool reaches 100 MB/s, which is why the
   guard is PHP. The 5 GB fixture is mostly the `wp-content` archive, not the SQL dump, so the guard sees only the
   dump part; the restore itself (mysql) is the larger cost.
-- Only the `wp-content/` subtree of the archive is extracted, into `wp-content/.wpr-stage`, and refused if it holds
-  anything outside `wp-content`, a symlink, hard link or special file. Then the old content is wiped and the staged
+- Only the `wp-content/` subtree of the archive is extracted, into `wp-content/.wpr-stage`. The Job refuses symlinks,
+  hard links and special files in the staged tree. Then the old content is wiped and the staged
   tree moved in. Ship an archive without links (`tar czf fixture.tgz wp-content`, as above).
 - A failed run leaves WordPress at 0 replicas, so a half-restored site never serves. Read the Job log the script
   prints, fix the cause and run the same command again.
@@ -223,14 +227,17 @@ scale WordPress back up and release the lock. Each step logs its elapsed time.
   the volume `<site>-html`). Only `wp-content` is replaced.
 - Other settings: `WP_PUBLIC_RESET_IMAGE`, `WP_PUBLIC_REPLICAS`, `WP_PUBLIC_RESET_TIMEOUT` (default 1800 s).
   `--print-job` shows the rendered Job without running it.
-- The time is bounded by the fixture download and the volume and database write speed. The five minute budget for a
-  5 GB fixture needs roughly 20 MB/s end to end; the guard is well above that, but the whole reset was not measured
-  on the cluster, so time the first real reset and note the result here.
+- To verify the five-minute target, run the command with the 5 GB fixture over HTTPS and record the script's
+  elapsed time through the WordPress rollout. Repeat with the same fixture and verify the restored site URL and
+  content after each run. Check the other site's response and a known content marker before and after both runs.
 
-For CI, either call the script, or take the lock and scale the Deployment to 0 yourself and render the template as its
-header shows (`envsubst` with the `WPR_*` names, then `kubectl apply`), put the fixture URLs in a Secret of your own name (the `WPR_SECRET` value)
-(keys `db`, `content`, `plugin`) and set the `WPR_*_SRC` values to `url`. The Job cannot scale: pods here may not
-mount a token.
+For CI, call the script with the short-lived `stack-manager` kubeconfig. To use the Job template directly,
+the caller must hold the site's lock, confirm its PVC, scale the Deployment to 0 and verify that its pods are gone.
+Create the Secret named in `WPR_SECRET` with keys `db`, `content` and the optional `plugin`. Set the corresponding
+`WPR_*_SRC` values to `url` and leave `WPR_PLUGIN_SRC` empty when skipping the plugin. Render and create the Job as
+shown in the template header. Wait for the Job to complete successfully before scaling WordPress back up and
+checking its rollout. Delete the fixture Secret and release the lock after the Job finishes. Keep WordPress at
+zero replicas if the Job fails. The Job has no Kubernetes API token.
 
 ## Plugin push
 
