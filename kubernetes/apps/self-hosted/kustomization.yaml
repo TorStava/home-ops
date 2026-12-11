@@ -28,6 +28,7 @@ resources:
   - ./freshrss/ks.yaml
   - ./frigate/ks.yaml
   - ./gods-eye-view/ks.yaml
+  - ./healthchecks/ks.yaml
   - ./homebox/ks.yaml
   - ./homepage/ks.yaml
   - ./immich/ks.yaml
@@ -48,8 +49,19 @@ resources:
   - ./penpot/ks.yaml
   - ./slektly/ks.yaml
   - ./tandoor/ks.yaml
+  - ./trivy-image-pull-rbac.yaml
   - ./turvis/ks.yaml
   - ./turvis/ks-storage-mail.yaml
   - ./umami/ks.yaml
   - ./vikunja/ks.yaml
   - ./watchstate/ks.yaml
+patches:
+  - target:
+      kind: Namespace
+    patch: |-
+      - op: add
+        path: /metadata/labels/goldilocks.fairwinds.com~1enabled
+        value: "true"
+      - op: add
+        path: /metadata/labels/goldilocks.fairwinds.com~1vpa-update-mode
+        value: "Off"

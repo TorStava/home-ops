@@ -14,17 +14,22 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Self-hosted Actions runners](actions-runners.md): ARC controller, runner scale sets, limits, egress and how to add a repository.
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
+- [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [changedetection.io](changedetection.md): Playwright proxy, credential handling and first-run checks.
+- [Cluster upgrades](cluster-upgrades.md) covers Talos and Kubernetes preflight, execution and recovery.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
 - [Kubeconform schema check](kubeconform.md): CRD-aware schema validation of the rendered cluster, its allow-list and known real findings.
 - [Alert rule tests](alert-rule-tests.md): promtool unit tests for the custom PrometheusRules, and how to add one.
+- [Scrutiny disk health](scrutiny.md): SMART coverage, alerts and first-reconcile checks.
 - [Flux Kustomization audit](flux-reconcile-audit.md): timeouts, health checks and dependsOn per Kustomization, and what was left.
 - [Fleet status page](fleet-status-page.md): the self-contained HTML page about the agents' work.
 - [Flux reconciliation alerts](flux-alerts.md): the alert for a Ready condition that stays False.
 - [Gatus coverage](gatus.md): which routes have a Gatus check, and the reason for those that have none.
+- [Healthchecks](healthchecks.md) covers first-run setup, ntfy delivery and the VolSync heartbeat.
+- [Headlamp](headlamp.md) covers Authentik sign-in and first-run Kubernetes API setup.
 - [Immich metrics](immich-metrics.md): what the Immich metrics endpoints expose and how they are scraped.
 - [Immich direct upload](immich-direct.md): a second address for large phone uploads that bypasses Cloudflare.
 - [Immich metrics targets](immich-metrics.md): the two metrics ports the ServiceMonitor scrapes.
@@ -33,6 +38,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Maintainerr upgrades](maintainerr.md): where its state lives and what to check before an upgrade.
 - [Music Assistant namespace migration](music-assistant.md): the staged move to its own namespace.
 - [Cluster node exporter](node-exporter.md): the standalone HelmRelease and the access it needs.
+- [Registry pull-through cache](registry-cache.md) covers rollout, verification and rollback.
 - [Seerr migration and rollback](seerr.md): the one-way Jellyseerr migration and how to roll back.
 - [securityContext audit](security-context-audit.md): per-app pod and container context, what blocks hardening, and the apps hardened so far.
 - [Storage inventory](storage-inventory.md): every PVC with class, requested and used size, backup coverage, orphans and shrink candidates.
@@ -42,6 +48,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Public design](design.md): how the public screens look and what they must meet.
 - [Talos reboot investigation](talos-reboot-investigation.md): runbook for an unexplained node reboot.
 - [Observability coverage](observability-coverage.md): which apps have metrics and dashboards, and the gaps.
+- [Trivy Operator](trivy-operator.md) covers image vulnerability reports, configuration audits and the production alert.
 - [Public WordPress test platform](wp-public.md): the `wp-public` namespace, its stacks and reset job.
 - [wp-test](wp-test.md): ephemeral WordPress test stacks for plugin development.
 
@@ -51,3 +58,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0002](adr/0002-pod-security-and-network-policy.md): Pod Security exemptions and NetworkPolicy rollout order.
 - [ADR 0003](adr/0003-tools-zone-wildcard.md): the tools zone on a wildcard listener, with an admission-checked namespace.
 - [ADR 0004](adr/0004-wp-public-zone-fence.md): the shared BackupRidge test zone is reached through two names only: a second upsert-only external-dns and a CI check.
+- [ADR 0005](adr/0005-registry-pull-through-cache.md) records the choice of a node-local registry cache.
+- [ADR 0006](adr/0006-talos-etcd-backup.md): schedule off-node Talos etcd snapshots in Kubernetes.
+- [ADR 0007](adr/0007-self-hosted-utilities.md): Wallos for subscription renewals and Grocy for pantry stock.
+- [ADR 0008](adr/0008-manual-talos-kubernetes-upgrades.md) keeps Talos and Kubernetes upgrades operator-triggered.

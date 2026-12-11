@@ -123,8 +123,10 @@ elif verb == "get" and a[1] == "deployment" and "-o" in a:
     claim = os.environ.get("FAKE_CLAIM", a[2].replace("-wordpress", "-html"))
     print(json.dumps({"spec": {"selector": {"matchLabels": {"app": "x"}},
                                "template": {"spec": {"volumes": [{"persistentVolumeClaim": {"claimName": claim}}]}}}}))
-elif verb == "get" and a[1] == "pods" and "-o" in a and "name" in a[-1]:
-    pass  # no pods left
+elif verb == "get" and a[1] == "pods" and a[-2:] == ["-o", "name"]:
+    sys.exit(1 if os.environ.get("FAKE_POD_LIST_FAIL") else 0)
+elif verb == "get" and a[1] == "pods" and a[-1].startswith("jsonpath="):
+    print("wptest-a-reset-pod")
 elif verb == "logs":
     print("[1s] done")
 """
@@ -165,6 +167,7 @@ def verbs(calls):
 def test_refuses_unknown_site_and_bad_source_before_any_call(tmp_path):
     for args in (
         ["other", "--db", SECRET_URL, "--content", SECRET_URL],
+        ["wptest-a wptest-b", "--db", SECRET_URL, "--content", SECRET_URL],
         ["wptest-a", "--db", "http://x.example.com/a", "--content", SECRET_URL],
         ["wptest-a", "--db", "/nonexistent", "--content", SECRET_URL],
         ["wptest-a", "--db", SECRET_URL],
@@ -215,6 +218,28 @@ def test_failure_leaves_site_scaled_down(tmp_path):
     assert "stays at 0" in p.stderr
     assert not any("--replicas=1" in c["args"] for c in calls)
     assert any(c["args"][:1] == ["DELETE"] for c in calls)
+
+
+def test_pod_list_failure_prevents_reset(tmp_path):
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL],
+                   env={"FAKE_POD_LIST_FAIL": "1"})
+    assert p.returncode != 0
+    assert "could not verify" in p.stderr
+    assert not any("kind: Job" in c["stdin"] or "--replicas=1" in c["args"] for c in calls)
+
+
+def test_local_uploads_wait_for_pipes_and_publish_complete_plugin(tmp_path):
+    for name in ("fixture.sql", "content.tgz", "plugin.zip"):
+        (tmp_path / name).write_text(name)
+    p, calls = run(tmp_path, ["wptest-a", "--db", str(tmp_path / "fixture.sql"),
+                            "--content", str(tmp_path / "content.tgz"), "--plugin", str(tmp_path / "plugin.zip")])
+    assert p.returncode == 0, p.stderr
+    ready = next(i for i, c in enumerate(calls) if "pod/wptest-a-reset-pod" in c["args"])
+    db, content, copy, publish = calls[ready + 1:ready + 5]
+    assert "-p /scratch/db" in db["args"][-1] and db["stdin"] == "fixture.sql"
+    assert "-p /scratch/content" in content["args"][-1] and content["stdin"] == "content.tgz"
+    assert copy["args"][0] == "cp" and copy["args"][-1] == "wptest-a-reset-pod:/scratch/plugin.zip.part"
+    assert publish["args"][-3:] == ["mv", "/scratch/plugin.zip.part", "/scratch/plugin.zip"]
 
 
 def test_failure_releases_lock(tmp_path):

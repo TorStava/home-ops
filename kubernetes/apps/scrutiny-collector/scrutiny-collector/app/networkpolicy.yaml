@@ -1,0 +1,36 @@
+---
+# The collector opens no ports. It resolves DNS and uploads SMART samples to the hub.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: scrutiny-collector
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: scrutiny-collector
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: scrutiny
+      ports:
+        - port: 8080
+          protocol: TCP
