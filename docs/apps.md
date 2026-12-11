@@ -31,6 +31,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | tautulli | downloads | tautulli | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | tdarr | downloads | tdarr | internal | yes | yes | downloads/tdarr, openebs-system/openebs, volsync-system/volsync |
 | tubearchivist | downloads | elasticsearch, tubearchivist | internal | yes | yes | database/dragonfly, database/dragonfly-cluster, downloads/tubearchivist-elasticsearch, observability/keda, openebs-system/openebs, volsync-system/volsync |
+| unpackerr | downloads | unpackerr | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
 | bitwarden | external-secrets | — | — | no | no | — |
 | external-secrets | external-secrets | — | — | no | no | — |
 | garage | external-services | — | internal | no | yes | — |
