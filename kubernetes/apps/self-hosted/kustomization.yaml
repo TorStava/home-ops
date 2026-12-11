@@ -53,6 +53,7 @@ resources:
   - ./turvis/ks-storage-mail.yaml
   - ./umami/ks.yaml
   - ./vikunja/ks.yaml
+  - ./wallos/ks.yaml
   - ./watchstate/ks.yaml
 patches:
   - target:

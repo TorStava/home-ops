@@ -71,6 +71,7 @@ Today these workloads have a policy, in the files named:
 | `downloads` | Jellyseerr (canary, #1259) | CiliumNetworkPolicy | `kubernetes/apps/downloads/jellyseerr/app/ciliumnetworkpolicy.yaml` (ingress and egress default deny) |
 | `self-hosted` | fleet-status | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/fleet-status/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Healthchecks | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/healthchecks/app/ciliumnetworkpolicy.yaml` |
+| `self-hosted` | Wallos | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/wallos/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Turvis Garage | NetworkPolicy | `kubernetes/apps/self-hosted/turvis/garage/networkpolicy.yaml` |
 | `wp-test` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-test/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/wp-test.md`) |
 | `wp-public` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-public/platform/app/` (`docs/wp-public.md`) |

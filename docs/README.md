@@ -28,6 +28,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Flux reconciliation alerts](flux-alerts.md): the alert for a Ready condition that stays False.
 - [Gatus coverage](gatus.md): which routes have a Gatus check, and the reason for those that have none.
 - [Healthchecks](healthchecks.md) covers first-run setup, ntfy delivery and the VolSync heartbeat.
+- [Wallos](wallos.md) covers private first-run setup, optional browser push reminders and backup checks.
 - [Headlamp](headlamp.md) covers Authentik sign-in and first-run Kubernetes API setup.
 - [Immich metrics](immich-metrics.md): what the Immich metrics endpoints expose and how they are scraped.
 - [Immich direct upload](immich-direct.md): a second address for large phone uploads that bypasses Cloudflare.
