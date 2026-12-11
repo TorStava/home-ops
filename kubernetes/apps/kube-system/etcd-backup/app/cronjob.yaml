@@ -1,0 +1,101 @@
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: etcd-backup
+spec:
+  schedule: "0 2 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1200
+      backoffLimit: 1
+      template:
+        spec:
+          serviceAccountName: etcd-backup
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: snapshot
+              image: ghcr.io/siderolabs/talosctl:v1.13.12@sha256:9c68c786022cfa4da7672c6379e9b217c2593034ee52be1ff5bd73d6ed8e0131
+              args:
+                - --talosconfig=/credentials/talosconfig
+                - etcd
+                - snapshot
+                - /snapshot/etcd.snapshot
+              securityContext: &restricted
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 128Mi
+                limits:
+                  memory: 3Gi
+              volumeMounts:
+                - name: snapshot
+                  mountPath: /snapshot
+                - name: talos-config
+                  mountPath: /credentials
+                  readOnly: true
+          containers:
+            - name: upload
+              image: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+              command: [/bin/sh, -ec]
+              args:
+                - |
+                  test -s /snapshot/etcd.snapshot
+                  snapshot="etcd-$(date -u +%Y%m%dT%H%M%SZ)-$POD_UID.snapshot"
+                  rclone --config /credentials/rclone.conf copyto --immutable /snapshot/etcd.snapshot "snapshots:$snapshot"
+                  echo "Uploaded encrypted snapshot $snapshot"
+              env:
+                - name: POD_UID
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.uid
+              securityContext: *restricted
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: snapshot
+                  mountPath: /snapshot
+                  readOnly: true
+                - name: rclone-config
+                  mountPath: /credentials
+                  readOnly: true
+          volumes:
+            - name: snapshot
+              emptyDir:
+                medium: Memory
+                sizeLimit: 3Gi
+            - name: talos-config
+              secret:
+                secretName: etcd-backup
+                defaultMode: 0440
+                items:
+                  - key: talosconfig
+                    path: talosconfig
+            - name: rclone-config
+              secret:
+                secretName: etcd-backup
+                defaultMode: 0440
+                items:
+                  - key: rclone.conf
+                    path: rclone.conf

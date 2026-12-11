@@ -16,4 +16,5 @@ resources:
   - ./kube-prometheus-stack/ks.yaml
   - ./loki/ks.yaml
   - ./redfish-exporter/ks.yaml
+  - ./scrutiny/ks.yaml
   - ./vm-monitoring/ks.yaml

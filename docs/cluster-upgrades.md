@@ -5,7 +5,7 @@ plan one supported minor step at a time, using separate Talos and Kubernetes ver
 Kubernetes target needs a newer Talos release, finish and verify Talos first. Record the proposed
 maintenance window in UTC and allow time for a full outage and recovery. A version PR merge updates
 [`talos/talenv.yaml`](../talos/talenv.yaml). Tor's explicit go in the agreed window is required before
-running either upgrade task. See [ADR 0005](adr/0005-manual-talos-kubernetes-upgrades.md).
+running either upgrade task. See [ADR 0008](adr/0008-manual-talos-kubernetes-upgrades.md).
 
 ## Dry run
 
