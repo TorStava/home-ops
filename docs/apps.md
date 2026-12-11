@@ -48,6 +48,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | photos-direct | immich-direct | curl | — | no | no | kube-system/cilium-gateway, network/cloudflare-dns, self-hosted/immich |
 | cilium | kube-system | — | external, internal | no | yes | cert-manager/cert-manager, kube-system/gateway-api-crds |
 | coredns | kube-system | coredns | — | no | no | — |
+| etcd-backup | kube-system | — | — | no | no | — |
 | gateway-api-crds | kube-system | — | — | no | no | — |
 | generic-device-plugin | kube-system | generic-device-plugin | — | no | no | — |
 | headlamp | kube-system | headlamp | internal | no | yes | — |
