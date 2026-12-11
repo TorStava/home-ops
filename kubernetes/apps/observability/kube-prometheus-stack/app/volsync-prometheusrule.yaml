@@ -48,3 +48,14 @@ spec:
               the ReplicationSource status and the volsync-src pod, and the VolSync controller.
           labels:
             severity: critical
+
+        - alert: VolSyncRestoreTestFailed
+          expr: |
+            kube_job_failed{namespace="volsync-restore-test",job_name=~"volsync-restore-test-.+",condition="true"} == 1
+          annotations:
+            summary: A monthly VolSync restore test failed
+            description: >-
+              Read the failed Job logs in the volsync-restore-test namespace.
+              See the monthly VolSync restore test runbook for cleanup and retry.
+          labels:
+            severity: warning

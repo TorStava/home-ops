@@ -1,0 +1,19 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: volsync-restore-test
+  namespace: volsync-system
+spec:
+  targetNamespace: volsync-restore-test
+  path: ./kubernetes/apps/volsync-system/restore-test/app
+  dependsOn:
+    - name: volsync
+      namespace: volsync-system
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  prune: true
+  interval: 1h
+  timeout: 5m

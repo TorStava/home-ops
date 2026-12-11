@@ -21,6 +21,8 @@ How each kind is covered:
 - **Not backed up, on purpose:** caches and scratch, rebuilt by the app; NFS volumes, which live on the NAS and
   are not VolSync's concern (the NAS owns their backup).
 
+The [monthly VolSync restore test](runbooks/volsync-restore-test.md) checks one rotating local backup in a scratch namespace.
+
 ## Coverage
 
 | Volume | Namespace | Kind | Covered by |
