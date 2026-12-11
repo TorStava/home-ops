@@ -23,6 +23,8 @@ How each kind is covered:
 
 Control-plane state is covered by the [Talos etcd snapshot](runbooks/restore-etcd.md), with daily encrypted uploads to R2 and 14-day expiration.
 
+The [monthly VolSync restore test](runbooks/volsync-restore-test.md) checks one rotating local backup in a scratch namespace.
+
 ## Coverage
 
 | Volume | Namespace | Kind | Covered by |

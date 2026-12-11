@@ -48,3 +48,29 @@ spec:
               the ReplicationSource status and the volsync-src pod, and the VolSync controller.
           labels:
             severity: critical
+
+        - alert: VolSyncRestoreTestFailed
+          expr: |
+            kube_job_failed{namespace="volsync-restore-test",job_name=~"volsync-restore-test-.+",condition="true"} == 1
+          annotations:
+            summary: A monthly VolSync restore test failed
+            description: >-
+              Read the failed Job logs in the volsync-restore-test namespace.
+              See the monthly VolSync restore test runbook for cleanup and retry.
+          labels:
+            severity: warning
+
+        - alert: VolSyncRestoreTestOverdue
+          expr: |
+            time() - (
+              kube_cronjob_status_last_successful_time{namespace="volsync-restore-test",cronjob="volsync-restore-test"}
+              or on (namespace, cronjob)
+              kube_cronjob_created{namespace="volsync-restore-test",cronjob="volsync-restore-test"}
+            ) > 35 * 86400
+          annotations:
+            summary: The monthly VolSync restore test is overdue
+            description: >-
+              The CronJob has gone more than 35 days without a successful restore test.
+              Check its schedule and Job history, then follow the monthly VolSync restore test runbook.
+          labels:
+            severity: warning

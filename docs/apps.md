@@ -128,6 +128,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | edge | tools | — | — | no | no | kube-system/cilium-gateway |
 | platform | tools | — | — | no | no | kube-system/cilium-gateway |
 | site | tools | nginx-unprivileged | external | no | no | flux-system/tools-platform |
+| restore-test | volsync-system | — | — | no | no | volsync-system/volsync |
 | volsync | volsync-system | — | — | no | no | kube-system/snapshot-controller, openebs-system/openebs |
 | platform | wp-public | — | — | no | no | kube-system/cilium-gateway |
 | platform | wp-test | — | — | no | no | kube-system/cilium-gateway |
