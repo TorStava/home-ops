@@ -30,11 +30,11 @@ The labels come from three places:
 | `scrutiny-collector` | `privileged` | `baseline` | `kubernetes/apps/scrutiny-collector/kustomization.yaml` |
 | `music-assistant` | `privileged` | `privileged` | `kubernetes/apps/music-assistant/kustomization.yaml` |
 
-`downloads`, `kube-system`, `openebs-system`, `flux-system`, `node-exporter`, `music-assistant` and `scrutiny-collector` are the exceptions. The first four have no enforcement; the last three enforce `privileged`, which admits everything.
+`downloads`, `kube-system`, `openebs-system` and `flux-system` have no enforcement. `actions-runners-docker`, `node-exporter`, `music-assistant` and `scrutiny-collector` enforce `privileged`, which admits everything.
 
 ### Why each exception exists, and how to remove it
 
-**`actions-runners-docker`.** Rootless Docker needs a privileged sidecar in the tested configuration; baseline admission succeeded but RootlessKit could not start under the default seccomp profile. The pod uses a user namespace and no host mounts. See [the runner guide](../actions-runners.md) for the escape risk, smoke test and conditions for lowering enforcement.
+**`actions-runners-docker`.** Rootless Docker uses unconfined seccomp and AppArmor profiles and an unmasked proc mount; baseline admission rejects the unconfined profiles. The sidecar is not privileged and uses a TUN device. The pod uses a user namespace and no host mounts. See [the runner guide](../actions-runners.md) for the escape risk, smoke test and conditions for lowering enforcement.
 
 **`downloads`.** The qBittorrent HelmRelease runs a Gluetun sidecar with `capabilities.add: [NET_ADMIN]` and `runAsUser: 0`. `NET_ADMIN` is outside the capabilities `baseline` allows, so enforcement would reject the Pod. The tunnel device is already requested as the extended resource `devic.es/tun` from the generic device plugin, so the Pod does not run `privileged`. The `kustomization.yaml` comment records this, and `warn`/`audit` stay at `baseline` so any other violation in the namespace is still reported.
 *Remove it:* move qBittorrent and Gluetun to a namespace of their own that keeps the exception, then add `downloads` to the enforce list in `cluster-apps`. Before the move, run `kubectl label --dry-run=server --overwrite ns downloads pod-security.kubernetes.io/enforce=baseline` and read the warnings, because no other app there has been checked against enforcement. The move changes the namespace of a stateful app (volumes, routes, backups), so it needs its own PR and is not part of this change.

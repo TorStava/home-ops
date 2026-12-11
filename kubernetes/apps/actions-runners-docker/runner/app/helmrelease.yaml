@@ -67,32 +67,21 @@ spec:
         hostUsers: false
         securityContext:
           fsGroup: 1000
-        initContainers:
-          - name: docker-cli
-            image: docker:29-dind-rootless
-            command: ["sh", "-c", "cp /usr/local/bin/docker /docker-bin/docker"]
-            securityContext:
-              runAsUser: 1000
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop: [ALL]
-              seccompProfile:
-                type: RuntimeDefault
-            volumeMounts:
-              - name: docker-bin
-                mountPath: /docker-bin
-            resources:
-              requests: {cpu: 50m, memory: 64Mi, ephemeral-storage: 256Mi}
-              limits: {cpu: 500m, memory: 256Mi, ephemeral-storage: 1Gi}
         containers:
           - name: runner
             image: ghcr.io/actions/actions-runner:2.339.0
-            command: ["/bin/bash", "-c", "until docker info >/dev/null 2>&1; do sleep 2; done; exec /home/runner/run.sh"]
+            command: ["/bin/bash", "-c"]
+            args:
+              - |
+                for attempt in $(seq 1 60); do
+                  if timeout 2 docker info >/dev/null 2>&1; then exec /home/runner/run.sh; fi
+                  sleep 2
+                done
+                echo "docker not ready" >&2
+                exit 1
             env:
               - name: DOCKER_HOST
                 value: unix:///runner-docker/docker.sock
-              - name: PATH
-                value: /docker-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
             securityContext:
               runAsUser: 1001
               runAsGroup: 1001
@@ -102,36 +91,38 @@ spec:
               seccompProfile:
                 type: RuntimeDefault
             volumeMounts:
-              - {name: docker-bin, mountPath: /docker-bin, readOnly: true}
               - {name: docker-socket, mountPath: /runner-docker}
               - {name: work, mountPath: /home/runner/_work}
             resources:
               requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi}
               limits: {cpu: "3", memory: 7Gi, ephemeral-storage: 9Gi}
           - name: dind
-            image: docker:29-dind-rootless
+            image: docker:29.10.2-dind-rootless@sha256:050be9f76fef6484506bdafa3ff56fe4632d37dbc0c6ae961cf85be06a89da1a
             command: ["sh", "-c"]
             args:
               - |
-                echo rootless:1001:64535 > /etc/subuid
-                echo rootless:1001:64535 > /etc/subgid
+                # Exclude pod UID 0 and rootless UID 1000, but include inner UID 65534.
+                printf "rootless:1:999\nrootless:1001:64535\n" > /etc/subuid
+                printf "rootless:1:999\nrootless:1001:64535\n" > /etc/subgid
                 chown 1000:1000 /runner-docker
                 chmod 0770 /runner-docker
                 exec su rootless -s /bin/sh -c 'dockerd-entrypoint.sh dockerd --group=0 --host=unix:///runner-docker/docker.sock'
             env:
               - {name: XDG_RUNTIME_DIR, value: /runner-docker}
             securityContext:
-              privileged: true
               runAsUser: 0
+              procMount: Unmasked
+              seccompProfile:
+                type: Unconfined
+              appArmorProfile:
+                type: Unconfined
             volumeMounts:
               - {name: docker-socket, mountPath: /runner-docker}
               - {name: work, mountPath: /home/runner/_work}
             resources:
               requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 4Gi}
-              limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 10Gi}
+              limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
         volumes:
-          - name: docker-bin
-            emptyDir: {}
           - name: docker-socket
             emptyDir: {}
           - name: work
