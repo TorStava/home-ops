@@ -44,3 +44,9 @@ The set of limits that keep the shared BackupRidge test zone reachable only thro
 
 **Gateway certificate probe**:
 A blackbox-exporter `Probe` that reads the certificate one gateway (internal, external or direct) serves for a representative host; it feeds the `GatewayCert*` alerts (`docs/cert-expiry.md`).
+
+## Cluster maintenance
+
+**Tuppr**
+A Kubernetes controller that reconciles Talos and Kubernetes version requests. See the
+[cluster upgrade decision](docs/adr/0005-manual-talos-kubernetes-upgrades.md).
