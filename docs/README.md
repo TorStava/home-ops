@@ -50,3 +50,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0002](adr/0002-pod-security-and-network-policy.md): Pod Security exemptions and NetworkPolicy rollout order.
 - [ADR 0003](adr/0003-tools-zone-wildcard.md): the tools zone on a wildcard listener, with an admission-checked namespace.
 - [ADR 0004](adr/0004-wp-public-zone-fence.md): the shared BackupRidge test zone is reached through two names only: a second upsert-only external-dns and a CI check.
+- [ADR 0005](adr/0005-self-hosted-utilities.md): Wallos for subscription renewals and Grocy for pantry stock.
