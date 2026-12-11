@@ -31,6 +31,7 @@ secret.yaml
 /NOTES.md
 /docs/*
 !/docs/adr/
+!/docs/runbooks/
 !/docs/ci-lint.md
 !/docs/cluster-secret-keys.md
 !/docs/alert-rule-tests.md
@@ -40,6 +41,7 @@ secret.yaml
 !/docs/healthchecks.md
 !/docs/immich-metrics.md
 !/docs/observability-coverage.md
+!/docs/trivy-operator.md
 !/docs/storage-inventory.md
 !/docs/security-context-audit.md
 !/docs/apps.md

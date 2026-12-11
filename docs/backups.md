@@ -21,6 +21,8 @@ How each kind is covered:
 - **Not backed up, on purpose:** caches and scratch, rebuilt by the app; NFS volumes, which live on the NAS and
   are not VolSync's concern (the NAS owns their backup).
 
+Control-plane state is covered by the [Talos etcd snapshot](runbooks/restore-etcd.md), with daily encrypted uploads to R2 and 14-day expiration.
+
 ## Coverage
 
 | Volume | Namespace | Kind | Covered by |

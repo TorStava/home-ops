@@ -18,19 +18,23 @@ The labels come from three places:
 
 | Namespace | enforce | warn / audit | Set in |
 | --- | --- | --- | --- |
-| `cert-manager`, `database`, `default`, `external-secrets`, `external-services`, `home-automation`, `immich-direct`, `network`, `observability`, `security`, `self-hosted`, `volsync-system`, `wp-test`, `wp-public`, `tools` | `baseline` | `baseline` | `cluster-apps` patch, common component (`wp-test`: its own `namespace.yaml`, no common component, `docs/wp-test.md`; `tools`: same, `docs/tools-hosting.md`) |
+| `actions-runners`, `cert-manager`, `database`, `default`, `external-secrets`, `external-services`, `home-automation`, `immich-direct`, `network`, `observability`, `security`, `self-hosted`, `volsync-system`, `wp-test`, `wp-public`, `tools` | `baseline` | `baseline` | `cluster-apps` patch, common component (`wp-test`: its own `namespace.yaml`, no common component, `docs/wp-test.md`; `tools`: same, `docs/tools-hosting.md`) |
 | `kube-node-lease`, `kube-public` | `baseline` | not set | `kubernetes/apps/builtin-namespaces.yaml` |
 | `cilium-secrets` (created by the Cilium chart) | `baseline` | not set | `secretsNamespaceLabels` in the Cilium HelmRelease |
 | `flux-system` | none | `baseline` | Flux Operator (FluxInstance kustomize patch) |
 | `downloads` | none | `baseline` | common component |
 | `kube-system` | none | `privileged` | `kubernetes/apps/kube-system/kustomization.yaml` |
 | `openebs-system` | none | `privileged` | `kubernetes/apps/openebs-system/kustomization.yaml` |
+| `actions-runners-docker` | `privileged` | `baseline` | its own namespace (`docs/actions-runners.md`) |
 | `node-exporter` | `privileged` | `privileged` | `kubernetes/apps/node-exporter/kustomization.yaml` |
+| `scrutiny-collector` | `privileged` | `baseline` | `kubernetes/apps/scrutiny-collector/kustomization.yaml` |
 | `music-assistant` | `privileged` | `privileged` | `kubernetes/apps/music-assistant/kustomization.yaml` |
 
-`downloads`, `kube-system`, `openebs-system`, `flux-system`, `node-exporter` and `music-assistant` are the exceptions. The first four have no enforcement; the last two enforce `privileged`, which admits everything.
+`downloads`, `kube-system`, `openebs-system` and `flux-system` have no enforcement. `actions-runners-docker`, `node-exporter`, `music-assistant` and `scrutiny-collector` enforce `privileged`, which admits everything.
 
 ### Why each exception exists, and how to remove it
+
+**`actions-runners-docker`.** Rootless Docker uses unconfined seccomp and AppArmor profiles and an unmasked proc mount; baseline admission rejects the unconfined profiles. The sidecar is not privileged and uses a TUN device. The pod uses a user namespace and no host mounts. See [the runner guide](../actions-runners.md) for the escape risk, smoke test and conditions for lowering enforcement.
 
 **`downloads`.** The qBittorrent HelmRelease runs a Gluetun sidecar with `capabilities.add: [NET_ADMIN]` and `runAsUser: 0`. `NET_ADMIN` is outside the capabilities `baseline` allows, so enforcement would reject the Pod. The tunnel device is already requested as the extended resource `devic.es/tun` from the generic device plugin, so the Pod does not run `privileged`. The `kustomization.yaml` comment records this, and `warn`/`audit` stay at `baseline` so any other violation in the namespace is still reported.
 *Remove it:* move qBittorrent and Gluetun to a namespace of their own that keeps the exception, then add `downloads` to the enforce list in `cluster-apps`. Before the move, run `kubectl label --dry-run=server --overwrite ns downloads pod-security.kubernetes.io/enforce=baseline` and read the warnings, because no other app there has been checked against enforcement. The move changes the namespace of a stateful app (volumes, routes, backups), so it needs its own PR and is not part of this change.
@@ -47,6 +51,9 @@ The labels come from three places:
 **`node-exporter`.** The namespace `kustomization.yaml` states that Node Exporter uses host namespaces, `hostPath` and `hostPort`. The HelmRelease overrides none of these, so they come from the chart. All three labels are `privileged`.
 *Remove it:* not planned. Host metrics need host access.
 
+**`scrutiny-collector`.** The SMART collector needs host block devices and SMART ioctls. Kubernetes hostPath alone does not give a container access to those devices through the runtime's device policy. Only the collector DaemonSet uses privileged mode, with read-only host mounts for `/dev` and `/run/udev`, no host namespaces and no service-account token. Read-only mounts protect the mounted filesystem entries; privileged SMART ioctls still have device access. The web app and its data stay in baseline-enforced `observability`.
+*Remove it:* provision only the inventoried disk devices via a device plugin and grant just the capabilities required by their SMART transports. Verify discovery and SMART reads before removing privileged mode. The remaining hostPath mount still requires a Pod Security exception until it can be removed.
+
 **`flux-system`.** Flux Operator owns the namespace and the FluxInstance HelmRelease patches in `warn` and `audit` at `baseline` only. The README gives the reason enforcement is left off: a rejected replacement source-controller Pod would stop reconciliation (the Flux deployment uses `Recreate`; that setting comes from the operator's chart, not this repo).
 *Remove it:* only after confirming the Flux Pods pass `baseline` with the dry-run command above and a rollback that does not depend on Flux.
 
@@ -56,6 +63,8 @@ Today these workloads have a policy, in the files named:
 
 | Namespace | Workload | Kind | File |
 | --- | --- | --- | --- |
+| `actions-runners` | runner pods (default deny; DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners/platform/app/network.yaml` |
+| `actions-runners-docker` | every pod (default deny; runner DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
 | `database` | Dragonfly cluster | NetworkPolicy | `kubernetes/apps/database/dragonfly/cluster/networkpolicy.yaml`, `kubernetes/components/dragonfly/networkpolicy-prometheus.yaml` |
 | `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |
 | `observability` | redfish-exporter | NetworkPolicy | `kubernetes/apps/observability/redfish-exporter/app/networkpolicy.yaml` |
@@ -66,6 +75,8 @@ Today these workloads have a policy, in the files named:
 | `wp-test` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-test/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/wp-test.md`) |
 | `wp-public` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-public/platform/app/` (`docs/wp-public.md`) |
 | `tools` | every pod (default deny, both directions; ingress only from the gateway identity on 8080) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/tools/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/tools-hosting.md`) |
+| `observability` | Scrutiny hub | CiliumNetworkPolicy | `kubernetes/apps/observability/scrutiny/app/ciliumnetworkpolicy.yaml` |
+| `scrutiny-collector` | Scrutiny collector | NetworkPolicy | `kubernetes/apps/scrutiny-collector/scrutiny-collector/app/networkpolicy.yaml` |
 | `music-assistant` | Music Assistant | CiliumNetworkPolicy | `kubernetes/apps/music-assistant/music-assistant/app/ciliumnetworkpolicy.yaml` (default deny off in both directions) |
 
 The remaining workloads are covered by two issues, which are independent of each other and set no order between the two namespaces: #1259 (`downloads`) and #1260 (`database` and `observability`). The rules they share:

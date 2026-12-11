@@ -1,0 +1,129 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: scrutiny
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+  driftDetection:
+    mode: enabled
+  values:
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+    controllers:
+      hub:
+        strategy: Recreate
+        annotations:
+          configmap.reloader.stakater.com/reload: scrutiny-metrics
+        containers:
+          app:
+            image:
+              repository: ghcr.io/analogj/scrutiny
+              tag: v0.10.0-web@sha256:1a3eb7802907e48c960c06b412592969efe5514b9c01b70fa634076f7e675adf
+            env:
+              SCRUTINY_WEB_INFLUXDB_HOST: "127.0.0.1"
+            probes:
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/health
+                    port: 8080
+            securityContext: &securityContext
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: [ALL]
+            resources:
+              requests:
+                cpu: 25m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+          influxdb:
+            image:
+              repository: docker.io/library/influxdb
+              tag: 2.8@sha256:e6d293bedc5800bc5f7f61af6335d90a355c78be88fa41e591431ff44df553a5
+            # Scrutiny initializes InfluxDB over pod loopback.
+            command: [influxd]
+            env:
+              INFLUXD_HTTP_BIND_ADDRESS: "127.0.0.1:8086"
+              INFLUXD_BOLT_PATH: /var/lib/influxdb2/influxd.bolt
+              INFLUXD_SQLITE_PATH: /var/lib/influxdb2/influxd.sqlite
+              INFLUXD_ENGINE_PATH: /var/lib/influxdb2/engine
+            securityContext: *securityContext
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
+          metrics:
+            image:
+              repository: docker.io/library/python
+              tag: 3.13-alpine@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5
+            command: [python3, -B, /opt/metrics/metrics.py]
+            securityContext:
+              <<: *securityContext
+              readOnlyRootFilesystem: true
+            resources:
+              requests:
+                cpu: 10m
+                memory: 24Mi
+              limits:
+                memory: 64Mi
+    service:
+      app:
+        controller: hub
+        ports:
+          http:
+            port: 8080
+          metrics:
+            port: 9090
+    serviceMonitor:
+      app:
+        endpoints:
+          - port: metrics
+            scrapeTimeout: 25s
+    route:
+      app:
+        hostnames:
+          - "{{ .Release.Name }}.${SECRET_DOMAIN}"
+        parentRefs:
+          - name: internal
+            namespace: kube-system
+            sectionName: https
+        rules:
+          - backendRefs:
+              - identifier: app
+                port: http
+    persistence:
+      data:
+        existingClaim: scrutiny
+        advancedMounts:
+          hub:
+            app:
+              - path: /opt/scrutiny/config
+                subPath: config
+            influxdb:
+              - path: /var/lib/influxdb2
+                subPath: influxdb
+      metrics:
+        type: configMap
+        name: scrutiny-metrics
+        advancedMounts:
+          hub:
+            metrics:
+              - path: /opt/metrics
+                readOnly: true

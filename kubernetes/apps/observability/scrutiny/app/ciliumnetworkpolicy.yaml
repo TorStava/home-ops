@@ -1,0 +1,33 @@
+---
+# Internal Gateway and collector -> web/API on 8080. Prometheus -> metrics on 9090.
+# Gatus uses the internal route. InfluxDB listens on pod loopback only.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: scrutiny
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: scrutiny
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: scrutiny-collector
+            app.kubernetes.io/instance: scrutiny-collector
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
