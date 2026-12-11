@@ -8,9 +8,9 @@ When adding a private app in `self-hosted`, add its image pull Secret name to th
 
 1. Wait for the HelmRelease to become ready with `kubectl -n security wait helmrelease/trivy-operator --for=condition=Ready --timeout=10m`.
 2. Check for both report kinds with `kubectl -n self-hosted get vulnerabilityreports,configauditreports`. Allow the initial scan queue to drain and verify that vulnerability reports carry the app instance label for Turvis, Slektly and Afterword.
-3. Check the `trivy-operator` Prometheus target and open **Kubernetes → Trivy Operator** in Grafana. Gatus checks `/readyz/` through the internal gateway. Report metrics are scraped directly from the in-cluster Service.
+3. Once reports exist, run `kubectl -n security port-forward deploy/trivy-operator 8080:8080` in one terminal. In another, run `curl -fsS -m 10 localhost:8080/metrics | grep -c '^trivy_image_vulnerabilities'`: it should return promptly with a non-zero count. Stop the port-forward, confirm the `trivy-operator` Prometheus target is up, and open **Kubernetes → Trivy Operator** in Grafana. Gatus checks `/readyz/` through the internal gateway.
 
-After an RBAC change, confirm the operator stays running for at least six minutes, then check its logs for forbidden errors and confirm both report kinds appear. The workload controller watches SBOM and exposed-secret reports even while those scanners are disabled, so their read permissions remain necessary in both namespaces. Cluster-scoped audit report writes are deliberately denied.
+After an RBAC change, confirm the operator stays running for at least six minutes, then check its logs for forbidden errors and confirm both report kinds appear. The workload controller watches SBOM and exposed-secret reports even while those scanners are disabled. The findings metrics collector lists infra-assessment and cluster-compliance reports on every scrape. These four report types need read-only access even when their scanners are disabled. Cluster-scoped audit report writes are deliberately denied.
 
 If reports are missing, check `kubectl -n security logs deployment/trivy-operator` and `kubectl -n security get jobs` for database download errors, image registry authentication failures or scan timeouts.
 
