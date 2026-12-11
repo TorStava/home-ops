@@ -60,14 +60,44 @@ on the tested edge requests. `CF-Connecting-IP` passed through as supplied,
 including on a direct connection. The local tunnel case used representative incoming headers. The deployed checks
 below cover the Cloudflare edge, cluster datapath and backend interpretation.
 
-For the deployed tunnel path, the existing echo route can show the forwarded
-headers. Send only synthetic headers and inspect the output locally. For the
-other paths, use an operator-only backend probe where available. To verify how
-an application interprets the headers, check its effective address separately.
-Compare a baseline with the same request carrying a documentation IP in XFF,
-`X-Envoy-External-Address` and `CF-Connecting-IP`. Check the tunnel route, internal
-and direct LAN routes, and an external Gateway connection that bypasses the edge
-with the correct Host and TLS name. For each, check that the forged address is
-never treated as the effective client by a consumer that relies on Envoy's
-selection. For the direct Gateway, also compare the access log's `client_ip`
-with the known source. Record outcomes without publishing actual addresses.
+### Deployed curl matrix
+
+Set the HTTPS URLs and listener addresses in your local shell. Use the existing
+echo route for both external requests, an operator-only probe that reports the
+effective address for the internal Gateway, and the existing Immich
+`/api/server/ping` route for the direct Gateway. Run the tunnel request from a
+client using public DNS and run the other requests from the LAN. Use no cookies
+or credentials. Keep response bodies and log lines local.
+
+```sh
+probe_pair() {
+  curl -q --noproxy '*' --max-time 15 -fsS -A 'gateway-address-check/baseline' "$@" &&
+  curl -q --noproxy '*' --max-time 15 -fsS -A 'gateway-address-check/forged' \
+    -H 'X-Forwarded-For: 192.0.2.111' \
+    -H 'X-Envoy-External-Address: 192.0.2.112' \
+    -H 'CF-Connecting-IP: 192.0.2.113' "$@"
+}
+
+probe_pair "$TUNNEL_ECHO_URL"
+probe_pair --resolve "$ECHO_HOST:443:$EXTERNAL_GATEWAY_IP" "$TUNNEL_ECHO_URL"
+probe_pair --resolve "$INTERNAL_HOST:443:$INTERNAL_GATEWAY_IP" "$INTERNAL_PROBE_URL"
+probe_pair --resolve "$DIRECT_HOST:443:$DIRECT_GATEWAY_IP" "$DIRECT_PING_URL"
+```
+
+Each host variable must match the host of its URL. With `--resolve`, curl
+connects to the specified listener while preserving the hostname for TLS
+verification and routing.
+
+| Path | Compare baseline and forged requests |
+| --- | --- |
+| Cloudflare tunnel | Confirm the response came through Cloudflare. At echo, compare the rightmost XFF entry and the Envoy address header when present with the origin peer. Separately check that the Cloudflare visitor header matches the known public client address. |
+| External listener bypass | If the connection is blocked, record where it stopped. If echo answers, compare the rightmost XFF entry and the Envoy address header when present with the LAN peer. Record whether the caller-supplied Cloudflare header arrived. |
+| Internal LAN | Compare the probe's effective address with the known LAN client address. Record any source address translation. |
+| Direct LAN | In the [direct access log](../immich-direct.md#access-log-which-client-sent-what), find each request by its user agent and test time. Compare `client_ip` with the known LAN client address. |
+
+An echoed XFF prefix only shows header transport. Verification requires an
+address selected by Envoy or by the consumer being tested. Where an application
+parses forwarding headers itself, check its effective address separately.
+Record whether each probe reached its intended listener, which kind of peer the
+consumer selected, and whether any synthetic value became the effective client.
+Keep actual addresses and hostnames out of the results.
