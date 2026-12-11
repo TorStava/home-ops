@@ -1,0 +1,20 @@
+---
+# The Gateway's Envoy uses Cilium's ingress identity. Only the internal Gateway
+# has a route to the dashboard. Both Goldilocks pods reach the Kubernetes API;
+# egress remains open and kubelet probes use the node path.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: goldilocks-dashboard
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: goldilocks
+      app.kubernetes.io/controller: dashboard
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
