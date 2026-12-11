@@ -62,3 +62,13 @@ configMapGenerator:
       annotations:
         kustomize.toolkit.fluxcd.io/substitute: disabled
         grafana_folder: Data
+  - name: grafana-dashboard-trivy-operator
+    files:
+      - trivy-operator.json=./dashboards/trivy-operator.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+        grafana_folder: Kubernetes

@@ -32,7 +32,8 @@ appear in the fixture, so give them other names.
 1. Add the key to the secret store and wait for the ExternalSecret to sync it. Confirm it is in
    the Secret: `kubectl -n flux-system get secret cluster-secrets -o json | jq '.data|keys'`.
    Never print values.
-2. Add the name to `scripts/cluster-secrets.keys` in the same PR as the manifest that uses it.
+2. Add the name to `scripts/cluster-secrets.keys` in the same PR as the manifest that uses it. For runner
+   attestation egress, the key is `RUNNERS_SIGSTORE_DOMAIN`.
 3. If the flux-local fixture needs a placeholder for it, add one in both places in
    `.github/workflows/flux-local.yaml`.
 4. Put the store step in the PR body. Do not merge until the key is live in the Secret.

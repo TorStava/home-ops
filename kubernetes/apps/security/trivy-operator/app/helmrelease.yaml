@@ -1,0 +1,80 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/helm.toolkit.fluxcd.io/helmrelease_v2.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: trivy-operator
+spec:
+  interval: 1h
+  chart:
+    spec:
+      chart: trivy-operator
+      version: "0.39.0"
+      sourceRef:
+        kind: HelmRepository
+        name: aqua
+  install:
+    crds: CreateReplace
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    crds: CreateReplace
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    fullnameOverride: trivy-operator
+    targetNamespaces: self-hosted
+    rbac:
+      create: false
+    image:
+      registry: docker.io
+      repository: aquasec/trivy-operator
+      tag: "0.37.0@sha256:4dfe61ed257069e865b695f4bf9b7a03c858507aa14a281358902c7716048a46"
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    operator:
+      scanJobsConcurrentLimit: 1
+      scanJobTimeout: 10m
+      scanJobTTL: 5m
+      vulnerabilityScannerEnabled: true
+      configAuditScannerEnabled: true
+      sbomGenerationEnabled: false
+      exposedSecretScannerEnabled: false
+      rbacAssessmentScannerEnabled: false
+      infraAssessmentScannerEnabled: false
+      clusterComplianceEnabled: false
+      accessGlobalSecretsAndServiceAccount: false
+    # The self-hosted Role grants read access for workload image pull credentials.
+    extraEnv:
+      - name: OPERATOR_ACCESS_GLOBAL_SECRETS_SERVICE_ACCOUNTS
+        value: "true"
+    compliance:
+      specs: []
+    trivyOperator:
+      scanJobPodPriorityClassName: trivy-scan
+      reportResourceLabels: app.kubernetes.io/instance
+    trivy:
+      image:
+        registry: ghcr.io
+        repository: aquasecurity/trivy
+        tag: "0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+          ephemeralStorage: 512Mi
+        limits:
+          cpu: 200m
+          memory: 512Mi
+          ephemeralStorage: 2Gi
+    serviceMonitor:
+      enabled: true
+      interval: 1m
+      # Keep the report namespace label instead of the scrape target's namespace.
+      honorLabels: true

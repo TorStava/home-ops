@@ -1,4 +1,4 @@
-# ADR 0005. Isolate automated VolSync restore tests
+# ADR 0009. Isolate automated VolSync restore tests
 
 The monthly restore check runs in a dedicated namespace. A namespace-scoped ServiceAccount
 can manage test destinations, claims and verifier pods. External Secrets supplies the local
