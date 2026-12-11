@@ -31,6 +31,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | tautulli | downloads | tautulli | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | tdarr | downloads | tdarr | internal | yes | yes | downloads/tdarr, openebs-system/openebs, volsync-system/volsync |
 | tubearchivist | downloads | elasticsearch, tubearchivist | internal | yes | yes | database/dragonfly, database/dragonfly-cluster, downloads/tubearchivist-elasticsearch, observability/keda, openebs-system/openebs, volsync-system/volsync |
+| unpackerr | downloads | unpackerr | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
 | bitwarden | external-secrets | — | — | no | no | — |
 | external-secrets | external-secrets | — | — | no | no | — |
 | garage | external-services | — | internal | no | yes | — |
@@ -48,7 +49,9 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | coredns | kube-system | coredns | — | no | no | — |
 | gateway-api-crds | kube-system | — | — | no | no | — |
 | generic-device-plugin | kube-system | generic-device-plugin | — | no | no | — |
+| headlamp | kube-system | headlamp | internal | no | yes | — |
 | metrics-server | kube-system | — | — | no | no | — |
+| registry-cache | kube-system | — | — | no | no | — |
 | reloader | kube-system | — | — | no | no | — |
 | snapshot-controller | kube-system | — | — | no | no | — |
 | music-assistant | music-assistant | server | internal | yes | no | volsync-system/volsync |
@@ -72,6 +75,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | openebs | openebs-system | — | — | no | no | kube-system/snapshot-controller |
 | scrutiny-collector | scrutiny-collector | scrutiny | — | no | no | observability/scrutiny |
 | authentik | security | postgres-init | external | no | yes | database/postgres-cluster, openebs-system/openebs |
+| trivy-operator | security | trivy, trivy-operator | internal | no | yes | observability/kube-prometheus-stack |
 | actual | self-hosted | actual-server | internal | yes | yes | volsync-system/volsync |
 | affine | self-hosted | affine, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
 | afterword | self-hosted | afterword, curl, postgres-init | external | no | no | database/postgres-cluster |
