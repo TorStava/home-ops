@@ -18,13 +18,14 @@ The labels come from three places:
 
 | Namespace | enforce | warn / audit | Set in |
 | --- | --- | --- | --- |
-| `cert-manager`, `database`, `default`, `external-secrets`, `external-services`, `home-automation`, `immich-direct`, `network`, `observability`, `security`, `self-hosted`, `volsync-system`, `wp-test`, `wp-public`, `tools` | `baseline` | `baseline` | `cluster-apps` patch, common component (`wp-test`: its own `namespace.yaml`, no common component, `docs/wp-test.md`; `tools`: same, `docs/tools-hosting.md`) |
+| `actions-runners`, `cert-manager`, `database`, `default`, `external-secrets`, `external-services`, `home-automation`, `immich-direct`, `network`, `observability`, `security`, `self-hosted`, `volsync-system`, `wp-test`, `wp-public`, `tools` | `baseline` | `baseline` | `cluster-apps` patch, common component (`wp-test`: its own `namespace.yaml`, no common component, `docs/wp-test.md`; `tools`: same, `docs/tools-hosting.md`) |
 | `kube-node-lease`, `kube-public` | `baseline` | not set | `kubernetes/apps/builtin-namespaces.yaml` |
 | `cilium-secrets` (created by the Cilium chart) | `baseline` | not set | `secretsNamespaceLabels` in the Cilium HelmRelease |
 | `flux-system` | none | `baseline` | Flux Operator (FluxInstance kustomize patch) |
 | `downloads` | none | `baseline` | common component |
 | `kube-system` | none | `privileged` | `kubernetes/apps/kube-system/kustomization.yaml` |
 | `openebs-system` | none | `privileged` | `kubernetes/apps/openebs-system/kustomization.yaml` |
+| `actions-runners-docker` | `privileged` | `baseline` | its own namespace (`docs/actions-runners.md`) |
 | `node-exporter` | `privileged` | `privileged` | `kubernetes/apps/node-exporter/kustomization.yaml` |
 | `scrutiny-collector` | `privileged` | `baseline` | `kubernetes/apps/scrutiny-collector/kustomization.yaml` |
 | `music-assistant` | `privileged` | `privileged` | `kubernetes/apps/music-assistant/kustomization.yaml` |
@@ -32,6 +33,8 @@ The labels come from three places:
 `downloads`, `kube-system`, `openebs-system`, `flux-system`, `node-exporter`, `music-assistant` and `scrutiny-collector` are the exceptions. The first four have no enforcement; the last three enforce `privileged`, which admits everything.
 
 ### Why each exception exists, and how to remove it
+
+**`actions-runners-docker`.** Rootless Docker needs a privileged sidecar in the tested configuration; baseline admission succeeded but RootlessKit could not start under the default seccomp profile. The pod uses a user namespace and no host mounts. See [the runner guide](../actions-runners.md) for the escape risk, smoke test and conditions for lowering enforcement.
 
 **`downloads`.** The qBittorrent HelmRelease runs a Gluetun sidecar with `capabilities.add: [NET_ADMIN]` and `runAsUser: 0`. `NET_ADMIN` is outside the capabilities `baseline` allows, so enforcement would reject the Pod. The tunnel device is already requested as the extended resource `devic.es/tun` from the generic device plugin, so the Pod does not run `privileged`. The `kustomization.yaml` comment records this, and `warn`/`audit` stay at `baseline` so any other violation in the namespace is still reported.
 *Remove it:* move qBittorrent and Gluetun to a namespace of their own that keeps the exception, then add `downloads` to the enforce list in `cluster-apps`. Before the move, run `kubectl label --dry-run=server --overwrite ns downloads pod-security.kubernetes.io/enforce=baseline` and read the warnings, because no other app there has been checked against enforcement. The move changes the namespace of a stateful app (volumes, routes, backups), so it needs its own PR and is not part of this change.
@@ -60,6 +63,8 @@ Today these workloads have a policy, in the files named:
 
 | Namespace | Workload | Kind | File |
 | --- | --- | --- | --- |
+| `actions-runners` | runner pods (default deny; DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners/platform/app/network.yaml` |
+| `actions-runners-docker` | every pod (default deny; runner DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
 | `database` | Dragonfly cluster | NetworkPolicy | `kubernetes/apps/database/dragonfly/cluster/networkpolicy.yaml`, `kubernetes/components/dragonfly/networkpolicy-prometheus.yaml` |
 | `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |
 | `observability` | redfish-exporter | NetworkPolicy | `kubernetes/apps/observability/redfish-exporter/app/networkpolicy.yaml` |

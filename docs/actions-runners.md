@@ -1,7 +1,7 @@
 # Self-hosted GitHub Actions runners
 
 The `actions-runners` namespace runs [Actions Runner Controller](https://github.com/actions/actions-runner-controller)
-(ARC, `gha-runner-scale-set-controller`) and one runner scale set per repository. A workflow opts in with
+(ARC, `gha-runner-scale-set-controller`) and one runner scale set per repository, plus an isolated Docker scale set for the second repository. A workflow opts in with
 `runs-on: k3s-runner` for the first repository or `runs-on: k3s-runner-2` for the second. Runners are ephemeral: one pod per job, deleted when the job ends. A scale set starts at 0 pods
 (`minRunners: 0`) and grows to 4 (`maxRunners: 4`), subject to the shared quota. Raise the maximum and quota only
 when the host load is GREEN.
@@ -14,6 +14,7 @@ when the host load is GREEN.
 | `kubernetes/apps/actions-runners/controller/` | the ARC controller HelmRelease |
 | `kubernetes/apps/actions-runners/repo-1/` | the scale set for the first repository |
 | `kubernetes/apps/actions-runners/repo-2/` | the scale set for the second repository |
+| `kubernetes/apps/actions-runners-docker/` | isolated Docker scale set for the second repository |
 
 ## Limits and isolation
 
@@ -35,7 +36,51 @@ when the host load is GREEN.
 - Private repositories only. In each repository set Settings > Actions > "Fork pull request workflows" to require approval,
   and never use `pull_request_target` with a checkout of PR code.
 
-Docker-based tests of the second repository cannot run on these runners without Docker.
+### Docker scale set
+
+The Docker-based tests of the second repository may use `runs-on: k3s-runner-docker`.
+This set has zero idle runners and a maximum of two. Its separate `actions-runners-docker`
+namespace has a four-pod quota and caps CPU, memory and ephemeral storage. A namespace-wide
+NetworkPolicy denies ingress and egress; the runner-specific Cilium policy allows DNS and the
+same HTTPS destinations as the ordinary runners. The live smoke did not exercise this allow-list; add `RUNNERS_*` variables to the policy, key
+list and both CI fixtures if the image pull or tests need additional endpoints.
+
+The Docker daemon uses `docker:29-dind-rootless` with a shared pod-local socket and work directory;
+there is no host socket or hostPath. The runner gets no service-account token. ARC needs the App
+credential Secret in the namespace and creates a short-lived registration Secret per runner; no
+other Secrets are supplied to the job containers. The existing controller and its listener run in
+`actions-runners`. Docker images with UIDs outside the nested 0–64535 mapping cannot run as those UIDs.
+
+**Node escape risk:** the daemon container needs privileged mode. A malicious job controls that
+Docker daemon and could attempt to exploit the kernel or runtime, potentially reaching the node and
+other workloads. `hostUsers: false` maps pod IDs to unprivileged host IDs, reducing the impact of
+container root and capabilities on the host, but is not a security boundary against kernel flaws.
+Use only trusted workflows and repositories. Do not add host mounts, host namespaces, or a service
+account token. The pod's aggregate resource limits bound the rootless daemon and its children;
+rootless Docker does not provide per-container cgroup limits here.
+
+A live smoke on the current node admitted baseline but the default seccomp profile blocked
+RootlessKit with `operation not permitted`. The privileged test succeeded after restricting the
+image's subordinate UID/GID ranges to the 65,536 IDs mapped into the pod. This is evidence for the
+chosen configuration, not proof that every possible baseline-compatible Docker setup fails.
+
+### Post-merge and smoke test
+
+1. Confirm the `RUNNERS_*` variables already listed below exist in the cluster Secret; add only
+   genuinely missing endpoints using [cluster secret keys](cluster-secret-keys.md). The App is
+   already installed on the second repository.
+2. Reconcile Flux and check the new namespace, quota, policies, ExternalSecret and HelmRelease.
+   Verify the runner has `hostUsers: false`, no service-account token and no hostPath.
+3. Run a temporary workflow in the second repository using `runs-on: k3s-runner-docker` with
+   `docker info` and `docker run --rm hello-world`, then run its Docker-based tests. In parallel,
+   inspect the running pod with `kubectl -n actions-runners-docker exec <pod> -c runner -- cat
+   /proc/self/uid_map`: the host offset must be nonzero and the range 65536. Confirm the token
+   path is absent. Check a disallowed egress destination is blocked.
+4. For a PSA re-check, try an otherwise identical disposable pod in a baseline-enforced test
+   namespace and confirm Docker starts, not just that the pod is admitted. If it fails, record the
+   failure, then repeat under privileged enforcement. Clean up the test pod and namespace. Only
+   lower the production label after the baseline Docker run works on the node.
+
 
 ## Credentials
 
