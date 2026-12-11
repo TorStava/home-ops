@@ -6,14 +6,15 @@ kubeconform over the full render (every Kustomization and HelmRelease) with the 
 catalog, so a wrong type or an unknown field in a CNPG, KEDA, VolSync or Gateway API
 object fails the PR.
 
-Two subcommands:
+Subcommands:
 
   fixture             Write the CI-only `cluster-secrets` fixture (one source: the heredoc
                       in .github/workflows/flux-local.yaml) into kubernetes/components/common
                       and list it in that component. Only for an ephemeral CI checkout.
   check RENDERED      Fill flux-local's `..PLACEHOLDER_<KEY>..` markers with the fixture
                       values, run kubeconform, and compare failures with
-                      scripts/kubeconform.allowlist.
+                      scripts/kubeconform.allowlist. Also load labelled ConfigMap YAML
+                      files in the cluster's pinned Gatus image.
 
 Allow-list line: `<Kind> <name-glob> <json-pointer>[ props=<a,b>]  # <reason>`. A reason is
 required. A failure is allowed only when every leaf error of the resource is covered by a line.
@@ -33,6 +34,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import yaml
@@ -177,10 +179,66 @@ def strip_blank_documents(text: str) -> str:
     return "".join(f"---\n{d.strip(chr(10))}\n" for d in kept)
 
 
-def cmd_check(rendered: Path) -> int:
+def rendered_text(rendered: Path) -> str:
     values = yaml.safe_load(FIXTURE.read_text())["stringData"]
     text = PLACEHOLDER.sub(lambda m: str(values.get(m.group(1), m.group(0))), rendered.read_text())
-    text = strip_blank_documents(text)
+    return strip_blank_documents(text)
+
+
+def check_gatus(text: str) -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        directory.chmod(0o755)
+        count = 0
+        for document in re.split(r"^---[ \t]*$", text, flags=re.M):
+            # Other resources may use YAML 1.2 scalars PyYAML's safe loader rejects.
+            if not re.search(r"^kind:[ \t]+ConfigMap[ \t]*$", document, flags=re.M):
+                continue
+            doc = yaml.safe_load(document)
+            metadata = doc["metadata"]
+            if metadata.get("labels", {}).get("gatus.io/enabled") != "true":
+                continue
+            for key, value in doc.get("data", {}).items():
+                if key.endswith((".yaml", ".yml")):
+                    namespace = metadata.get("namespace", "default")
+                    (directory / f"{count}-{namespace}-{metadata['name']}-{key}").write_text(value)
+                    count += 1
+        if count == 0:
+            return 0
+        path = Path("kubernetes/apps/observability/gatus/app/helmrelease.yaml")
+        gatus = yaml.safe_load(path.read_text())["spec"]["values"]["controllers"]["gatus"]
+        image = gatus["containers"]["app"]["image"]
+        container = subprocess.check_output(
+            [
+                "docker", "run", "--detach", "--network", "none",
+                "--volume", f"{directory}:/config:ro", "--env", "GATUS_CONFIG_PATH=/config",
+                f"{image['repository']}:{image['tag']}",
+            ],
+            text=True,
+        ).strip()
+        try:
+            for _ in range(30):
+                logs = subprocess.run(["docker", "logs", container], capture_output=True, text=True, check=True)
+                output = logs.stdout + logs.stderr
+                running = subprocess.check_output(
+                    ["docker", "inspect", "--format", "{{.State.Running}}", container], text=True
+                ).strip()
+                if running != "true":
+                    break
+                if "[controller.Handle] Listening on " in output:
+                    print(f"Gatus loaded {count} rendered config files")
+                    return 0
+                time.sleep(1)
+            print(output, file=sys.stderr)
+            error = next((line for line in output.splitlines() if line.startswith("panic:")), "")
+            print(f"::error::Gatus failed to start with the rendered configuration. {error}")
+            return 1
+        finally:
+            subprocess.run(["docker", "rm", "--force", container], stdout=subprocess.DEVNULL, check=True)
+
+
+def cmd_check(rendered: Path) -> int:
+    text = rendered_text(rendered)
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "rendered.yaml"
         source.write_text(text)
@@ -220,7 +278,7 @@ def cmd_check(rendered: Path) -> int:
     print(f"kubeconform: {summary.get('valid', 0)} valid, {allowed} allow-listed, {len(problems)} problems")
     for problem in problems:
         print(f"::error::{problem}")
-    return 1 if problems else 0
+    return 1 if problems else check_gatus(text)
 
 
 def main(argv: list[str]) -> int:

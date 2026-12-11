@@ -20,6 +20,8 @@ cancels the run in progress; the job times out after 20 minutes.
 3. `python3 scripts/check-kubeconform.py check rendered.yaml` swaps each marker for its fixture value
    (so a host name is a host name, a port a number), runs kubeconform with `-strict`, and compares the
    failures with `scripts/kubeconform.allowlist`.
+   The same command starts the cluster's pinned Gatus image with the YAML from all ConfigMaps
+   labelled `gatus.io/enabled=true` in the render. Docker disables network access for this startup check.
 
 The catalog URL is pinned to a commit of the Datree repo, and kubeconform to a release with a checksum.
 Update both on purpose (a catalog bump can surface new failures). Kinds with no schema in either

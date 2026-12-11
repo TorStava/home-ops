@@ -1,0 +1,12 @@
+---
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - ./database.yaml
+  - ./externalsecrets.yaml
+  - ./pvc.yaml
+  - ./wordpress.yaml
+configMapGenerator:
+  - name: ${APP}-apache
+    files:
+      - wp-public.conf

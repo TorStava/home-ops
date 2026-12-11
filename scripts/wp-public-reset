@@ -2,6 +2,7 @@
 # Reset one public WordPress test site from a fixture (docs/wp-public.md, "Reset a site from a fixture").
 #
 #   wp-public-reset SITE --db SRC --content SRC [--plugin SRC] [--from-url URL] [--print-job]
+#   wp-public-reset SITE --down
 #
 #   SITE        wptest-a or wptest-b (fixed: no other name is accepted)
 #   --db        database dump, .sql or .sql.gz: an https:// URL, or a local file streamed to the Job
@@ -26,8 +27,7 @@ set -euo pipefail
 
 # Pinned on purpose: no environment variable moves the reset to another namespace or site.
 readonly NS=wp-public
-readonly SITES="wptest-a wptest-b"
-IMAGE="${WP_PUBLIC_RESET_IMAGE:-wordpress:cli-php8.3}"
+IMAGE="${WP_PUBLIC_RESET_IMAGE:-wordpress:cli-php8.3@sha256:06b0e31efc424ad870f9c536eb9cf9f10073d854ef8fa7f33d3702d340218df8}"
 REPLICAS="${WP_PUBLIC_REPLICAS:-1}"
 TIMEOUT="${WP_PUBLIC_RESET_TIMEOUT:-1800}"
 TEMPLATE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../kubernetes/templates-wp-public" && pwd)/reset-job.yaml"
@@ -39,7 +39,7 @@ die() {
   exit 1
 }
 usage() {
-  sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit "${1:-2}"
 }
 k() { kubectl -n "$NS" "$@"; }
@@ -54,7 +54,7 @@ kind_of() {
 }
 
 site=""
-db="" content="" plugin="" from_url="" print_job=0
+db="" content="" plugin="" from_url="" print_job=0 down=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --db) db="${2:?--db needs a value}"; shift 2 ;;
@@ -62,6 +62,7 @@ while [ $# -gt 0 ]; do
     --plugin) plugin="${2:?--plugin needs a value}"; shift 2 ;;
     --from-url) from_url="${2:?--from-url needs a value}"; shift 2 ;;
     --print-job) print_job=1; shift ;;
+    --down) down=1; shift ;;
     -h | --help) usage 0 ;;
     -*) die "unknown option '$1'" ;;
     *) [ -z "$site" ] || die "one site per run"; site="$1"; shift ;;
@@ -70,38 +71,43 @@ done
 
 # Validate everything before the first side effect.
 [ -n "$site" ] || usage
-for c in kubectl jq envsubst curl; do command -v "$c" >/dev/null 2>&1 || die "$c is not installed"; done
-case " $SITES " in *" $site "*) ;; *) die "unknown site '$site' (allowed: $SITES)" ;; esac
-[ -n "$db" ] && [ -n "$content" ] || die "--db and --content are required"
-[[ "$REPLICAS" =~ ^[0-9]+$ ]] && [ "$REPLICAS" -ge 1 ] || die "WP_PUBLIC_REPLICAS must be a positive number"
-[[ "$TIMEOUT" =~ ^[0-9]+$ ]] && [ "$TIMEOUT" -ge 60 ] || die "WP_PUBLIC_RESET_TIMEOUT must be at least 60 seconds"
-[[ "$IMAGE" =~ ^(docker\.io/library/)?wordpress:cli[A-Za-z0-9._-]*$ ]] || die "WP_PUBLIC_RESET_IMAGE must be a wordpress:cli image"
-[[ "$from_url" =~ ^(https?://[A-Za-z0-9._:/-]+)?$ ]] || die "--from-url '$from_url' is not a plain URL"
-db_kind="$(kind_of "$db")"
-content_kind="$(kind_of "$content")"
-plugin_kind=""
-[ -z "$plugin" ] || plugin_kind="$(kind_of "$plugin")"
-
-# The site URL comes from the same host list as wp-public-edge: the name that starts with "<site>.".
-host=""
-for h in ${WP_PUBLIC_HOSTS:-}; do
-  case "$h" in "$site".*) host="$h" ;; esac
-done
-[[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || die "WP_PUBLIC_HOSTS must list '$site.<zone>' (as for wp-public-edge)"
-to_url="https://$host"
-
-pvc="${WP_PUBLIC_HTML_PVC:-$site-html}"
-[ "$pvc" = "$site-html" ] || die "volume '$pvc' is not $site-html"
+case "$site" in wptest-a | wptest-b) ;; *) die "unknown site '$site' (allowed: wptest-a wptest-b)" ;; esac
+if [ "$down" = 1 ]; then
+  [ -z "$db$content$plugin$from_url" ] && [ "$print_job" = 0 ] || die "--down takes only a site"
+fi
+for c in kubectl jq; do command -v "$c" >/dev/null 2>&1 || die "$c is not installed"; done
 started=$(date +%s)
 run_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || printf '%s-%s-%s' "$$" "$started" "$RANDOM")"
-# The fixture Secret is named per run, so a run can only ever touch the Secret it created itself.
-rid="${run_id//[^a-z0-9]/}"
-secret="$site-reset-${rid:0:10}"
-export WPR_SITE="$site" WPR_IMAGE="$IMAGE" WPR_PVC="$pvc" WPR_SECRET="$secret"
-export WPR_DB_SRC="$db_kind" WPR_CONTENT_SRC="$content_kind" WPR_PLUGIN_SRC="$plugin_kind"
-export WPR_FROM_URL="$from_url" WPR_TO_URL="$to_url" WPR_DEADLINE="$TIMEOUT"
-render() { envsubst "$VARS" <"$TEMPLATE"; }
+if [ "$down" = 0 ]; then
+  for c in envsubst curl; do command -v "$c" >/dev/null 2>&1 || die "$c is not installed"; done
+  [ -n "$db" ] && [ -n "$content" ] || die "--db and --content are required"
+  [[ "$REPLICAS" =~ ^[0-9]+$ ]] && [ "$REPLICAS" -ge 1 ] || die "WP_PUBLIC_REPLICAS must be a positive number"
+  [[ "$TIMEOUT" =~ ^[0-9]+$ ]] && [ "$TIMEOUT" -ge 60 ] || die "WP_PUBLIC_RESET_TIMEOUT must be at least 60 seconds"
+  [[ "$IMAGE" =~ ^(docker\.io/library/)?wordpress:cli[A-Za-z0-9._-]*(@sha256:[a-f0-9]{64})?$ ]] || die "WP_PUBLIC_RESET_IMAGE must be a wordpress:cli image"
+  [[ "$from_url" =~ ^(https?://[A-Za-z0-9._:/-]+)?$ ]] || die "--from-url '$from_url' is not a plain URL"
+  db_kind="$(kind_of "$db")"
+  content_kind="$(kind_of "$content")"
+  plugin_kind=""
+  [ -z "$plugin" ] || plugin_kind="$(kind_of "$plugin")"
 
+  # The site URL comes from the same host list as wp-public-edge: the name that starts with "<site>.".
+  host=""
+  for h in ${WP_PUBLIC_HOSTS:-}; do
+    case "$h" in "$site".*) host="$h" ;; esac
+  done
+  [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || die "WP_PUBLIC_HOSTS must list '$site.<zone>' (as for wp-public-edge)"
+  to_url="https://$host"
+
+  pvc="${WP_PUBLIC_HTML_PVC:-$site-html}"
+  [ "$pvc" = "$site-html" ] || die "volume '$pvc' is not $site-html"
+  # The fixture Secret is named per run, so a run can only ever touch the Secret it created itself.
+  rid="${run_id//[^a-z0-9]/}"
+  secret="$site-reset-${rid:0:10}"
+  export WPR_SITE="$site" WPR_IMAGE="$IMAGE" WPR_PVC="$pvc" WPR_SECRET="$secret"
+  export WPR_DB_SRC="$db_kind" WPR_CONTENT_SRC="$content_kind" WPR_PLUGIN_SRC="$plugin_kind"
+  export WPR_FROM_URL="$from_url" WPR_TO_URL="$to_url" WPR_DEADLINE="$TIMEOUT"
+fi
+render() { envsubst "$VARS" <"$TEMPLATE"; }
 if [ "$print_job" = 1 ]; then
   render
   exit 0
@@ -201,6 +207,12 @@ trap cleanup EXIT
 # EXIT trap again when the signal arrives while it already runs, so the handler releases the lock itself).
 trap 'stop_proxy; release_lock; exit 130' INT
 trap 'stop_proxy; release_lock; exit 143' TERM
+
+if [ "$down" = 1 ]; then
+  acquire_lock
+  k scale deployment "$deploy" --replicas=0
+  exit 0
+fi
 
 k get deployment "$deploy" >/dev/null 2>&1 || die "no deployment '$deploy' in namespace $NS"
 k get statefulset "$site-db" >/dev/null 2>&1 || die "no statefulset '$site-db' in namespace $NS"

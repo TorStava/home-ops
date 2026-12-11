@@ -69,6 +69,8 @@ spec:
             - { name: WORDPRESS_DB_USER, value: wordpress }
             - name: WORDPRESS_DB_PASSWORD
               valueFrom: { secretKeyRef: { name: "${WPR_SITE}-db", key: password } }
+            - name: WP_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: "${WPR_SITE}-admin", key: password } }
             - name: DB_URL
               valueFrom: { secretKeyRef: { name: "${WPR_SECRET}", key: db, optional: true } }
             - name: CONTENT_URL
@@ -234,6 +236,32 @@ spec:
               if [ "$from" != "$TO_URL" ]; then
                 wpc search-replace "$from" "$TO_URL" --all-tables --report-changed-only
               fi
+              # Keep fixture credentials offline. A fixture must have exactly one administrator.
+              admin="$(wpc user list --role=administrator --field=ID)"
+              case "$admin" in
+                ''|*[!0-9]*) echo "fixture must have exactly one administrator" >&2; exit 1 ;;
+              esac
+              WPR_ADMIN_ID="$admin" wpc eval '
+                  $id = (int) getenv("WPR_ADMIN_ID");
+                  $password = getenv("WP_ADMIN_PASSWORD");
+                  if (strlen($password) < 32 || !get_user_by("id", $id)) {
+                      WP_CLI::error("Invalid fixture administrator or generated password");
+                  }
+                  wp_set_password($password, $id);
+                  if (!wp_check_password($password, get_user_by("id", $id)->user_pass, $id)) {
+                      WP_CLI::error("Could not set the fixture administrator password");
+                  }
+                  foreach (get_users(["fields" => "ID"]) as $user_id) {
+                      if ((int) $user_id !== $id) {
+                          wp_set_password(wp_generate_password(64), $user_id);
+                      }
+                      WP_Application_Passwords::delete_all_application_passwords($user_id);
+                      if (WP_Application_Passwords::get_user_application_passwords($user_id)) {
+                          WP_CLI::error("Could not revoke fixture application passwords");
+                      }
+                      WP_Session_Tokens::get_instance($user_id)->destroy_all();
+                  }
+              '
               if [ -n "$PLUGIN_SRC" ]; then
                 step "installing the plugin zip"
                 if [ "$PLUGIN_SRC" = url ]; then

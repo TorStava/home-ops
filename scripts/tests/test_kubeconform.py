@@ -96,6 +96,10 @@ def test_check_fails_on_missing_kind_in_nonempty_document(tmp_path):
     assert "orphan" in seen
 
 
+def test_gatus_check_ignores_non_configmaps_with_yaml_1_2_scalars():
+    assert kc.check_gatus("---\nkind: HelmRelease\nmatchType: =\n") == 0
+
+
 def test_props_entry_allows_exact_set_in_any_order(tmp_path, monkeypatch):
     allow = entries(f"Deployment app {SC} props=fsGroup,fsGroupChangePolicy  # why\n", tmp_path, monkeypatch)
     assert allowed(allow, invalid("'fsGroupChangePolicy', 'fsGroup'"))

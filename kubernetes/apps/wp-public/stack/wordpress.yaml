@@ -1,0 +1,126 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ${APP}-wordpress
+spec:
+  selector:
+    app.kubernetes.io/instance: ${APP}
+    app.kubernetes.io/component: wordpress
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${APP}-wordpress
+spec:
+  # Leave replicas under operator control for fixture resets and emergency takedown.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: ${APP}
+      app.kubernetes.io/component: wordpress
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: ${APP}
+        app.kubernetes.io/component: wordpress
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 33
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: wordpress
+          image: wordpress:7.1-php8.3-apache@sha256:5514072bf6fadd563e98959724880fbc0afb99455a8644e878d373aabf7706d5
+          ports:
+            - name: http
+              containerPort: 80
+          env: &wordpress-env
+            - name: WORDPRESS_DB_HOST
+              value: ${APP}-db
+            - name: WORDPRESS_DB_NAME
+              value: wordpress
+            - name: WORDPRESS_DB_USER
+              value: wordpress
+            - name: WORDPRESS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ${APP}-db
+                  key: password
+            - name: WP_PUBLIC_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: ${APP}-site
+                  key: host
+            - name: WORDPRESS_CONFIG_EXTRA
+              value: |
+                define('WP_HOME', 'https://' . getenv('WP_PUBLIC_HOST'));
+                define('WP_SITEURL', WP_HOME);
+                define('WP_AUTO_UPDATE_CORE', true);
+                define('FS_METHOD', 'direct');
+                if (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') { $_SERVER['HTTPS'] = 'on'; }
+          readinessProbe:
+            httpGet:
+              path: /wp-login.php
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          volumeMounts:
+            - name: html
+              mountPath: /var/www/html
+            - name: backups
+              mountPath: /backups
+            - name: apache
+              mountPath: /etc/apache2/conf-enabled/wp-public.conf
+              subPath: wp-public.conf
+              readOnly: true
+        - name: wpcli
+          image: wordpress:cli-php8.3@sha256:06b0e31efc424ad870f9c536eb9cf9f10073d854ef8fa7f33d3702d340218df8
+          command: ["tail", "-f", "/dev/null"]
+          env: *wordpress-env
+          readinessProbe:
+            exec:
+              command: ["wp", "--path=/var/www/html", "--skip-plugins", "--skip-themes", "core", "is-installed"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          securityContext:
+            runAsUser: 33
+            runAsGroup: 33
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          volumeMounts:
+            - name: html
+              mountPath: /var/www/html
+            - name: backups
+              mountPath: /backups
+      volumes:
+        - name: html
+          persistentVolumeClaim:
+            claimName: ${APP}-html
+        - name: backups
+          persistentVolumeClaim:
+            claimName: ${APP}-backups
+        - name: apache
+          configMap:
+            name: ${APP}-apache
