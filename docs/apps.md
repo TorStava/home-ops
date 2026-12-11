@@ -89,6 +89,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | freshrss | self-hosted | fivefilters-full-text-rss, freshrss, mkfd, postgres-init | internal | yes | yes | volsync-system/volsync |
 | frigate | self-hosted | frigate | internal | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | gods-eye-view | self-hosted | caddy, gods-eye-view | external | no | yes | security/authentik |
+| healthchecks | self-hosted | healthchecks | internal | yes | yes | external-secrets/bitwarden, volsync-system/volsync |
 | homebox | self-hosted | homebox, postgres-init | internal | yes | yes | database/postgres-cluster, external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | homepage | self-hosted | homepage | internal | no | yes | — |
 | immich | self-hosted | immich-pet-tagger | external, internal | no | yes | database/cnpg-crds, database/dragonfly-cluster, observability/keda, openebs-system/openebs, self-hosted/immich, self-hosted/immich-init, self-hosted/postgres-immich |

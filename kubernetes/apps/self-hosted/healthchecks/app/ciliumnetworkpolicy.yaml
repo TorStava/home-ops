@@ -1,0 +1,21 @@
+---
+# Internal route and Gatus through gateway Envoy on TCP 8000.
+# Egress stays open for the ntfy integration.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: healthchecks
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: healthchecks
+  enableDefaultDeny:
+    ingress: true
+    egress: false
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP

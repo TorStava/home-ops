@@ -24,6 +24,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Fleet status page](fleet-status-page.md): the self-contained HTML page about the agents' work.
 - [Flux reconciliation alerts](flux-alerts.md): the alert for a Ready condition that stays False.
 - [Gatus coverage](gatus.md): which routes have a Gatus check, and the reason for those that have none.
+- [Healthchecks](healthchecks.md) covers first-run setup, ntfy delivery and the VolSync heartbeat.
 - [Immich metrics](immich-metrics.md): what the Immich metrics endpoints expose and how they are scraped.
 - [Immich direct upload](immich-direct.md): a second address for large phone uploads that bypasses Cloudflare.
 - [Immich metrics targets](immich-metrics.md): the two metrics ports the ServiceMonitor scrapes.
