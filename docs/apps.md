@@ -67,8 +67,10 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | kube-prometheus-stack | observability | prompp | internal | no | yes | external-secrets/bitwarden |
 | loki | observability | — | — | no | no | volsync-system/volsync |
 | redfish-exporter | observability | — | — | no | no | external-secrets/bitwarden, observability/kube-prometheus-stack |
+| scrutiny | observability | influxdb, python, scrutiny | internal | yes | yes | observability/kube-prometheus-stack, volsync-system/volsync |
 | vm-monitoring | observability | — | — | no | no | observability/kube-prometheus-stack |
 | openebs | openebs-system | — | — | no | no | kube-system/snapshot-controller |
+| scrutiny-collector | scrutiny-collector | scrutiny | — | no | no | observability/scrutiny |
 | authentik | security | postgres-init | external | no | yes | database/postgres-cluster, openebs-system/openebs |
 | actual | self-hosted | actual-server | internal | yes | yes | volsync-system/volsync |
 | affine | self-hosted | affine, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |

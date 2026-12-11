@@ -1,0 +1,44 @@
+---
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'scrutiny_device_smart_failed{device="failed",host="node"}'
+        values: '0 1x10'
+      - series: 'scrutiny_device_smart_failed{device="healthy",host="node"}'
+        values: '0x11'
+      - series: 'scrutiny_device_reallocated_sectors{device="growing",host="node"}'
+        values: '2 3x10'
+      - series: 'scrutiny_device_reallocated_sectors{device="steady",host="node"}'
+        values: '5x11'
+      - series: 'scrutiny_device_reallocated_sectors{device="decreasing",host="node"}'
+        values: '5 2x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ScrutinyDiskSmartFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: ScrutinyDiskReallocatedSectorsGrowing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ScrutinyDiskSmartFailed
+        exp_alerts:
+          - exp_labels:
+              device: failed
+              host: node
+              severity: critical
+            exp_annotations:
+              summary: Disk failed on node reports SMART failure
+              description: Check the drive in Scrutiny and plan replacement.
+      - eval_time: 6m
+        alertname: ScrutinyDiskReallocatedSectorsGrowing
+        exp_alerts:
+          - exp_labels:
+              device: growing
+              host: node
+              severity: warning
+            exp_annotations:
+              summary: Disk growing on node has new reallocated sectors
+              description: Check the drive history in Scrutiny and confirm backups are current.
