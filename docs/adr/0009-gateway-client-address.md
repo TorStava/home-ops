@@ -51,7 +51,7 @@ and the client address are separate trust decisions.
 
 ## Verification
 
-Live verification is pending on [issue #1261](https://github.com/TorStava/home-ops/issues/1261).
+Two live checks remain open on [issue #1261](https://github.com/TorStava/home-ops/issues/1261): the real tunnel and internal listener.
 
 A curl matrix against the chart-pinned Cilium Envoy binary and a local echo
 backend confirmed that the forged XFF address stayed in the chain while Envoy
@@ -104,12 +104,12 @@ or curl error under its request label, and prints both curl exit statuses.
 The pair returns a nonzero status if either request fails. Record the labeled
 statuses separately.
 
-| Path | Compare baseline and forged requests |
-| --- | --- |
-| Cloudflare tunnel | Confirm the response came through Cloudflare. At echo, compare the rightmost XFF entry and the Envoy address header when present with the origin peer. Separately check that the Cloudflare visitor header matches the known public client address. |
-| External listener bypass | If the connection is blocked, record where it stopped. If echo answers, compare the rightmost XFF entry and the Envoy address header when present with the LAN peer. Record whether the caller-supplied Cloudflare header arrived. |
-| Internal LAN | Compare the probe's effective address with the known LAN client address. Record any source address translation. |
-| Direct LAN | In the [direct access log](../immich-direct.md#access-log-which-client-sent-what), find each request by its user agent and test time. Compare `client_ip` with the known LAN client address. |
+| Path | Compare baseline and forged requests | Live result |
+| --- | --- | --- |
+| Cloudflare tunnel | Confirm the response came through Cloudflare. At echo, compare the rightmost XFF entry and the Envoy address header when present with the origin peer. Separately check that the Cloudflare visitor header matches the known public client address. | Pending: requires a client outside the LAN. |
+| External listener bypass | If the connection is blocked, record where it stopped. If echo answers, compare the rightmost XFF entry and the Envoy address header when present with the LAN peer. Record whether the caller-supplied Cloudflare header arrived. | Reachable; both requests succeeded. Baseline XFF contained the private peer. With forged headers, the synthetic XFF prefix remained and the real peer was appended on the right; Envoy overwrote its external-address header with the private peer, and the synthetic Cloudflare header passed through. |
+| Internal LAN | Compare the probe's effective address with the known LAN client address. Record any source address translation. | Pending: requires an operator-only probe. |
+| Direct LAN | In the [direct access log](../immich-direct.md#access-log-which-client-sent-what), find each request by its user agent and test time. Compare `client_ip` with the known LAN client address. | Reachable; both requests succeeded. The access log recorded the private LAN peer as `client_ip` for both; forged headers had no effect. |
 
 An echoed XFF prefix only shows header transport. Verification requires an
 address selected by Envoy or by the consumer being tested. Where an application
