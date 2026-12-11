@@ -10,6 +10,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 ## Runbooks and operator notes
 
 - [App inventory](apps.md): generated app, route, backup, monitoring and dependency overview.
+- [Routed application authentication](authentik-route-audit.md) records gateway exposure, authentication and SSO rollout steps.
 
 - [Self-hosted Actions runners](actions-runners.md): ARC controller, runner scale sets, limits, egress and how to add a repository.
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.

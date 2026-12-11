@@ -5,3 +5,10 @@ Authentik applications, providers, access groups and their bindings are kept in 
 ## Consequences
 
 Blueprints create and update but do not remove objects that drop out of a file; removal needs an explicit `state: absent` entry.
+
+For Audiobookshelf and Kavita, the provider and Household policy live in
+blueprints and a matching credential pair is installed through ExternalSecret.
+Each new client has an independent Secret so it can be provisioned after
+merge without blocking the existing clients' credentials. The applications
+take OIDC configuration in their own admin settings. See the
+[route audit and rollout](../authentik-route-audit.md).
