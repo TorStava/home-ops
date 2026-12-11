@@ -1,4 +1,4 @@
-# ADR 0008 — Client addresses at the Cilium gateways
+# ADR 0009 — Client addresses at the Cilium gateways
 
 **Status** Accepted. The gateway configuration stays at zero trusted forwarded hops.
 
@@ -51,12 +51,14 @@ and the client address are separate trust decisions.
 
 ## Verification
 
+Live verification is pending on [issue #1261](https://github.com/TorStava/home-ops/issues/1261).
+
 A curl matrix against the chart-pinned Cilium Envoy binary and a local echo
 backend confirmed that the forged XFF address stayed in the chain while Envoy
 selected the connection peer. A forged `X-Envoy-External-Address` was overwritten
 on the tested edge requests. `CF-Connecting-IP` passed through as supplied,
-including on a direct connection. The tunnel case used representative incoming
-headers. It did not exercise the deployed Cloudflare edge or the cluster datapath.
+including on a direct connection. The local tunnel case used representative incoming headers. The deployed checks
+below cover the Cloudflare edge, cluster datapath and backend interpretation.
 
 For the deployed tunnel path, the existing echo route can show the forwarded
 headers. Send only synthetic headers and inspect the output locally. For the

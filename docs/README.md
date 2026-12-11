@@ -16,6 +16,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
+- [Cluster upgrades](cluster-upgrades.md) covers Talos and Kubernetes preflight, execution and recovery.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
@@ -59,4 +60,5 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0005](adr/0005-registry-pull-through-cache.md) records the choice of a node-local registry cache.
 - [ADR 0006](adr/0006-talos-etcd-backup.md): schedule off-node Talos etcd snapshots in Kubernetes.
 - [ADR 0007](adr/0007-self-hosted-utilities.md): Wallos for subscription renewals and Grocy for pantry stock.
-- [ADR 0008](adr/0008-gateway-client-address.md) records the trusted-hop decision for Cloudflare, LAN and direct ingress.
+- [ADR 0008](adr/0008-manual-talos-kubernetes-upgrades.md) keeps Talos and Kubernetes upgrades operator-triggered.
+- [ADR 0009](adr/0009-gateway-client-address.md) records the trusted-hop decision for Cloudflare, LAN and direct ingress.
