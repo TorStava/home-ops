@@ -110,3 +110,45 @@ tests:
               description: >-
                 Read the failed Job logs in the volsync-restore-test namespace.
                 See the monthly VolSync restore test runbook for cleanup and retry.
+
+  - interval: 1m
+    input_series:
+      # Timestamps are relative to the fixture epoch. Success takes precedence over creation.
+      - series: 'kube_cronjob_status_last_successful_time{namespace="volsync-restore-test",cronjob="volsync-restore-test"}'
+        values: '-3024000 -3024000 120'
+      - series: 'kube_cronjob_created{namespace="volsync-restore-test",cronjob="volsync-restore-test"}'
+        values: '-3027600x2'
+      - series: 'kube_cronjob_created{namespace="volsync-restore-test",cronjob="other-job"}'
+        values: '-3027600x2'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: VolSyncRestoreTestOverdue
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: VolSyncRestoreTestOverdue
+        exp_alerts: &restoreOverdue
+          - exp_labels:
+              namespace: volsync-restore-test
+              cronjob: volsync-restore-test
+              severity: warning
+            exp_annotations:
+              summary: The monthly VolSync restore test is overdue
+              description: >-
+                The CronJob has gone more than 35 days without a successful restore test.
+                Check its schedule and Job history, then follow the monthly VolSync restore test runbook.
+      - eval_time: 2m
+        alertname: VolSyncRestoreTestOverdue
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      # A CronJob that has never succeeded has no last-success series.
+      - series: 'kube_cronjob_created{namespace="volsync-restore-test",cronjob="volsync-restore-test"}'
+        values: '-3024000x1'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: VolSyncRestoreTestOverdue
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: VolSyncRestoreTestOverdue
+        exp_alerts: *restoreOverdue

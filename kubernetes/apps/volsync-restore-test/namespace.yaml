@@ -4,6 +4,7 @@ kind: Namespace
 metadata:
   name: volsync-restore-test
   labels:
-    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/audit: baseline
   annotations:
     volsync.backube/privileged-movers: "true"

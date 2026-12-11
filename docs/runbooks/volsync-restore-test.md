@@ -31,13 +31,18 @@ kubectl -n volsync-restore-test get pvc,replicationdestination,volumesnapshot
 ```
 
 The Job log should show a file count, byte count and cleanup result. The resource listing
-should be empty after a run when there are no other tests active. Prometheus records
-success as `kube_job_complete{namespace="volsync-restore-test",condition="true"} == 1`
-while the completed Job is retained. Failed Jobs fire `VolSyncRestoreTestFailed` through
-Alertmanager and its Pushover receiver.
+should be empty after a run when there are no other tests active. In Prometheus, check that
+`kube_cronjob_status_last_successful_time{namespace="volsync-restore-test",cronjob="volsync-restore-test"}`
+shows the manual run's completion time after kube-state-metrics scrapes it. This is the durable
+success metric and persists after the Job expires. `VolSyncRestoreTestOverdue` fires after
+35 days without a success, measured from CronJob creation until the first successful run.
+For the first deployment, report the Job log and empty resource listing on issue #1344.
+
+Failed restore Jobs fire both `VolSyncRestoreTestFailed` and `KubeJobFailed`. Each sends a
+Pushover notification and repeats every 12 hours while the failed Job is retained.
 
 For an alert delivery check, run a second manual Job with a deliberately missing snapshot
-class. This should fail within 45 minutes and fire the alert. Use a new Job name on repeats.
+class. This should fail within 45 minutes and fire both failure alerts. Use a new Job name on repeats.
 
 ```sh
 kubectl -n volsync-restore-test create job --from=cronjob/volsync-restore-test \
