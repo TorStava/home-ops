@@ -3,13 +3,13 @@
 # scripts/wp-public-reset renders it with envsubst for the WPR_* variables only, and CI can do the same:
 #
 #   envsubst '${WPR_SITE} ${WPR_IMAGE} ${WPR_PVC} ${WPR_SECRET} ${WPR_DB_SRC} ${WPR_CONTENT_SRC} ${WPR_PLUGIN_SRC} ${WPR_FROM_URL} ${WPR_TO_URL} ${WPR_DEADLINE}' \
-#     < reset-job.yaml | kubectl -n wp-public apply -f -
+#     < reset-job.yaml | kubectl -n wp-public create -f -
 #
-# The Job does only the in-pod part: empty the site's database, wipe wp-content, restore both from the
+# The Job does only the in-pod part: recreate the site's database, wipe wp-content, restore both from the
 # fixture, search-replace to the site URL, install the plugin zip. Scaling WordPress to 0 before and back up after
 # is the caller's job (the pods may not mount a ServiceAccount token, so the Job cannot do it). Each *_SRC value is
 # `url` (the address is in the Secret named by WPR_SECRET, key db, content or plugin), `upload` (the caller streams
-# the file into the pod, see scripts/wp-public-reset) or empty (plugin only: skip). No Secret value is printed.
+# the dump or archive into the pod or copies the plugin zip with kubectl cp) or empty (plugin only: skip).
 #
 # Bounds that hold for direct use too: the Job is pinned to namespace wp-public, and the pod refuses to run unless
 # WPR_SITE is wptest-a or wptest-b, WPR_PVC is exactly "<site>-html" (the claim the site's Deployment mounts; the pod has no API access to check the Deployment, scripts/wp-public-reset does), and the database host is "<site>-db". The dump
@@ -81,6 +81,10 @@ spec:
           volumeMounts:
             - { name: html, mountPath: /var/www/html }
             - { name: scratch, mountPath: /scratch }
+          readinessProbe:
+            exec:
+              command: [sh, -c, 'test -p /scratch/db && test -p /scratch/content']
+            periodSeconds: 1
           command:
             - sh
             - -c
@@ -195,7 +199,16 @@ spec:
                 [ -z "$(find "$1/wp-content" -mindepth 1 -maxdepth 1 -name '.wpr-stage*' | head -n 1)" ] || { echo "the content archive uses a reserved name" >&2; return 1; }
               }
               # wpr:stage-check end
-              download() { if command -v curl >/dev/null 2>&1; then curl -fsS --retry 3 --retry-connrefused "$1"; else wget -qO- "$1"; fi; }
+              download() {
+                # A downloader diagnostic can include a signed URL. A failed stream must be restarted by a new reset.
+                if command -v curl >/dev/null 2>&1; then
+                  curl -fs --connect-timeout 15 "$1" && return 0
+                else
+                  wget -qO- "$1" && return 0
+                fi
+                echo "fixture download failed" >&2
+                return 1
+              }
               # fetch SRC URL PIPE: the fixture on stdout, from its URL or from the pipe the caller fills.
               fetch() { if [ "$1" = url ]; then download "$2"; else cat "/scratch/$3"; fi; }
               [ -f /var/www/html/wp-config.php ] || { echo "no wp-config.php in the site volume: seed the stack first" >&2; exit 1; }
@@ -208,13 +221,9 @@ spec:
                 i=$((i + 1)); [ "$i" -lt 60 ] || { echo "database not reachable" >&2; exit 1; }
                 sleep 2
               done
-              step "emptying the database"
-              tables="$(sql -N -B "$WORDPRESS_DB_NAME" -e 'SHOW TABLES')"
-              case "$tables" in *'`'*) echo "refusing: a table name holds a backtick" >&2; exit 1 ;; esac
-              if [ -n "$tables" ]; then
-                list="$(printf '%s\n' "$tables" | sed 's/.*/`&`/' | paste -sd, -)"
-                sql "$WORDPRESS_DB_NAME" -e "SET FOREIGN_KEY_CHECKS=0; DROP TABLE IF EXISTS $list"
-              fi
+              step "recreating the database"
+              # The scoped user's grants on wordpress.* survive DROP DATABASE.
+              sql -e 'DROP DATABASE IF EXISTS `wordpress`; CREATE DATABASE `wordpress`;'
               step "restoring the database"
               fetch "$DB_SRC" "${DB_URL:-}" db | gzip -dcf | sql_guard | sql "$WORDPRESS_DB_NAME"
               step "restoring wp-content"
@@ -226,7 +235,7 @@ spec:
               fetch "$CONTENT_SRC" "${CONTENT_URL:-}" content | tar -xzf - -C "$stage" wp-content
               stage_check "$stage"
               find /var/www/html/wp-content -mindepth 1 -maxdepth 1 ! -name .wpr-stage -exec rm -rf {} +
-              find "$stage/wp-content" -mindepth 1 -maxdepth 1 -exec mv {} /var/www/html/wp-content/ \;
+              find "$stage/wp-content" -mindepth 1 -maxdepth 1 -exec mv -t /var/www/html/wp-content/ {} +
               rm -rf "$stage"
               step "search-replace to the site URL"
               wpc() { wp --path=/var/www/html --skip-plugins --skip-themes "$@"; }

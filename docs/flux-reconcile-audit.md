@@ -1,35 +1,52 @@
 # Flux Kustomization reconciliation audit
 
-Snapshot of every Flux Kustomization under `kubernetes/apps` on Thu 10 Dec 2026 (`ks.yaml` plus `self-hosted/turvis/ks-storage-mail.yaml`): 115 files and 138 Kustomizations. This is a static audit, not a claim about live readiness. The parent `cluster-apps` patch sets each child interval to 10m and retry interval to 1m. All 138 specify a timeout; an unset `wait` defaults to false. A timeout alone does not observe workload health. With `wait: true`, Flux checks all reconciled resources and ignores explicit health checks; otherwise the listed health checks govern readiness.
+Static inventory of all 147 Flux Kustomizations across 123 files under `kubernetes/apps`, including `self-hosted/turvis/ks-storage-mail.yaml`. All 147 set a timeout. Of the 74 that omit `wait`, 13 have explicit health checks. Four use `wait: true` and check all reconciled resources. Two set `wait: false` with explicit health checks. The other 128 have no workload health gate. The parent `cluster-apps` sets each child's reconcile interval to 10m and retry interval to 1m.
 
-PR #1418 added VolSync and KEDA dependency edges and a VolSync HelmRelease health check. Those changes can hold dependent reconciliations while the provider is unhealthy. This update makes no further manifest changes: adding checks or dependencies would also change readiness or ordering, beyond faster failure reporting. Existing workloads can continue running while a dependent reconciliation is blocked.
+All 200 declared dependency references resolve to Kustomizations in the inventory, and the declared graph is acyclic. The readiness each edge provides depends on what the provider checks before it reports Ready.
 
-## Outstanding decisions
+## Changes for #1373
 
-- ExternalSecret consumers commonly lack a dependency on the secret store. The common component itself creates an ExternalSecret; its reconciliation can retry while the store is unavailable. Adding edges affects cold start and can block later updates. The `turvis-garage` dependency on `external-secrets` does not guarantee its HelmRelease or CRDs are ready because the provider has `wait: false` and no health check. The `bitwarden` Kustomization also has no explicit dependencies on the External Secrets and cert-manager providers of its checked resources; assess bootstrap ordering and cycles before changing it.
-- ServiceMonitor and PrometheusRule consumers often lack an edge to the monitoring CRD provider. A provider edge is useful only when its Ready condition actually guarantees CRDs are installed; `kube-prometheus-stack` has no workload health check. Assess chart installation and bootstrap before adding edges.
-- `external-secrets`, `snapshot-controller`, `gateway-api-crds` and `openebs` have no health checks and explicitly set `wait: false`. Their dependents can proceed after the HelmRelease manifest is applied, before its chart is ready. Verify the actual provider resources and bootstrap sequence before adding checks.
-- CNPG and Dragonfly operators have no HelmRelease health check. CRD readiness alone does not prove the operators can reconcile clusters. The CNPG backup component also creates resources for the Barman plugin; examine plugin and CRD ordering alongside recovery and bootstrap before adding dependencies.
-- A missing dependency is not necessarily wrong: storage provisioners and secrets may be referenced through charts or existing resources, and controllers can retry. Conversely, a listed dependency may report Ready before its controller or CRDs are ready. Review rendered manifests, chart behavior and provider health for each candidate rather than treating absence as a failure by itself.
+`cnpg-barman-cloud-crds` and `dragonfly-crds` each apply a single CRD from a pinned Git source and already check that CRD. Their timeout drops from 5m to 2m so Flux reports a stalled apply or health check sooner. The apply paths, checked resources, and dependency graph stay the same. The `cnpg-crds` timeout stays at 5m because its checks wait on resources installed by other reconciliations.
+
+PR #1418 added VolSync and KEDA dependency edges and the VolSync HelmRelease health check. PR #1517 refreshed the initial inventory.
+
+## Provider readiness and ordering gaps
+
+- **Secrets.** Applications such as `affine` apply ExternalSecrets against the Bitwarden store without a dependency path to `bitwarden`. `bitwarden` itself checks a Certificate and a ClusterSecretStore and has no declared edge to either cert-manager or External Secrets. Bootstrap installs cert-manager and seeds `cluster-secrets`. The common component creates the ExternalSecret that refreshes it later. `turvis-garage` depends on `external-secrets`, whose Ready condition covers applying the HelmRelease object. Readiness of the chart, store, and generated Secrets requires further checks. Adding store dependencies would couple application updates to store availability.
+- **Monitoring CRDs.** Bootstrap installs the monitoring CRDs from the `kube-prometheus-stack` chart. Standalone consumers such as `cnpg` apply a PrometheusRule with no edge to the monitoring stack. Others such as `scrutiny` have an edge, but `kube-prometheus-stack` reports Ready after apply without checking its HelmRelease. Making that release a health gate would tie consumers to the stack's health even after the CRDs are established.
+- **Gateway API CRDs.** Bootstrap installs these CRDs, and `cilium-gateway` orders itself after `gateway-api-crds`. The provider applies a HelmRelease with `wait: false` and no explicit health check. The edge alone gives no chart readiness guarantee for a rebuild where bootstrap did not install the CRDs.
+- **Storage and snapshots.** `volsync` depends on `openebs` and `snapshot-controller`. Both providers have `wait: false` with no health check. OpenEBS declares StorageClasses and VolumeSnapshotClasses directly, while the Helm releases provide the provisioner and snapshot controller. The `kube-prometheus-stack` values select OpenEBS storage without a dependency path to it. Adding that path would order the stack behind OpenEBS apply, which includes creating the StorageClasses. VolSync consumers such as `affine` get a transitive ordering edge to OpenEBS. Adding a redundant direct edge would leave the provisioner readiness gap. Gating on controller health would affect the restore and cold-start sequence.
+- **Database operators.** `cnpg-crds` renders an empty Kustomize path and checks CRDs supplied elsewhere. The CNPG HelmRelease installs the CNPG CRDs, and `cnpg-barman-cloud-crds` separately supplies the ObjectStore CRD. PostgreSQL consumers such as `postgres-cluster` depend on `cnpg-crds` without an edge that guarantees CNPG or Barman plugin readiness. Dragonfly consumers such as `dragonfly-cluster` transitively depend on `dragonfly-crds`, but `dragonfly` only applies its HelmRelease. Verify the operator and plugin startup and recovery sequence before extending either chain.
+
+### Consumers without a declared provider path
+
+This scan follows local Kustomize resource and component references and checks direct resource kinds, store references, and explicit storage class values in manifests and Helm values. It includes transitive dependency paths. The list identifies candidates for rollout assessment. Chart defaults, generated or patched references, external Git sources, and live readiness need separate verification.
+
+- **External Secrets CRDs (90)** — `cert-manager/cert-manager`, `database/dragonfly-cluster`, `database/pgadmin`, `database/postgres-cluster`, `downloads/bazarr`, `downloads/bazarr-4k`, `downloads/dragonfly-tubearchivist`, `downloads/jellyseerr`, `downloads/lidarr`, `downloads/maintainerr`, `downloads/plex-courses`, `downloads/prowlarr`, `downloads/qbittorrent`, `downloads/radarr`, `downloads/radarr-4k`, `downloads/recyclarr`, `downloads/sabnzbd`, `downloads/sonarr`, `downloads/sonarr-4k`, `downloads/subgen`, `downloads/tautulli`, `downloads/tdarr`, `downloads/tdarr-inform`, `downloads/tubearchivist-elasticsearch`, `downloads/tubearchivist-web`, `downloads/unpackerr`, `external-secrets/bitwarden`, `flux-system/actions-runners-platform`, `flux-system/flux-instance`, `home-automation/esphome`, `home-automation/node-red`, `kube-system/cilium-gateway`, `music-assistant/music-assistant`, `network/cloudflare-dns`, `network/cloudflare-tunnel`, `network/pihole`, `network/pihole-external-dns`, `observability/blackbox-exporter`, `observability/gatus`, `observability/grafana`, `observability/kube-prometheus-stack`, `observability/loki`, `observability/redfish-exporter`, `observability/scrutiny`, `security/authentik`, `self-hosted/actual`, `self-hosted/affine`, `self-hosted/afterword`, `self-hosted/audiobookshelf`, `self-hosted/bambu-studio`, `self-hosted/bookorbit`, `self-hosted/browserless`, `self-hosted/calibre`, `self-hosted/calibre-web-automated`, `self-hosted/collabora`, `self-hosted/docmost`, `self-hosted/firefly-iii`, `self-hosted/fleet-status`, `self-hosted/forgejo`, `self-hosted/freshrss`, `self-hosted/frigate`, `self-hosted/gods-eye-view`, `self-hosted/homebox`, `self-hosted/homepage`, `self-hosted/immich`, `self-hosted/immich-init`, `self-hosted/immich-pet-tagger`, `self-hosted/jellyfin`, `self-hosted/joplin`, `self-hosted/karakeep`, `self-hosted/kavita`, `self-hosted/komga`, `self-hosted/linkwarden`, `self-hosted/localai`, `self-hosted/n8n`, `self-hosted/ntfy`, `self-hosted/ollama`, `self-hosted/outline`, `self-hosted/paperless`, `self-hosted/penpot`, `self-hosted/postgres-immich`, `self-hosted/postgres-slektly`, `self-hosted/postgres-turvis`, `self-hosted/slektly`, `self-hosted/tandoor`, `self-hosted/turvis-keycloak`, `self-hosted/turvis-mail`, `self-hosted/umami`, `self-hosted/vikunja`, `self-hosted/watchstate`
+- **Bitwarden store (74)** — `cert-manager/cert-manager`, `database/pgadmin`, `database/postgres-cluster`, `downloads/bazarr`, `downloads/bazarr-4k`, `downloads/jellyseerr`, `downloads/lidarr`, `downloads/maintainerr`, `downloads/plex-courses`, `downloads/prowlarr`, `downloads/qbittorrent`, `downloads/radarr`, `downloads/radarr-4k`, `downloads/recyclarr`, `downloads/sabnzbd`, `downloads/sonarr`, `downloads/sonarr-4k`, `downloads/subgen`, `downloads/tautulli`, `downloads/tdarr`, `downloads/tdarr-inform`, `downloads/tubearchivist-elasticsearch`, `downloads/tubearchivist-web`, `downloads/unpackerr`, `flux-system/flux-instance`, `home-automation/esphome`, `home-automation/node-red`, `music-assistant/music-assistant`, `network/cloudflare-dns`, `network/cloudflare-tunnel`, `network/pihole`, `network/pihole-external-dns`, `observability/gatus`, `observability/grafana`, `observability/loki`, `security/authentik`, `self-hosted/actual`, `self-hosted/affine`, `self-hosted/afterword`, `self-hosted/audiobookshelf`, `self-hosted/bambu-studio`, `self-hosted/bookorbit`, `self-hosted/browserless`, `self-hosted/calibre`, `self-hosted/calibre-web-automated`, `self-hosted/docmost`, `self-hosted/firefly-iii`, `self-hosted/fleet-status`, `self-hosted/forgejo`, `self-hosted/freshrss`, `self-hosted/gods-eye-view`, `self-hosted/homepage`, `self-hosted/immich`, `self-hosted/immich-init`, `self-hosted/immich-pet-tagger`, `self-hosted/jellyfin`, `self-hosted/joplin`, `self-hosted/karakeep`, `self-hosted/kavita`, `self-hosted/linkwarden`, `self-hosted/localai`, `self-hosted/n8n`, `self-hosted/ntfy`, `self-hosted/ollama`, `self-hosted/outline`, `self-hosted/paperless`, `self-hosted/penpot`, `self-hosted/postgres-immich`, `self-hosted/postgres-slektly`, `self-hosted/postgres-turvis`, `self-hosted/slektly`, `self-hosted/umami`, `self-hosted/vikunja`, `self-hosted/watchstate`
+- **Monitoring CRDs (7)** — `database/cnpg`, `database/dragonfly-cluster`, `downloads/dragonfly-tubearchivist`, `external-services/truenas`, `network/cloudflare-dns`, `observability/alloy`, `observability/gatus`
+- **Gateway API CRDs (18)** — `external-services/garage`, `external-services/home-assistant`, `external-services/nextcloud`, `external-services/plex`, `external-services/truenas`, `external-services/zigbee2mqtt`, `flux-system/flux-instance`, `kube-system/cilium`, `kube-system/headlamp`, `security/authentik`, `security/authentik-references`, `security/trivy-operator`, `self-hosted/afterword`, `self-hosted/calibre-web-automated`, `self-hosted/fleet-status`, `self-hosted/gods-eye-view`, `self-hosted/immich`, `self-hosted/turvis`
+- **OpenEBS storage (1)** — `observability/kube-prometheus-stack`
 
 ## Inventory
 
-Each row identifies the source file and object, the explicit timeout and wait setting, whether `healthChecks` is present, and the declared dependencies. `—` means absent. An unset `wait` and `false` both disable all-resource waiting. Entries with neither `wait: true` nor health checks do not wait for workload health. The table lists declared dependencies, not a proof that every required edge exists. Names in the dependency column are Kubernetes resource names, not network hostnames.
+Each row gives the explicit timeout, wait setting, health-check presence, and declared dependencies. `—` means absent. An unset `wait` and `false` both disable all-resource waiting. A dash in the dependency column means the object has no declared ordering edges.
 
 | File | Kustomization | Timeout | wait | healthChecks | dependsOn |
 | --- | --- | --- | --- | --- | --- |
 | `kubernetes/apps/actions-runners/controller/ks.yaml` | `actions-runners-controller` | 5m | false | — | flux-system/actions-runners-platform |
 | `kubernetes/apps/actions-runners/platform/ks.yaml` | `actions-runners-platform` | 5m | false | — | external-secrets/bitwarden |
 | `kubernetes/apps/actions-runners/repo-1/ks.yaml` | `actions-runners-repo-1` | 5m | false | — | flux-system/actions-runners-platform, flux-system/actions-runners-controller |
+| `kubernetes/apps/actions-runners/repo-2/ks.yaml` | `actions-runners-repo-2` | 5m | false | — | flux-system/actions-runners-platform, flux-system/actions-runners-controller |
 | `kubernetes/apps/builders/platform/ks.yaml` | `builders` | 5m | unset | — | — |
 | `kubernetes/apps/cert-manager/cert-manager/ks.yaml` | `cert-manager` | 5m | unset | yes | — |
-| `kubernetes/apps/database/cnpg/ks.yaml` | `cnpg-barman-cloud-crds` | 5m | unset | yes | — |
+| `kubernetes/apps/database/cnpg/ks.yaml` | `cnpg-barman-cloud-crds` | 2m | unset | yes | — |
 | `kubernetes/apps/database/cnpg/ks.yaml` | `cnpg-crds` | 5m | unset | yes | — |
 | `kubernetes/apps/database/cnpg/ks.yaml` | `cnpg` | 5m | unset | — | — |
 | `kubernetes/apps/database/cnpg/ks.yaml` | `cnpg-barman-cloud` | 5m | unset | — | database/cnpg-crds |
 | `kubernetes/apps/database/cnpg/ks.yaml` | `postgres-cluster` | 5m | unset | yes | database/cnpg-crds, openebs-system/openebs |
 | `kubernetes/apps/database/cnpg/ks.yaml` | `pgadmin` | 5m | unset | — | volsync-system/volsync |
-| `kubernetes/apps/database/dragonfly/ks.yaml` | `dragonfly-crds` | 5m | unset | yes | — |
+| `kubernetes/apps/database/dragonfly/ks.yaml` | `dragonfly-crds` | 2m | unset | yes | — |
 | `kubernetes/apps/database/dragonfly/ks.yaml` | `dragonfly` | 5m | unset | — | database/dragonfly-crds |
 | `kubernetes/apps/database/dragonfly/ks.yaml` | `dragonfly-cluster` | 5m | unset | — | database/dragonfly |
 | `kubernetes/apps/default/echo/ks.yaml` | `echo` | 5m | false | — | — |
@@ -56,6 +73,7 @@ Each row identifies the source file and object, the explicit timeout and wait se
 | `kubernetes/apps/downloads/tubearchivist/ks.yaml` | `dragonfly-tubearchivist` | 5m | unset | — | database/dragonfly |
 | `kubernetes/apps/downloads/tubearchivist/ks.yaml` | `tubearchivist-elasticsearch` | 5m | false | — | openebs-system/openebs, volsync-system/volsync |
 | `kubernetes/apps/downloads/tubearchivist/ks.yaml` | `tubearchivist-web` | 5m | false | — | observability/keda, openebs-system/openebs, database/dragonfly-cluster, downloads/tubearchivist-elasticsearch, volsync-system/volsync |
+| `kubernetes/apps/downloads/unpackerr/ks.yaml` | `unpackerr` | 5m | unset | — | openebs-system/openebs, volsync-system/volsync |
 | `kubernetes/apps/external-secrets/bitwarden/ks.yaml` | `bitwarden` | 5m | unset | yes | — |
 | `kubernetes/apps/external-secrets/external-secrets/ks.yaml` | `external-secrets` | 5m | false | — | — |
 | `kubernetes/apps/external-services/garage/ks.yaml` | `garage` | 5m | unset | — | — |
@@ -74,7 +92,9 @@ Each row identifies the source file and object, the explicit timeout and wait se
 | `kubernetes/apps/kube-system/coredns/ks.yaml` | `coredns` | 5m | false | — | — |
 | `kubernetes/apps/kube-system/gateway-api-crds/ks.yaml` | `gateway-api-crds` | 5m | false | — | — |
 | `kubernetes/apps/kube-system/generic-device-plugin/ks.yaml` | `generic-device-plugin` | 5m | false | — | — |
+| `kubernetes/apps/kube-system/headlamp/ks.yaml` | `headlamp` | 5m | unset | — | — |
 | `kubernetes/apps/kube-system/metrics-server/ks.yaml` | `metrics-server` | 5m | false | — | — |
+| `kubernetes/apps/kube-system/registry-cache/ks.yaml` | `registry-cache` | 5m | true | — | — |
 | `kubernetes/apps/kube-system/reloader/ks.yaml` | `reloader` | 5m | false | — | — |
 | `kubernetes/apps/kube-system/snapshot-controller/ks.yaml` | `snapshot-controller` | 5m | false | — | — |
 | `kubernetes/apps/music-assistant/music-assistant/ks.yaml` | `music-assistant` | 5m | false | — | volsync-system/volsync |
@@ -87,15 +107,20 @@ Each row identifies the source file and object, the explicit timeout and wait se
 | `kubernetes/apps/observability/alloy/ks.yaml` | `alloy` | 10m | false | — | observability/loki |
 | `kubernetes/apps/observability/blackbox-exporter/ks.yaml` | `blackbox-exporter` | 5m | false | — | observability/kube-prometheus-stack |
 | `kubernetes/apps/observability/gatus/ks.yaml` | `gatus` | 5m | false | — | volsync-system/volsync, openebs-system/openebs |
+| `kubernetes/apps/observability/goldilocks/ks.yaml` | `goldilocks` | 5m | unset | — | observability/goldilocks-vpa |
+| `kubernetes/apps/observability/goldilocks/ks.yaml` | `goldilocks-vpa` | 5m | true | — | kube-system/metrics-server |
 | `kubernetes/apps/observability/grafana/ks.yaml` | `grafana` | 5m | unset | — | — |
 | `kubernetes/apps/observability/keda/ks.yaml` | `keda` | 5m | unset | yes | — |
 | `kubernetes/apps/observability/kube-prometheus-stack/ks.yaml` | `kube-prometheus-stack` | 5m | false | — | external-secrets/bitwarden |
 | `kubernetes/apps/observability/loki/ks.yaml` | `loki` | 10m | unset | yes | volsync-system/volsync |
 | `kubernetes/apps/observability/redfish-exporter/ks.yaml` | `redfish-exporter` | 15m | false | — | external-secrets/bitwarden, observability/kube-prometheus-stack |
+| `kubernetes/apps/observability/scrutiny/ks.yaml` | `scrutiny` | 5m | unset | — | observability/kube-prometheus-stack, volsync-system/volsync |
 | `kubernetes/apps/observability/vm-monitoring/ks.yaml` | `vm-monitoring` | 5m | false | — | observability/kube-prometheus-stack |
 | `kubernetes/apps/openebs-system/openebs/ks.yaml` | `openebs` | 5m | false | — | kube-system/snapshot-controller |
+| `kubernetes/apps/scrutiny-collector/scrutiny-collector/ks.yaml` | `scrutiny-collector` | 5m | unset | — | observability/scrutiny |
 | `kubernetes/apps/security/authentik/ks.yaml` | `authentik` | 5m | unset | — | database/postgres-cluster, openebs-system/openebs |
 | `kubernetes/apps/security/authentik/ks.yaml` | `authentik-references` | 5m | unset | — | — |
+| `kubernetes/apps/security/trivy-operator/ks.yaml` | `trivy-operator` | 10m | unset | — | observability/kube-prometheus-stack |
 | `kubernetes/apps/self-hosted/actual/ks.yaml` | `actual` | 5m | false | — | volsync-system/volsync |
 | `kubernetes/apps/self-hosted/affine/ks.yaml` | `affine` | 5m | false | — | database/dragonfly-cluster, volsync-system/volsync, database/postgres-cluster |
 | `kubernetes/apps/self-hosted/afterword/ks.yaml` | `afterword` | 5m | unset | — | database/postgres-cluster |

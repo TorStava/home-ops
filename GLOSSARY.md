@@ -51,3 +51,9 @@ A blackbox-exporter `Probe` that reads the certificate one gateway (internal, ex
 ## Container images
 
 **Pull-through cache** — A registry mirror that downloads image manifests and blobs on demand and stores them for later pulls. See the [registry cache operator guide](docs/registry-cache.md).
+
+## Cluster maintenance
+
+**Tuppr**
+A Kubernetes controller that reconciles Talos and Kubernetes version requests. See the
+[cluster upgrade decision](docs/adr/0008-manual-talos-kubernetes-upgrades.md).
