@@ -64,13 +64,7 @@ spec:
         ports:
           http:
             port: *port
-    route:
-      app:
-        hostnames: ["grocy.${SECRET_DOMAIN}"]
-        parentRefs:
-          - name: internal
-            namespace: kube-system
-            sectionName: https
+    # Add the internal route only after first-run initialization; see docs/grocy.md.
     persistence:
       config:
         existingClaim: *app

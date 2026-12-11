@@ -100,7 +100,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | freshrss | self-hosted | fivefilters-full-text-rss, freshrss, mkfd, postgres-init | internal | yes | yes | volsync-system/volsync |
 | frigate | self-hosted | frigate | internal | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | gods-eye-view | self-hosted | caddy, gods-eye-view | external | no | yes | security/authentik |
-| grocy | self-hosted | grocy | internal | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
+| grocy | self-hosted | grocy | — | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | healthchecks | self-hosted | healthchecks | internal | yes | yes | external-secrets/bitwarden, volsync-system/volsync |
 | homebox | self-hosted | homebox, postgres-init | internal | yes | yes | database/postgres-cluster, external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | homepage | self-hosted | homepage | internal | no | yes | — |
