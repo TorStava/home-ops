@@ -3,3 +3,5 @@ kind: Kustomization
 resources:
   - ./namespace.yaml
   - ./platform/ks.yaml
+  - ./wptest-a/ks.yaml
+  - ./wptest-b/ks.yaml

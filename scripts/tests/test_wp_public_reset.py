@@ -174,6 +174,29 @@ def test_refuses_unknown_site_and_bad_source_before_any_call(tmp_path):
         assert calls == []
 
 
+def test_down_scales_only_the_selected_site(tmp_path):
+    p, calls = run(tmp_path, ["wptest-b", "--down"], env={"WP_PUBLIC_HOSTS": ""})
+    assert p.returncode == 0, p.stderr
+    assert [c["args"] for c in calls if c["args"][0] == "scale"] == [
+        ["scale", "deployment", "wptest-b-wordpress", "--replicas=0"]
+    ]
+    assert all("wptest-a" not in " ".join(c["args"]) for c in calls)
+    assert lock_free(tmp_path)
+
+
+def test_down_does_not_race_a_reset(tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "lock.json").write_text(json.dumps({
+        "metadata": {"uid": "other", "resourceVersion": "1"},
+        "data": {"state": "held", "owner": "other-run"},
+    }))
+    p, calls = run(tmp_path, ["wptest-a", "--down"])
+    assert p.returncode != 0
+    assert "holds the lock" in p.stderr
+    assert not any(c["args"][0] == "scale" for c in calls)
+
+
 def test_print_job_has_no_secret_and_targets_one_site(tmp_path):
     p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL, "--print-job"])
     assert p.returncode == 0, p.stderr

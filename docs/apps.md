@@ -119,5 +119,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | site | tools | nginx-unprivileged | external | no | no | flux-system/tools-platform |
 | volsync | volsync-system | — | — | no | no | kube-system/snapshot-controller, openebs-system/openebs |
 | platform | wp-public | — | — | no | no | kube-system/cilium-gateway |
+| wptest-a | wp-public | — | external | no | no | external-secrets/external-secrets, flux-system/wp-public, openebs-system/openebs |
+| wptest-b | wp-public | — | external | no | no | external-secrets/external-secrets, flux-system/wp-public, openebs-system/openebs |
 | platform | wp-test | — | — | no | no | kube-system/cilium-gateway |
 | reaper | wp-test | — | — | no | no | flux-system/wp-test |

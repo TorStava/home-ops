@@ -1,12 +1,13 @@
 # Public WordPress test platform
 
 `wp-public` holds two public WordPress test stacks and their databases. Flux manages the namespace,
-quota, defaults, network policies, admission and the namespace-scoped `stack-manager` account; stack
-workloads and public routes are managed separately. The namespace and platform Kustomization are retained
+quota, defaults, network policies, admission, the namespace-scoped `stack-manager` account and both stacks.
+Each site has its own Flux Kustomization and uses the same stack component, adapted from the
+[wp-test stack](wp-test.md). The namespace and platform Kustomization are retained
 when removed from Git, and pruning of the platform objects is disabled. Remove stacks first, then
 remove the namespace and these four cluster-scoped admission policies and bindings manually: `wp-public-pod-tokens`, `wp-public-routes-gateway`, `wp-public-no-referencegrants`, and `wp-public-no-cross-namespace-routes`.
 
-The quota permits 4 CPU and 8Gi of container limits, eight pods, six PVCs and 40Gi of storage.
+The quota permits 8 CPU and 8Gi of container limits, eight pods, six PVCs and 40Gi of storage.
 Containers receive default requests and limits. LoadBalancer and NodePort Services are forbidden.
 The platform stays in `flux-system`, so the shared cluster secret is not copied into the namespace.
 The operator's Role follows `wp-test`. Issue a short-lived token with `kubectl -n wp-public create token
@@ -32,8 +33,9 @@ port-forward and service proxy bypass pod policy.
 The sites are `wptest-a` and `wptest-b` in a separate zone, `${SECRET_DOMAIN_BRTEST}` (a cluster variable in
 `cluster-secrets` and in `scripts/cluster-secrets.keys`). Only those two exact names exist: one gateway listener
 each, one certificate for the two names (no wildcard), two tunnel ingress entries and two CNAMEs. Nothing here
-creates an apex, `www` or MX/SPF/DKIM/DMARC record, and there is no bucket. Routes themselves are not in Git; the
-allowlist in `scripts/external-routes.allowlist` gets a line only if a route is ever committed.
+treats the apex, `www` or mail records as managed names. Each HTTPRoute is listed in
+`scripts/external-routes.allowlist` and attaches to its matching listener. Cloudflare blocks XML-RPC and
+the Apache backend also returns 403 for that endpoint.
 
 ## Zone safety
 
@@ -72,7 +74,8 @@ and no delete. A dry run without the zone id selects no zone and proves nothing.
 
 Order: (1) the dry run as above, seen by the zone's owner; (2) check the live `cluster-secrets` holds
 `SECRET_CF_ZONE_ID_BRTEST`; (3) merge; (4) diff `dig` for MX, SPF, DMARC, DKIM and NS against the baseline;
-(5) `wp-public-edge apply`; (6) routes; (7) `wp-public-edge verify`, with the same `dig` diff after each apply.
+(5) `wp-public-edge apply`; (6) merge the site workload and route PR after the rules are active;
+(7) seed the two fixtures and run `wp-public-edge verify`. Repeat the `dig` comparison after changes to the zone.
 
 The cert-manager DNS-01 solver lists the zone too: it can write only `_acme-challenge` TXT records for the two
 certificate names.
@@ -86,7 +89,7 @@ probes the live sites:
     export WP_PUBLIC_HOSTS="wptest-a.<zone> wptest-b.<zone>"   # exactly these two names, same zone
     scripts/wp-public-edge plan                    # print the two rules
     CLOUDFLARE_ZONE_ID=... CLOUDFLARE_API_TOKEN=... scripts/wp-public-edge apply
-    # publish the routes (tunnel entries, CNAMEs), wait until the sites answer
+    # merge the site workload and route PR, seed both fixtures, and wait until they answer
     scripts/wp-public-edge verify                  # blocks the caller's IP for 10 minutes
 
 The login limit counts per IP and Cloudflare data centre, not per hostname: both test hosts share one counter and
@@ -98,7 +101,7 @@ still answers as in its baseline; the second host, which got no login traffic, i
 shows one edge-wide counter, not an origin limiter) and its `admin-ajax.php` still answers. A bare 403, a 404, a 5xx
 or a 429 without `cf-ray` counts as a failure, never as rate limiting. Run `verify` again only 10 minutes later: a
 baseline that is already limited fails with that message. If `verify` fails, take the sites down
-(`scale ... --replicas=0` below) and remove the routes until it passes.
+(see takedown below) until it passes.
 
 `cf-ray` only proves a response crossed Cloudflare (origin responses carry it too), so `verify` proves behaviour, not
 which rule answered. Rule identity is a manual go-live step, after `verify`: in the Cloudflare dashboard open
@@ -118,8 +121,10 @@ plan that allows it (the free plan allows 10 s only). The rule counts per IP and
 (`ip.src`, `cf.colo.id`), the characteristic every paid plan allows. `apply` fails with an API error if the plan
 does not allow it; do not publish a route then.
 
-Takedown: if a site is flagged or abused, `kubectl -n wp-public scale deploy <stack>-wordpress --replicas=0`
-(stack-manager token) and tell Ember.
+Takedown: if a site is flagged or abused, run `scripts/wp-public-reset <site> --down` with the
+stack-manager kubeconfig and tell Ember. This scales WordPress to zero. It takes the reset lock so a
+concurrent reset cannot scale the site up again. If the lock is held by a running reset, stop that
+reset before taking the site down. A deliberate fixture reset brings the site back up.
 
 Ingress to WordPress pods comes from the shared gateway identity only (see above); this is not
 external-gateway-only isolation.
@@ -138,12 +143,38 @@ Verify database connectivity, route admission and the external route. Run `wp-pu
 
 | Who | What |
 | --- | --- |
-| Flux | The namespace, quota, policies, admission and the `stack-manager` account (this repo). |
-| The operator (a human or an agent with a `stack-manager` token) | The two stacks (WordPress, database, volume, routes), resets, plugin pushes, takedown. Never in Git. |
+| Flux | The namespace, platform, both stacks, their routes and Gatus checks. |
+| The operator (a human or an agent with a `stack-manager` token) | Fixture seeding and resets, plugin pushes, takedown. |
 | Whoever holds the Cloudflare token | Edge rules (`scripts/wp-public-edge`), tunnel entries and CNAMEs. The operator's token cannot do this. |
 | Tor | Adding `SECRET_DOMAIN_BRTEST`, the Cloudflare tokens, the go-live and any teardown of the namespace. |
 
 The operator scripts need `kubectl` with the `stack-manager` kubeconfig (above), `jq` and `envsubst`.
+
+## Seed the sites and verify go-live
+
+Before merging the site PR, confirm both zone variables are present in live `cluster-secrets`
+and that the DNS token covers the test zone. If a variable is missing, add it at the source and
+force-sync the cluster ExternalSecret. Confirm the certificate is Ready, both listeners are
+Programmed and the two Cloudflare rules are active. The routes reconcile on merge.
+
+Each site has a WordPress Deployment (PHP 8.3 Apache with automatic core updates and a WP-CLI
+sidecar), a MariaDB StatefulSet, a 5Gi database claim and a 10Gi WordPress claim. Configure
+BackupRidge to write local backups to `/backups`, a separate 5Gi PVC outside the document root.
+There is no object-storage target or VolSync. Gatus probes each site over public HTTPS every five
+minutes as a status-only check.
+
+1. Check that each site's three ExternalSecrets (`<site>-db`, `<site>-db-root`, `<site>-admin`)
+   are Ready. External Secrets Operator generates each password once. No secret-store item
+   creation is needed. Keep the credentials in the cluster.
+2. Wait for WordPress to create `/var/www/html/wp-config.php` on each site's volume. The WP-CLI
+   readiness probe keeps an uninstalled site out of its Service. Seed each site directly with
+   the reset script below. The fixture must have one administrator, the BackupRidge mu-plugin
+   with the test-site notice and noindex, and robots that disallow crawling.
+3. From outside the cluster, verify HTTPS and the fixture notice on both sites, check
+   `/robots.txt` and the noindex directive, then run `scripts/wp-public-edge verify` and check
+   the Cloudflare security events. From each WordPress pod, use `wp core is-installed` in the
+   `wpcli` container and check that the other public hostname and `https://api.wordpress.org/`
+   are reachable.
 
 ## Reset a site from a fixture
 
@@ -160,9 +191,10 @@ Each source is an `https://` URL or a local file. A URL is fetched inside the cl
 egress), so a 5 GB fixture does not pass through the operator's machine; a signed URL is kept in a short-lived
 Secret, not in the Job spec or the log. A local file is streamed into the Job with `kubectl exec`: fine for a plugin
 zip, slow for a large fixture. The steps, in order: take the per-site lock; scale WordPress to 0 and wait for its
-pods to go; start the Job (`kubernetes/templates-wp-public/reset-job.yaml`) that empties the database, wipes
-`wp-content`, restores both, runs `wp search-replace` to the site URL and installs and activates the plugin zip;
-scale WordPress back up and release the lock. Each step logs its elapsed time.
+pods to go, then start the Job (`kubernetes/templates-wp-public/reset-job.yaml`). It empties the
+database, wipes `wp-content`, restores both, runs `wp search-replace` to the site URL, sets the fixture
+administrator password from `<site>-admin` and installs and activates the optional plugin zip. The
+script scales WordPress back up and releases the lock after the Job succeeds.
 
 - It touches only objects named after the site (`<site>-wordpress`, `<site>-db`, `<site>-html`, `<site>-reset`, `<site>-reset-lock`, and one per-run Secret), so
   the other site keeps serving. Running it again is safe: it drops and wipes before it restores, and a second run
@@ -234,26 +266,28 @@ mount a token.
 
 ## Plugin push
 
-Without a reset: copy the build into the running pod, `kubectl -n wp-public cp ./plugin-dir
-<wordpress pod>:/var/www/html/wp-content/plugins/<slug>` (needs `tar` in the image), then activate it with wp-cli
-(`kubectl -n wp-public exec <pod> -- wp plugin activate <slug>`, if the stack has a wp-cli container). When the site
-must start clean, reset with `--plugin ./plugin.zip` instead. Never put a licence key or credential in a fixture or
-a plugin zip.
+Without a reset, CI can use the stack-manager kubeconfig and the `wpcli` container. Set
+`pod` to the running pod for the intended site and `slug` to the plugin directory name.
+
+    kubectl -n wp-public cp ./plugin-dir "$pod:/var/www/html/wp-content/plugins/$slug" -c wpcli
+    kubectl -n wp-public exec "$pod" -c wpcli -- wp --path=/var/www/html plugin activate "$slug"
+
+When the site must start clean, reset with `--plugin ./plugin.zip`. Keep licence keys and
+credentials out of fixtures and plugin builds.
 
 ## Rotate the throwaway credentials
 
-The database password (Secret `<site>-db`) is the only shared secret of a stack, and it is throwaway: rotate it after
-a leak or when the operator changes. The database image reads the Secret only when it initialises an empty data
-directory, so rotating means rebuilding the database: scale WordPress to 0, write the new password into `<site>-db`,
-delete the database pod (its data is an `emptyDir` in the `wp-test` layout; for a volume, delete the data too), wait
-for it to be Ready, then run `scripts/wp-public-reset` and scale up. The reset restores the data, so nothing is lost
-that the fixture holds. The WordPress admin password lives in the database: set it in the fixture, or with `wp user
-update` after the reset, and keep it out of Git. The operator's `stack-manager` token expires after an hour; issue a
-new one per operator and per session.
+The database user, database root and WordPress administrator have separate, per-site, generated
+Secrets. Regenerating a Secret does not change the password stored by MariaDB or WordPress.
+For database rotation, take the site down, regenerate the affected Secret through External Secrets
+Operator and either update the corresponding MariaDB account or rebuild the database from a fixture.
+Restart consumers after changing their environment. For administrator rotation, regenerate
+`<site>-admin` and reseed with the reset script. Keep credentials out of command output.
+The stack-manager token expires after an hour.
 
 ## Tear down
 
-Take one site down: `kubectl -n wp-public scale deploy <site>-wordpress --replicas=0`, remove its route, then its
-stack objects (Deployment, StatefulSet, Services, Secrets, PVCs). The edge rules and DNS entries are removed by whoever
-holds the Cloudflare token. To remove the platform, follow the first section: stacks first, then the namespace and the
-four admission policies and bindings by hand.
+Scale the site down with `scripts/wp-public-reset <site> --down`. For permanent teardown, remove the
+site's Flux Kustomization and route allowlist entry from Git and remove its retained StatefulSet
+database PVC. The zone operator handles the two exact DNS records and Cloudflare rules. To remove
+the platform, follow the first section.
