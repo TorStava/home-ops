@@ -66,6 +66,7 @@ Today these workloads have a policy, in the files named:
 | `actions-runners` | runner pods (default deny; DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners/platform/app/network.yaml` |
 | `actions-runners-docker` | every pod (default deny; runner DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
 | `database` | Dragonfly cluster | NetworkPolicy | `kubernetes/apps/database/dragonfly/cluster/networkpolicy.yaml`, `kubernetes/components/dragonfly/networkpolicy-prometheus.yaml` |
+| `database` | CNPG operator, Barman Cloud plugin, PostgreSQL cluster and pgAdmin | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/database/cnpg/` |
 | `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |
 | `observability` | redfish-exporter | NetworkPolicy | `kubernetes/apps/observability/redfish-exporter/app/networkpolicy.yaml` |
 | `downloads` | Jellyseerr (canary, #1259) | CiliumNetworkPolicy | `kubernetes/apps/downloads/jellyseerr/app/ciliumnetworkpolicy.yaml` (ingress and egress default deny) |
@@ -89,6 +90,35 @@ The remaining workloads are covered by two issues, which are independent of each
 6. **Host traffic is not covered.** Cilium lets host traffic in (the host firewall is off), so the node, `hostNetwork` pods and anyone with `services/proxy` or `pods/portforward` rights bypass these policies. The Loki and fleet-status policies say the same in their header comments.
 
 Pod Security and NetworkPolicy are independent controls. Moving a namespace to enforced `baseline` does not need a policy, and a policy does not need enforcement.
+
+### Database policy rollout checks
+
+Before merging, compare the rendered selectors and ports with the live pod labels,
+Service endpoints and CNPG PodMonitors. Confirm the client inventory, including
+migration jobs, against recent Hubble flows. The SQL rule covers client namespaces
+because migration pods may have different labels from the applications they initialize.
+PostgreSQL permits outbound HTTPS to external addresses for the object store and
+uses Kubernetes authentication and S3 credentials as before.
+
+Before and after Flux reconciles `cnpg`, `cnpg-barman-cloud`, `postgres-cluster` and
+`pgadmin` in `database`, verify the following from the live cluster:
+
+- Both CNPG PodMonitor jobs have healthy targets in Prometheus. The PostgreSQL
+  Cluster reports Ready and its streaming replica is healthy.
+- A server-side dry run against the existing PostgreSQL Cluster succeeds through
+  CNPG admission. Confirm there are no webhook timeouts or plugin RPC errors.
+- A client from each allowed namespace and pgAdmin can run `SELECT 1` through
+  the PostgreSQL Service. Check pgAdmin through the internal gateway, including
+  OAuth, and confirm the Homepage and Gatus checks still pass.
+- A fresh scheduled base backup reaches `completed`, and WAL archival continues
+  advancing. Check the backup and archive timestamps in Prometheus or CNPG status.
+- A regular pod outside the allowed client namespaces cannot connect to PostgreSQL
+  on 5432. From an unrelated pod in an allowed client namespace, verify that
+  instance management on 8000 and the plugin on 9090 remain blocked. Use a bounded
+  connection timeout and confirm the verdict in Hubble.
+
+If a required flow is blocked, revert the policy change and reconcile the affected
+Flux Kustomization so it prunes the policy. Recheck the failing flow before retrying.
 
 ## Consequences
 
