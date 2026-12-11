@@ -5,6 +5,46 @@ evaluation_interval: 1m
 tests:
   - interval: 1m
     input_series:
+      - series: 'scrutiny_device_smart_last_collected_timestamp_seconds{device="stale",host="node"}'
+        values: '1x75'
+      - series: 'scrutiny_device_smart_last_collected_timestamp_seconds{device="missing",host="node"}'
+        values: '0x75'
+      - series: 'scrutiny_device_smart_last_collected_timestamp_seconds{device="recovered",host="node"}'
+        values: '0x67 4080x8'
+      - series: 'scrutiny_device_smart_last_collected_timestamp_seconds{device="fresh",host="node"}'
+        values: '3600x75'
+    alert_rule_test:
+      - eval_time: 64m
+        alertname: ScrutinyDiskSmartReadingStale
+        exp_alerts: []
+      - eval_time: 66m
+        alertname: ScrutinyDiskSmartReadingStale
+        exp_alerts:
+          - exp_labels: {device: stale, host: node, severity: warning}
+            exp_annotations:
+              summary: Disk stale on node has no recent SMART reading
+              description: Check the collector logs and device connectivity in Scrutiny.
+          - exp_labels: {device: missing, host: node, severity: warning}
+            exp_annotations:
+              summary: Disk missing on node has no recent SMART reading
+              description: Check the collector logs and device connectivity in Scrutiny.
+          - exp_labels: {device: recovered, host: node, severity: warning}
+            exp_annotations:
+              summary: Disk recovered on node has no recent SMART reading
+              description: Check the collector logs and device connectivity in Scrutiny.
+      - eval_time: 70m
+        alertname: ScrutinyDiskSmartReadingStale
+        exp_alerts:
+          - exp_labels: {device: stale, host: node, severity: warning}
+            exp_annotations:
+              summary: Disk stale on node has no recent SMART reading
+              description: Check the collector logs and device connectivity in Scrutiny.
+          - exp_labels: {device: missing, host: node, severity: warning}
+            exp_annotations:
+              summary: Disk missing on node has no recent SMART reading
+              description: Check the collector logs and device connectivity in Scrutiny.
+  - interval: 1m
+    input_series:
       - series: 'scrutiny_device_smart_failed{device="failed",host="node"}'
         values: '0 1x10'
       - series: 'scrutiny_device_smart_failed{device="healthy",host="node"}'

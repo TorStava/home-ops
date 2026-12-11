@@ -1,6 +1,7 @@
 """Expose the SMART failure bit and ATA attribute 5 from the Scrutiny API."""
 
 import json
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import urlopen
 from uuid import UUID
@@ -22,14 +23,25 @@ def collect():
         "# TYPE scrutiny_device_smart_failed gauge",
         "# HELP scrutiny_device_reallocated_sectors Raw ATA reallocated-sector count.",
         "# TYPE scrutiny_device_reallocated_sectors gauge",
+        "# HELP scrutiny_device_smart_last_collected_timestamp_seconds Last SMART collection time, or zero if unavailable.",
+        "# TYPE scrutiny_device_smart_last_collected_timestamp_seconds gauge",
     ]
     for device_id, entry in get_data("summary")["summary"].items():
         device = entry["device"]
-        if device["archived"] or not entry.get("smart"):
+        if device["archived"]:
             continue
 
         host = device["host_id"].replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
         labels = f'device="{UUID(device_id)}",host="{host}"'
+        smart = entry.get("smart") or {}
+        date = smart.get("collector_date")
+        timestamp = datetime.fromisoformat(date.replace("Z", "+00:00")) if date else None
+        if timestamp is not None and timestamp.utcoffset() is None:
+            raise ValueError("SMART collection date has no timezone")
+        lines.append(f"scrutiny_device_smart_last_collected_timestamp_seconds{{{labels}}} "
+                     f"{int(timestamp.timestamp()) if timestamp else 0}")
+        if not smart:
+            continue
         # Bit 0 is the manufacturer's SMART failure flag. Bit 1 is Scrutiny's own assessment.
         lines.append(f"scrutiny_device_smart_failed{{{labels}}} {device['device_status'] & 1}")
 

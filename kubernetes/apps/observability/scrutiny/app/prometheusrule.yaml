@@ -7,6 +7,14 @@ spec:
   groups:
     - name: scrutiny
       rules:
+        - alert: ScrutinyDiskSmartReadingStale
+          expr: time() - scrutiny_device_smart_last_collected_timestamp_seconds > 3600
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: 'Disk {{ $labels.device }} on {{ $labels.host }} has no recent SMART reading'
+            description: Check the collector logs and device connectivity in Scrutiny.
         - alert: ScrutinyDiskSmartFailed
           expr: scrutiny_device_smart_failed == 1
           for: 5m
