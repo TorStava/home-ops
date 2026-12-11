@@ -21,6 +21,7 @@ KUBERNETES = "kubernetes"
 IMAGE = "quay.io/prometheus/prometheus:v3.9.1@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702"
 
 RULES = {
+    "trivy-alerts.yaml": f"{APPS}/security/trivy-operator/app/prometheusrule.yaml",
     "flux-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/flux-prometheusrule.yaml",
     "volsync-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/volsync-prometheusrule.yaml",
     "cnpg-backup-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/cnpg-prometheusrule.yaml",
@@ -29,6 +30,7 @@ RULES = {
     "gatus-alerts.yaml": f"{APPS}/observability/gatus/app/prometheusrule.yaml",
     "cert-expiry-alerts.yaml": f"{APPS}/observability/blackbox-exporter/app/prometheusrule.yaml",
     "truenas-alerts.yaml": f"{APPS}/external-services/truenas/app/prometheusrule.yaml",
+    "scrutiny-alerts.yaml": f"{APPS}/observability/scrutiny/app/prometheusrule.yaml",
     "vm-alerts.yaml": f"{APPS}/observability/vm-monitoring/app/prometheusrule.yaml",
 }
 
