@@ -70,6 +70,7 @@ Today these workloads have a policy, in the files named:
 | `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |
 | `observability` | redfish-exporter | NetworkPolicy | `kubernetes/apps/observability/redfish-exporter/app/networkpolicy.yaml` |
 | `downloads` | Jellyseerr (canary, #1259) | CiliumNetworkPolicy | `kubernetes/apps/downloads/jellyseerr/app/ciliumnetworkpolicy.yaml` (ingress and egress default deny) |
+| `downloads` | Unpackerr | CiliumNetworkPolicy | `kubernetes/apps/downloads/unpackerr/app/ciliumnetworkpolicy.yaml` (gateway ingress on TCP 5656, egress to cluster DNS and the five configured Arr apps on TCP 80) |
 | `self-hosted` | fleet-status | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/fleet-status/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Grocy | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/grocy/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Healthchecks | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/healthchecks/app/ciliumnetworkpolicy.yaml` |
