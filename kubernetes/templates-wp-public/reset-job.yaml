@@ -251,7 +251,16 @@ spec:
                   if (!wp_check_password($password, get_user_by("id", $id)->user_pass, $id)) {
                       WP_CLI::error("Could not set the fixture administrator password");
                   }
-                  WP_Session_Tokens::get_instance($id)->destroy_all();
+                  foreach (get_users(["fields" => "ID"]) as $user_id) {
+                      if ((int) $user_id !== $id) {
+                          wp_set_password(wp_generate_password(64), $user_id);
+                      }
+                      WP_Application_Passwords::delete_all_application_passwords($user_id);
+                      if (WP_Application_Passwords::get_user_application_passwords($user_id)) {
+                          WP_CLI::error("Could not revoke fixture application passwords");
+                      }
+                      WP_Session_Tokens::get_instance($user_id)->destroy_all();
+                  }
               '
               if [ -n "$PLUGIN_SRC" ]; then
                 step "installing the plugin zip"

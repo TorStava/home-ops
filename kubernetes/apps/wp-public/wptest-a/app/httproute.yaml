@@ -9,7 +9,7 @@ spec:
       namespace: kube-system
       sectionName: https-wptest-a
   hostnames:
-    - "wptest-a.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
+    - "wptest-a.${SECRET_DOMAIN_BRTEST}"
   rules:
     - backendRefs:
         - name: wptest-a-wordpress

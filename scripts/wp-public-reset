@@ -27,7 +27,7 @@ set -euo pipefail
 
 # Pinned on purpose: no environment variable moves the reset to another namespace or site.
 readonly NS=wp-public
-IMAGE="${WP_PUBLIC_RESET_IMAGE:-wordpress:cli-php8.3}"
+IMAGE="${WP_PUBLIC_RESET_IMAGE:-wordpress:cli-php8.3@sha256:06b0e31efc424ad870f9c536eb9cf9f10073d854ef8fa7f33d3702d340218df8}"
 REPLICAS="${WP_PUBLIC_REPLICAS:-1}"
 TIMEOUT="${WP_PUBLIC_RESET_TIMEOUT:-1800}"
 TEMPLATE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../kubernetes/templates-wp-public" && pwd)/reset-job.yaml"
@@ -83,7 +83,7 @@ if [ "$down" = 0 ]; then
   [ -n "$db" ] && [ -n "$content" ] || die "--db and --content are required"
   [[ "$REPLICAS" =~ ^[0-9]+$ ]] && [ "$REPLICAS" -ge 1 ] || die "WP_PUBLIC_REPLICAS must be a positive number"
   [[ "$TIMEOUT" =~ ^[0-9]+$ ]] && [ "$TIMEOUT" -ge 60 ] || die "WP_PUBLIC_RESET_TIMEOUT must be at least 60 seconds"
-  [[ "$IMAGE" =~ ^(docker\.io/library/)?wordpress:cli[A-Za-z0-9._-]*$ ]] || die "WP_PUBLIC_RESET_IMAGE must be a wordpress:cli image"
+  [[ "$IMAGE" =~ ^(docker\.io/library/)?wordpress:cli[A-Za-z0-9._-]*(@sha256:[a-f0-9]{64})?$ ]] || die "WP_PUBLIC_RESET_IMAGE must be a wordpress:cli image"
   [[ "$from_url" =~ ^(https?://[A-Za-z0-9._:/-]+)?$ ]] || die "--from-url '$from_url' is not a plain URL"
   db_kind="$(kind_of "$db")"
   content_kind="$(kind_of "$content")"

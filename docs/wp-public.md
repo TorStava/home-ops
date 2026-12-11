@@ -163,6 +163,9 @@ BackupRidge to write local backups to `/backups`, a separate 5Gi PVC outside the
 There is no object-storage target or VolSync. Gatus probes each site over public HTTPS every five
 minutes as a status-only check.
 
+Database NetworkPolicies allow WordPress pods and reset Jobs in this namespace to reach either
+database on port 3306. Each database authenticates with its own generated credentials.
+
 1. Check that each site's three ExternalSecrets (`<site>-db`, `<site>-db-root`, `<site>-admin`)
    are Ready. External Secrets Operator generates each password once. No secret-store item
    creation is needed. Keep the credentials in the cluster.
@@ -193,7 +196,8 @@ Secret, not in the Job spec or the log. A local file is streamed into the Job wi
 zip, slow for a large fixture. The steps, in order: take the per-site lock; scale WordPress to 0 and wait for its
 pods to go, then start the Job (`kubernetes/templates-wp-public/reset-job.yaml`). It empties the
 database, wipes `wp-content`, restores both, runs `wp search-replace` to the site URL, sets the fixture
-administrator password from `<site>-admin` and installs and activates the optional plugin zip. The
+administrator password from `<site>-admin`, randomizes every other user's password, revokes all
+users' application passwords and sessions, and installs and activates the optional plugin zip. The
 script scales WordPress back up and releases the lock after the Job succeeds.
 
 - It touches only objects named after the site (`<site>-wordpress`, `<site>-db`, `<site>-html`, `<site>-reset`, `<site>-reset-lock`, and one per-run Secret), so

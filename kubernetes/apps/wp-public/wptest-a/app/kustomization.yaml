@@ -8,7 +8,7 @@ resources:
 configMapGenerator:
   - name: ${APP}-site
     literals:
-      - "host=wptest-a.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
+      - "host=wptest-a.${SECRET_DOMAIN_BRTEST}"
   - name: wptest-a-gatus
     files:
       - config.yaml=gatus.yaml

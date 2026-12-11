@@ -37,7 +37,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: wordpress
-          image: wordpress:6.9-php8.3-apache
+          image: wordpress:7.1-php8.3-apache@sha256:5514072bf6fadd563e98959724880fbc0afb99455a8644e878d373aabf7706d5
           ports:
             - name: http
               containerPort: 80
@@ -88,7 +88,7 @@ spec:
               subPath: wp-public.conf
               readOnly: true
         - name: wpcli
-          image: wordpress:cli-php8.3
+          image: wordpress:cli-php8.3@sha256:06b0e31efc424ad870f9c536eb9cf9f10073d854ef8fa7f33d3702d340218df8
           command: ["tail", "-f", "/dev/null"]
           env: *wordpress-env
           readinessProbe:

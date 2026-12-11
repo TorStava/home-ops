@@ -365,10 +365,20 @@ def test_namespace_site_and_image_are_pinned(tmp_path):
     p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL, "--print-job"],
                    env={"WP_PUBLIC_NAMESPACE": "kube-system", "WP_PUBLIC_SITES": "other wptest-a"})
     assert "namespace: wp-public" in p.stdout
+    assert re.search(r"image: wordpress:cli-php8\.3@sha256:[a-f0-9]{64}\b", p.stdout)
     p, calls = run(tmp_path, ["other", "--db", SECRET_URL, "--content", SECRET_URL], env={"WP_PUBLIC_SITES": "other"})
     assert p.returncode != 0 and calls == []
     p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env={"WP_PUBLIC_RESET_IMAGE": "evil/image:1"})
     assert p.returncode != 0 and calls == []
+
+
+def test_rendered_job_revokes_all_fixture_credentials(tmp_path):
+    p, _ = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL, "--print-job"])
+    assert p.returncode == 0, p.stderr
+    assert 'foreach (get_users(["fields" => "ID"]) as $user_id)' in p.stdout
+    assert 'wp_set_password(wp_generate_password(64), $user_id)' in p.stdout
+    assert 'WP_Application_Passwords::delete_all_application_passwords($user_id)' in p.stdout
+    assert 'WP_Session_Tokens::get_instance($user_id)->destroy_all()' in p.stdout
 
 
 # --- the Job's in-pod guards, run for real from the template -------------------------------------------------

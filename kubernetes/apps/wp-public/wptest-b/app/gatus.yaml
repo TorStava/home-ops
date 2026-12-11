@@ -2,9 +2,9 @@
 endpoints:
   - name: 'wptest-b'
     group: wp-public
-    url: 'https://wptest-b.${SECRET_DOMAIN_BRTEST:-brtest.invalid}/'
+    url: 'https://wptest-b.${SECRET_DOMAIN_BRTEST}/'
     interval: 5m
     client:
-      dns-resolver: tcp:1.1.1.1:53
+      dns-resolver: tcp://1.1.1.1:53
     conditions:
       - '[STATUS] == 200'
