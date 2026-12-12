@@ -5,6 +5,7 @@ kind: Kustomization
 metadata:
   name: &app pihole
   namespace: &namespace network
+# Pi-hole settings are declared in Git. The StatefulSet claims are excluded from backup.
 spec:
   targetNamespace: *namespace
   commonMetadata:

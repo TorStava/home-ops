@@ -114,6 +114,8 @@ metadata:
   name: immich-pet-tagger
   namespace: &namespace self-hosted
 spec:
+  components:
+    - ../../../../components/volsync/sources
   commonMetadata:
     labels:
       app.kubernetes.io/name: immich-pet-tagger
@@ -130,6 +132,14 @@ spec:
   dependsOn:
     - name: immich
       namespace: *namespace
+    - name: volsync
+      namespace: volsync-system
+  postBuild:
+    substitute:
+      APP: immich-pet-tagger
+      VOLSYNC_RECORD_SIZE: 256k
+      VOLSYNC_PUID: "0"
+      VOLSYNC_PGID: "0"
 ---
 # yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
 apiVersion: kustomize.toolkit.fluxcd.io/v1
@@ -137,6 +147,7 @@ kind: Kustomization
 metadata:
   name: &app immich
   namespace: &namespace self-hosted
+# The photo library lives on the NAS and needs NAS-side backup verification. CloudNativePG backs up the database.
 spec:
   commonMetadata:
     labels:
