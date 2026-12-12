@@ -22,12 +22,21 @@ spec:
     remediation:
       retries: 3
   values:
+    defaultPodOptions:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
     controllers:
       *app :
         annotations:
           reloader.stakater.com/auto: "true"
         initContainers:
           init-db:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 19
@@ -37,6 +46,11 @@ spec:
               - secretRef:
                   name: affine-initdb
           migration:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/toeverything/affine
               tag: 0.27.4@sha256:b649f5ce2384ffdf13c23bccf81d759e15973d59d0b0058af65d895a84373099
@@ -55,6 +69,11 @@ spec:
                   name: *app
         containers:
           app:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/toeverything/affine
               tag: 0.27.4@sha256:b649f5ce2384ffdf13c23bccf81d759e15973d59d0b0058af65d895a84373099

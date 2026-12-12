@@ -30,3 +30,20 @@ Deployment pgadmin /spec/template/spec/initContainers/0/securityContext props=fs
 # read-only run first, and dnscrypt-proxy is on the DNS path. Tracked in docs/kubeconform.md.
 Deployment dnscrypt-proxy /spec/template/spec/containers/0/securityContext props=readOnlyRootFileSystem  # readOnlyRootFileSystem typo, not enforced
 StatefulSet pihole /spec/template/spec/containers/0/securityContext props=fsGroup,fsGroupChangePolicy,readOnlyRootFileSystem  # readOnlyRootFileSystem typo and container-level fsGroup
+
+# Self-hosted security context exceptions (inventory notes only, no schema errors suppressed).
+# self-hosted/bambu-studio: the Selkies desktop container keeps its startup capabilities and current seccomp behavior for desktop sandboxing; the storage sidecar is hardened.
+# self-hosted/bentopdf: keep capabilities for the root nginx master's worker setup.
+# self-hosted/calibre: keep the LinuxServer s6 root bootstrap for ownership and user switching.
+# self-hosted/calibre-web-automated: keep capabilities for s6 and its ownership and user setup.
+# self-hosted/collabora: keep the current context for COOL's namespace and chroot jails and the file capabilities used by its helpers.
+# self-hosted/excalidraw: keep capabilities for nginx to initialize and switch to its worker user.
+# self-hosted/firefly-iii: keep the app image's startup privileges. The Alpine crond sidecar keeps capabilities for user switching with privilege escalation disabled.
+# self-hosted/freshrss: keep Apache startup, ownership and cron privileges for FreshRSS and the FiveFilters image; retain mkfd's capabilities until its image and mounts are tested.
+# self-hosted/frigate: s6 needs the added capabilities to set log directory ownership, switch to service users and stop their processes at shutdown.
+# self-hosted/grocy: keep the LinuxServer s6 root bootstrap for ownership and user switching.
+# self-hosted/kavita: keep capabilities until config PVC and NFS library access are verified with the existing startup user.
+# self-hosted/localai: keep capabilities and privilege escalation policy for the AIO image's startup and backend initialization.
+# self-hosted/mermaid: keep capabilities for the root nginx master's worker setup.
+# self-hosted/paperless: keep the app's s6 root startup. The OCR init keeps capabilities for apt to install language data with privilege escalation disabled.
+# self-hosted/wallos: keep the root startup script's ownership, nginx and cron capabilities.

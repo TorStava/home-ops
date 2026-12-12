@@ -21,6 +21,9 @@ spec:
   values:
     defaultPodOptions:
       # app-template v5 defaults this to false; this app uses the k8s API
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       automountServiceAccountToken: true
     controllers:
       homepage:
@@ -30,6 +33,11 @@ spec:
           reloader.stakater.com/auto: 'true'
         containers:
           app:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/gethomepage/homepage
               tag: v2.7.0@sha256:19c5c09184458a41b7b5915e71463a39f36cd33540f41bdbed008791b8182d5f

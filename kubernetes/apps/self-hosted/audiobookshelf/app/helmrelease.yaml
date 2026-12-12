@@ -21,22 +21,33 @@ spec:
     remediation:
       retries: 3
   values:
+    defaultPodOptions:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
     controllers:
       *app :
         annotations:
           reloader.stakater.com/auto: "true"
         containers:
           main:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/advplyr/audiobookshelf
               tag: 2.37.2@sha256:b897c33f05972fb1bf484f7487bc878fa91ec8691335c1db6e2929c3a7658efa
+            env:
+              PORT: &targetPort 8080
             probes:
               liveness: &probes
                 enabled: true
                 custom: true
                 spec:
                   tcpSocket:
-                    port: &port 80
+                    port: *targetPort
                   failureThreshold: 6
                   periodSeconds: 10
               readiness: *probes
@@ -49,7 +60,8 @@ spec:
         controller: *app
         ports:
           http:
-            port: *port
+            port: &port 80
+            targetPort: *targetPort
     route:
       *app :
         hostnames: ["{{ .Release.Name }}.${SECRET_DOMAIN}"]

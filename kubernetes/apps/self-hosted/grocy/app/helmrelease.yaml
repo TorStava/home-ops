@@ -57,6 +57,9 @@ spec:
               limits:
                 memory: 512Mi
     defaultPodOptions:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       automountServiceAccountToken: false
     service:
       app:

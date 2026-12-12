@@ -23,6 +23,11 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           main:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/arabcoders/watchstate
               tag: master@sha256:9999b1b8dffdd34ba1f18a92680f80612f7a9779e98e65c7476e7e30ade1b6b6
@@ -43,6 +48,8 @@ spec:
                 cpu: 10m
     defaultPodOptions:
       securityContext:
+        seccompProfile:
+          type: RuntimeDefault
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000

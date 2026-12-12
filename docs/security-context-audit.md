@@ -91,6 +91,38 @@ Rollback: revert the PR (or the single app's lines) and let Flux reconcile. Remo
 `HTTP_PORT: 80` and the Service `port`/`targetPort` lines. For an immediate stop while the revert is reviewed:
 `flux suspend hr -n <ns> <app>`, then `helm rollback <app> -n <ns>`.
 
+## Self-hosted follow-up (#1610)
+
+The follow-up sets seccomp to `RuntimeDefault` at the pod level where all containers support it.
+It sets `allowPrivilegeEscalation: false` and drops all capabilities on compatible application,
+sidecar, and init containers. The Bambu Studio storage sidecar gets a container-level seccomp
+profile to preserve the desktop sandbox.
+
+Audiobookshelf listens on port 8080 so it can drop all capabilities without relying on the runtime
+to allow unprivileged binds to port 80. All three probes use 8080. The Service forwards port 80
+to 8080, and the route still uses port 80. Firefly III's cron sidecar and Paperless's OCR init
+disable privilege escalation while keeping capabilities for user switching and package installation,
+respectively.
+
+At the time of this follow-up, the manifest inventory lists 52 self-hosted HelmReleases. Among the
+51 releases it classifies as app-template, those missing both pod-level and container-level seccomp
+fall from 39 to 2. Those two are Afterword, which is owned by its product lead, and Collabora,
+which uses namespace and chroot jails. The inventory checks for the presence of a control anywhere
+in a release. Check the rendered pod template for every application and init container. In
+app-template 5.3.0, a controller's pod security context replaces the default security context.
+Gods Eye View and FiveFilters therefore set `RuntimeDefault` directly on their controllers.
+Verify Forgejo's upstream chart against its rendered manifests. The remaining startup exceptions are
+recorded in [the kubeconform allowlist comments](../scripts/kubeconform.allowlist).
+
+Turvis (including the releases in its subtree), Slektly, and Afterword are outside this pass.
+See the original audit snapshot below for the baseline recorded in #1372.
+
+After merge, confirm each changed HelmRelease is Ready, watch its active Deployments roll, and
+check that pods complete init and stay Ready. Restart any active Deployment that has yet to roll
+after reconciliation. Check application behavior as well, especially database init, browser and
+document conversion, and media access. Use the rollback procedure above if a context causes a startup
+failure.
+
 ## Inventory: app-template apps (84)
 
 Notes come from the values (volumes, sidecars, images); `unverified` rows were not run read-only or as another
