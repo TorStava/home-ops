@@ -36,3 +36,4 @@ paths:
 - Each Docker runner needs a shared TUN slot from the generic device plugin. Check other TUN consumers and the ordinary namespace's listener budget when increasing Docker capacity.
 - For Actions `container:` jobs, Docker resolves bind sources inside the daemon sidecar. Seed the shared `externals` volume from the exact runner image before mounting it or checkout loses its bundled Node runtime.
 - To hand live releases to a ResourceSet, preserve object identities and switch old Kustomizations to new empty paths with pruning off and orphan deletion. Leaving empty builds at the old paths risks pruning before the parent updates the child specs.
+- Runner cache: a client reset during streaming can leave Zot’s published OCI index empty (`"manifests": null`). Keep streaming off and verify the requested digest after one cold pull before testing a warm hit.

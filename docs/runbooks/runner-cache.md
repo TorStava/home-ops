@@ -132,7 +132,8 @@ Use the direct Hub registry API host for authenticated Hub pulls once mirroring 
      [.items[].data["config.json"] | select(.) | fromjson] | length == 1 and
      (.[0].extensions.sync | (keys == ["enable","registries"]) and
        (.registries | length == 4) and all(.registries[];
-         .onDemand and (.urls | length == 1) and (.urls[0] | test("^https://[a-zA-Z0-9.-]+$"))))'
+         .onDemand and .stream == false and .syncTimeout == "30m" and
+         (.urls | length == 1) and (.urls[0] | test("^https://[a-zA-Z0-9.-]+$"))))'
    ```
 
 2. **The first image through the service must be MCR Playwright from a Docker
@@ -168,14 +169,17 @@ Use the direct Hub registry API host for authenticated Hub pulls once mirroring 
    esac
    ```
 
-   Streaming can finish at the client before Zot commits the image. Between
-   dispatches, the storage operator checks the OCI index and all referenced
-   blobs on TrueNAS with the same `NAS_PATH` and `PLAYWRIGHT` inputs. Stop on
-   error or timeout. An in-flight transfer cannot count as a cache hit.
+   One cold pull should commit the image even if the client disconnects.
+   NGINX keeps the request open while Zot downloads and commits the image
+   before serving it. Before any retry or warm dispatch, the storage operator
+   checks the published OCI index and all referenced blobs on TrueNAS with
+   the same `NAS_PATH` and `PLAYWRIGHT` inputs. Treat `"manifests": null` in
+   `index.json` as an empty list and keep waiting for the requested digest.
+   Stop on error or timeout.
 
    ```bash
    set -euo pipefail
-   timeout 300s python3 - "$NAS_PATH/runner-cache" "$PLAYWRIGHT" <<'PY'
+   timeout 30m python3 - "$NAS_PATH/runner-cache" "$PLAYWRIGHT" <<'PY'
    from pathlib import Path
    import hashlib, json, re, sys, time
 
@@ -186,8 +190,10 @@ Use the direct Hub registry API host for authenticated Hub pulls once mirroring 
    # Zot also writes a complete layout under .sync before publishing.
    index = root / "public/mcr/playwright/index.json"
    while True:
-       if index.is_file() and any(m["digest"] == digest for m in json.loads(index.read_text())["manifests"]):
-           break
+       if index.is_file():
+           manifests = json.loads(index.read_text())["manifests"] or []
+           if any(m["digest"] == digest for m in manifests):
+               break
        time.sleep(3)
 
    def verify(d):
