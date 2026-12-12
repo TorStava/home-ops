@@ -59,7 +59,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | registry-cache | kube-system | — | — | no | no | — |
 | reloader | kube-system | — | — | no | no | — |
 | snapshot-controller | kube-system | — | — | no | no | — |
-| music-assistant | music-assistant | server | internal | yes | no | volsync-system/volsync |
+| music-assistant | music-assistant | nginx-unprivileged, server | internal | yes | no | volsync-system/volsync |
 | cloudflare-dns | network | — | — | no | no | — |
 | cloudflare-tunnel | network | cloudflared | — | no | no | — |
 | dnscrypt-proxy | network | dnscrypt-proxy | — | no | no | — |

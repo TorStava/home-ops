@@ -62,6 +62,10 @@ spec:
           gethomepage.dev/name: Music Assistant
           gethomepage.dev/icon: music-assistant.svg
           gethomepage.dev/app: music-assistant
+        rules:
+          - backendRefs:
+              - name: music-assistant-proxy
+                port: 8080
 
     persistence:
       data:
