@@ -5,6 +5,7 @@ kind: Kustomization
 metadata:
   name: &app zigbee2mqtt
   namespace: &namespace external-services
+# Zigbee2MQTT state lives with the external service. This Kustomization only manages its proxy and route.
 spec:
   commonMetadata:
     labels:

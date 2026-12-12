@@ -29,13 +29,8 @@ and VolSync coverage, with orphans and shrink candidates flagged. Nothing was de
 
 ## Backup gaps
 
-These two volumes have no VolSync source and no row in [Backups](backups.md):
-
-- `self-hosted/mkfd` (the claim sits in the FreshRSS app folder, `pvc-mkfd.yaml`).
-- `self-hosted/immich-pet-tagger`.
-
-Whether either needs a backup is for Tor to decide; the follow-up issue asks. `backups.md` also says 48 apps use
-the VolSync component; the cluster has 106 ReplicationSource objects, two per app, so 53 apps.
+At inventory time, `self-hosted/mkfd` and `self-hosted/immich-pet-tagger` had no source.
+See [Backups](backups.md) for their current GitOps coverage.
 
 ## Shrink candidates (follow-up issue needs Tor's go)
 

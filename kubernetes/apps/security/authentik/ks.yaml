@@ -5,6 +5,7 @@ kind: Kustomization
 metadata:
   name: &app authentik
   namespace: &namespace security
+# Authentik uses CloudNativePG with Barman Cloud backups. Blueprints are stored in Git.
 spec:
   commonMetadata:
     labels:

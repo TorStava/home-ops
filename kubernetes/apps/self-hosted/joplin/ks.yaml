@@ -5,6 +5,7 @@ kind: Kustomization
 metadata:
   name: &app joplin
   namespace: &namespace self-hosted
+# Joplin stores notes and attachments in CloudNativePG, backed up by Barman Cloud.
 spec:
   commonMetadata:
     labels:
