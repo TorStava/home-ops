@@ -10,6 +10,7 @@ if (( $# > 1 )) || [[ $mode != matrix && $mode != hub ]]; then
   echo "Usage: bash $0 [matrix|hub]" >&2
   exit 2
 fi
+[[ ${RUNNERS_MCR_DOMAIN:?} =~ ^[a-z0-9][a-z0-9.-]+$ ]] || exit 2
 if [[ $mode == matrix ]]; then
   hosts=("${RUNNERS_MCR_DOMAIN:?}" "${RUNNERS_GHCR_DOMAIN:?}" "${RUNNERS_QUAY_DOMAIN:?}")
   refs=("${MCR_IMAGE:?}" "${GHCR_IMAGE:?}" "${QUAY_IMAGE:?}")
@@ -39,15 +40,20 @@ trap 'exit 1' INT TERM HUP
 
 start_probe() {
   pod=$(yq -o=json '.spec.values.template' "$src" |
-    jq --arg image "$image" --arg setup "${1:-}" --arg store "${2:-}" '
+    jq --arg image "$image" --arg setup "${1:-}" --arg store "${2:-}" --arg mcr "$RUNNERS_MCR_DOMAIN" '
       .apiVersion="v1" | .kind="Pod" | .metadata.generateName="daemon-probe-" |
       .spec |= (del(.initContainers) | .restartPolicy="Never" | .activeDeadlineSeconds=600 |
         .containers |= map(select(.name=="dind") |
           .image=$image | .resources.limits.cpu="1" | .resources.limits.memory="1Gi" |
-          if $store == "" then . else
-            .args[0] |= ("set -e\n" + $setup + "\n" + .
-              | sub("dockerd --group"; "dockerd --feature containerd-snapshotter=" + $store + " --group"))
-          end))' |
+          .args[0] |= (
+            if $store == "" then split("${RUNNERS_MCR_DOMAIN}") | join($mcr)
+            else
+              # Remove the production mirror so it cannot mask a negative case.
+              sub("mcr_dir=.*?\\nTOML\\n"; ""; "m") |
+              if contains("hosts.toml") then error("unexpected production mirror") else . end |
+              sub("containerd-snapshotter=true"; "containerd-snapshotter=" + $store) |
+              "set -e\n" + $setup + "\n" + .
+            end)))' |
     runner create -f - -o name)
   runner wait --for=condition=Ready "$pod" --timeout=90s
   for _ in {1..30}; do

@@ -1,6 +1,9 @@
 """Check runner identities and versions in the inputs Kustomize passes to Flux."""
 
+import json
+import shlex
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -55,6 +58,31 @@ def test_docker_job_mounts(docker_values):
     init, = pod["initContainers"]
     assert init["image"] == runner["image"]
     assert init["volumeMounts"][0]["name"] == externals["name"]
+
+
+def test_rootless_mirrors(docker_values, tmp_path):
+    containers = docker_values["template"]["spec"]["containers"]
+    command = next(c["args"][0] for c in containers if c["name"] == "dind")
+    # Run only the unprivileged setup, with a stand-in for the daemon.
+    setup = shlex.split(command.split("exec su rootless", 1)[1])[-1]
+    origin = "registry.example.com"
+    entrypoint = tmp_path / "dockerd-entrypoint.sh"
+    entrypoint.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    entrypoint.chmod(0o755)
+    args = subprocess.check_output(
+        ["sh", "-ec", setup.replace("${RUNNERS_MCR_DOMAIN}", origin)],
+        env={"HOME": str(tmp_path), "PATH": f"{tmp_path}:/usr/bin:/bin"}, text=True,
+    )
+    assert "containerd-snapshotter=true" in args.splitlines()
+    config = tmp_path / ".config/docker"
+    assert list((config / "certs.d").iterdir()) == [config / "certs.d" / origin]
+    cache = "http://runner-cache.runner-cache.svc.cluster.local"
+    hosts = config / "certs.d" / origin / "hosts.toml"
+    assert tomllib.loads(hosts.read_text()) == {
+        "server": f"https://{origin}",
+        "host": {f"{cache}:5001/v2/mcr": {"capabilities": ["pull", "resolve"], "override_path": True}},
+    }
+    assert json.loads((config / "daemon.json").read_text())["registry-mirrors"] == [f"{cache}:5000"]
 
 
 def test_docker_memory_headroom(slots, docker_values):

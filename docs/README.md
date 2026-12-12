@@ -12,7 +12,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [App inventory](apps.md): generated app, route, backup, monitoring and dependency overview.
 
 - [Self-hosted Actions runners](actions-runners.md): ARC controller, runner scale sets, limits, egress and how to add a repository.
-- [Runner image cache](runbooks/runner-cache.md) covers NFS setup, public pulls, isolation, the Hub mirror and the [manual daemon probe](runbooks/runner-cache-probe.sh).
+- [Runner image cache](runbooks/runner-cache.md) covers NFS setup, public pulls, isolation, the Hub and MCR mirrors and the [manual daemon probe](runbooks/runner-cache-probe.sh).
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
