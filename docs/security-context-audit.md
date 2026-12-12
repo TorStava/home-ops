@@ -91,6 +91,73 @@ Rollback: revert the PR (or the single app's lines) and let Flux reconcile. Remo
 `HTTP_PORT: 80` and the Service `port`/`targetPort` lines. For an immediate stop while the revert is reviewed:
 `flux suspend hr -n <ns> <app>`, then `helm rollback <app> -n <ns>`.
 
+## Self-hosted follow-up (#1610)
+
+This pass adds pod-level `RuntimeDefault` to 17 of the 52 releases. It leaves users, groups,
+root filesystem modes, mounts, ports and startup commands unchanged. All 32 containers, including
+12 init containers, disable privilege escalation. All except the two nginx masters drop every
+capability. These are manifest checks. A successful render cannot establish that a process starts
+or that it can read existing data.
+
+The [inventory](../scripts/securitycontext-inventory.py) recognizes controller values in 51 releases.
+The number without explicit seccomp falls from 39 to 22. The number missing either seccomp or a
+drop of `ALL` falls from 40 to 25. The inventory counts a control anywhere in a release.
+The [regression test](../scripts/tests/test_self_hosted_contexts.py) checks each controller and
+each regular and init container in the changed releases. A controller's pod security context
+replaces the default in app-template 5.3.0.
+
+### Release decisions
+
+The database init image starts as a non-root user and runs PostgreSQL client commands over the
+network. Creating a database or extension requires database privileges only. For skipped releases,
+verify the listed behavior with the deployed image and representative mounts before trying again.
+
+| Release or group | Status | Change or reason |
+| --- | --- | --- |
+| BentoPDF, Mermaid | Changed | Add seccomp only. Keep nginx worker setup capabilities and writable roots. |
+| BookOrbit | Changed | Add seccomp and restrict both database init steps. Extension setup invokes the SQL client directly. |
+| Docmost, Homebox, Joplin, Tandoor, Umami, Vikunja | Changed | Add seccomp and restrict database init. The apps and Tandoor migration already run without capabilities or privilege escalation. |
+| draw.io | Changed | Add seccomp and drop all capabilities. Tomcat runs as a non-root user on 8080 and keeps writable startup configuration. |
+| Gods Eye View, ntfy, Ollama | Changed | Add seccomp only. The existing controls cover all containers, including the build and gateway. |
+| Karakeep | Changed | Add seccomp to all three controllers. Restrict the app and Meilisearch under their existing non-root user. Chrome already drops all capabilities and starts without its sandbox. Disable escalation there too. |
+| n8n, Outline | Changed | Add seccomp and restrict the apps and database init. Both apps already run as non-root on high ports. |
+| Watchstate | Changed | Add all three controls. The rootless process keeps the existing data group and listener on 8080. |
+| Actual, AFFiNE | Skipped | Verify data ownership on startup and AFFiNE migration access to both volume subpaths before dropping capabilities. |
+| Audiobookshelf | Skipped | The listener uses port 80. Test an unprivileged port with the probes, Service and existing library mounts together. |
+| Bambu Studio | Skipped | Verify storage sidecar access to shared desktop files. Its container-level group settings cannot establish volume ownership. |
+| Calibre, Calibre-Web Automated, Grocy | Skipped | Exercise the s6 bootstrap, ownership changes and user switching under the runtime profile. Include the desktop session for Calibre. |
+| Excalidraw | Skipped | Verify the image entrypoint and worker startup on port 80 with privilege escalation disabled. |
+| Firefly III | Skipped | Verify crontab installation and job execution with privilege escalation disabled. |
+| Forgejo | Skipped | The chart applies container settings to directory and configuration init steps too. Verify setup on an existing data volume before a Recreate rollout. |
+| FreshRSS | Skipped | Verify Apache startup, feed extraction and the mkfd entrypoint across the three controllers. |
+| Homepage | Skipped | Verify startup writes with the mounted configuration files before dropping ownership capabilities. |
+| Immich, Immich Pet Tagger | Skipped | Verify library access and model cache writes for the server, machine learning and tagging processes. |
+| Jellyfin, Kavita, Komga | Skipped | Verify existing config volume and network library permissions, including Jellyfin device access. |
+| Linkwarden | Skipped | Verify browser launch and archive writes without capabilities. |
+| LocalAI | Skipped | Exercise backend initialization and model loading under the runtime profile. |
+| Paperless | Skipped | Verify OCR package installation and document conversion with the proposed restrictions. |
+| Penpot | Skipped | The frontend uses high ports. Backend asset writes and exporter browser startup still need testing. |
+| Six product-managed releases | Skipped | Outside this pass, including the related storage, identity and backup releases. |
+| Browserless, changedetection.io, Fleet Status, Healthchecks, IT Tools | Left alone | Already declare all three controls. |
+| Collabora | Left alone | Its namespace and chroot jails use privileged helpers. |
+| Frigate, Wallos | Left alone | Retain the existing startup capabilities for ownership changes and service supervision. |
+
+### Rollout
+
+After Flux reconciles the revision, check `flux get hr -n self-hosted`. Reconcile any pending
+changed release with `flux reconcile hr -n self-hosted <release>`. Confirm that the new pod
+template reached every active Deployment, including all three Karakeep Deployments. Restart an
+active Deployment only if it still needs to roll after reconciliation. Wait with
+`kubectl -n self-hosted rollout status deployment/<name> --timeout=5m`. Leave scaled-down
+workloads stopped and check them at their next start.
+
+Check init completion, readiness, restarts and permission errors. Exercise database migrations,
+the build and gateway, browser capture and search, and writes to existing storage. Test HTTP
+responses even when a pod is Ready. If startup or a functional check regresses, revert the
+affected release's context changes and follow the rollback procedure above.
+
+The tables below preserve the original audit snapshot from #1372.
+
 ## Inventory: app-template apps (84)
 
 Notes come from the values (volumes, sidecars, images); `unverified` rows were not run read-only or as another

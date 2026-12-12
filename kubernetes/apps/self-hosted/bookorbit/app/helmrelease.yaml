@@ -23,6 +23,11 @@ spec:
           reloader.stakater.com/auto: "true"
         initContainers:
           init-db:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 19
@@ -36,6 +41,11 @@ spec:
           # pgvector is not a trusted extension, so the app's own migration
           # (running as the bookorbit role) can't create it. Do it as superuser.
           init-extensions:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             dependsOn: init-db
             image:
               repository: ghcr.io/home-operations/postgres-init
@@ -99,6 +109,8 @@ spec:
               capabilities: { drop: ["ALL"] }
     defaultPodOptions:
       securityContext:
+        seccompProfile:
+          type: RuntimeDefault
         runAsNonRoot: true
         runAsUser: 568
         runAsGroup: 568

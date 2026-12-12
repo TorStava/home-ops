@@ -20,6 +20,8 @@ spec:
   values:
     defaultPodOptions:
       securityContext:
+        seccompProfile:
+          type: RuntimeDefault
         fsGroup: 1000
         fsGroupChangePolicy: "OnRootMismatch"
         runAsGroup: 1000
@@ -31,6 +33,11 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           *app :
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/karakeep-app/karakeep
               tag: 0.34.1@sha256:69ae5315c618b7c14c1af3e34c6e211acdb231793af424ecd1cab0b70691d987
@@ -69,6 +76,7 @@ spec:
               - --disable-blink-features=AutomationControlled
               - --window-size=1440,900
             securityContext:
+              allowPrivilegeEscalation: false
               capabilities:
                 drop:
                   - ALL
@@ -77,6 +85,11 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           app:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: docker.io/getmeili/meilisearch
               tag: v1.60.0@sha256:baad19324a589607f2d3782923ebbfecc20c1fd57e09a2491234256d35f269c3
