@@ -25,8 +25,6 @@ Only raise a maximum when host load is GREEN. Quotas can reduce concurrency belo
 | `kubernetes/apps/actions-runners/platform/` | PriorityClass `runners-low`, ResourceQuota, LimitRange, network policies, the ExternalSecret `gha-runner-app` |
 | `kubernetes/apps/actions-runners/controller/` | the ARC controller HelmRelease |
 | `kubernetes/apps/actions-runners/scale-sets/` | ResourceSet for ordinary sets, optional Docker sets and the organization set |
-| `kubernetes/apps/actions-runners/repo-1/` | temporary ownership handoff for slot 1 |
-| `kubernetes/apps/actions-runners/repo-2/` | temporary ownership handoff for slot 2 |
 | `kubernetes/apps/actions-runners-docker/` | Docker platform, two separate App credentials and the slot 2 Docker set |
 
 ## Add a repository
@@ -88,25 +86,15 @@ it to zero drains new work on both labels. Leave slots 1 and 2 unchanged.
 The [separate Docker release](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
 uses slot 2's URL and keeps the label `k3s-runner-docker`.
 
-## Handing off slots 1 and 2
+## Ownership of slots 1 and 2
 
-The ResourceSet renders these two OCIRepositories and HelmReleases in `actions-runners`
-with their original names, chart references, inline URL variables, Helm storage and
-values. Keep the original release identities, including the unsuffixed slot 1 name.
-
-The old Flux Kustomizations switch to separate empty paths with `prune: false` and
-`deletionPolicy: Orphan`. Their previous paths disappear so an old revision with pruning
-enabled cannot build an empty directory and uninstall live releases. If a child observes
-the new source before the parent updates its path, it may briefly report a missing path.
-Let the parent reconcile. Never delete a HelmRelease to resolve this.
-
-Before rollout, record release UIDs and running job counts privately. After reconciliation,
-verify both old Kustomizations are Ready on the new revision with empty inventories,
-both releases retain their UIDs and have the ResourceSet ownership labels, and existing
-jobs finish normally. Only then remove the two handoff Kustomizations and their dependencies
-in a follow-up. To roll back, first suspend ResourceSet reconciliation and arrange an
-orphaning handoff back to the original manifests. Removing inputs from an active
-ResourceSet can uninstall releases.
+The `actions-runner-sets` ResourceSet in `flux-system` owns both OCIRepositories
+and HelmReleases in `actions-runners`. Keep the original release names
+(`k3s-runner` and `k3s-runner-2`), chart references, inline URL variables and
+Helm storage namespace. Removing or disabling an input can uninstall its release.
+Before transferring ownership again, suspend ResourceSet reconciliation and
+arrange for the current owner to orphan the objects. Verify that the new owner
+adopted them with unchanged UIDs before retiring the old owner.
 
 ## Limits and isolation
 
@@ -262,7 +250,6 @@ images from the existing Docker manifests into each input. Renovate tracks those
 The local reference resources are excluded from the output. CI checks the generated chart tag
 against the controller and the runner image against the Docker source. Renovate groups both
 ARC charts in one PR. Keep them together because a minor mismatch can delete live sets.
-Keep the Docker version sources in place when removing the old handoff paths.
 
 ```sh
 app=kubernetes/apps/actions-runners/scale-sets/app

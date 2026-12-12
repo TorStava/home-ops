@@ -3,7 +3,7 @@ kind: Kustomization
 resources:
   - ./resourceset.yaml
   # Use the chart and images Renovate already tracks. Only the ResourceSet
-  # leaves this build. Keep these version sources during the later migration.
+  # leaves this build.
   # Read files directly. Flux Local can rewrite the sibling kustomization.yaml
   # concurrently while building the Docker release.
   - ../../../actions-runners-docker/runner/app/ocirepository.yaml

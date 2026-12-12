@@ -1,8 +1,8 @@
 # Flux Kustomization reconciliation audit
 
-Static inventory of all 147 Flux Kustomizations across 123 files under `kubernetes/apps`, including `self-hosted/turvis/ks-storage-mail.yaml`. All 147 set a timeout. Of the 74 that omit `wait`, 13 have explicit health checks. Four use `wait: true` and check all reconciled resources. Two set `wait: false` with explicit health checks. The other 128 have no workload health gate. The parent `cluster-apps` sets each child's reconcile interval to 10m and retry interval to 1m.
+This audit covers the inventory from #1540 with the runner entries updated after #1627. It includes 148 Flux Kustomizations across 124 files under `kubernetes/apps`, including `self-hosted/turvis/ks-storage-mail.yaml`. All 148 set a timeout. Of the 74 that omit `wait`, 13 have explicit health checks. Four use `wait: true` and check all reconciled resources. Two set `wait: false` with explicit health checks. The other 129 have no workload health gate. The parent `cluster-apps` sets each child's reconcile interval to 10m and retry interval to 1m.
 
-All 200 declared dependency references resolve to Kustomizations in the inventory, and the declared graph is acyclic. The readiness each edge provides depends on what the provider checks before it reports Ready.
+All 203 declared dependency references resolve to Kustomizations in the inventory, and the declared graph is acyclic. The readiness each edge provides depends on what the provider checks before it reports Ready.
 
 ## Changes for #1373
 
@@ -36,8 +36,9 @@ Each row gives the explicit timeout, wait setting, health-check presence, and de
 | --- | --- | --- | --- | --- | --- |
 | `kubernetes/apps/actions-runners/controller/ks.yaml` | `actions-runners-controller` | 5m | false | — | flux-system/actions-runners-platform |
 | `kubernetes/apps/actions-runners/platform/ks.yaml` | `actions-runners-platform` | 5m | false | — | external-secrets/bitwarden |
-| `kubernetes/apps/actions-runners/repo-1/ks.yaml` | `actions-runners-repo-1` | 5m | false | — | flux-system/actions-runners-platform, flux-system/actions-runners-controller |
-| `kubernetes/apps/actions-runners/repo-2/ks.yaml` | `actions-runners-repo-2` | 5m | false | — | flux-system/actions-runners-platform, flux-system/actions-runners-controller |
+| `kubernetes/apps/actions-runners/scale-sets/ks.yaml` | `actions-runners-scale-sets` | 5m | false | — | flux-system/actions-runners-platform, flux-system/actions-runners-docker-platform, flux-system/actions-runners-controller, flux-system/flux-operator |
+| `kubernetes/apps/actions-runners-docker/platform/ks.yaml` | `actions-runners-docker-platform` | 5m | false | — | external-secrets/bitwarden |
+| `kubernetes/apps/actions-runners-docker/runner/ks.yaml` | `actions-runners-docker` | 5m | false | — | flux-system/actions-runners-docker-platform, flux-system/actions-runners-controller |
 | `kubernetes/apps/builders/platform/ks.yaml` | `builders` | 5m | unset | — | — |
 | `kubernetes/apps/cert-manager/cert-manager/ks.yaml` | `cert-manager` | 5m | unset | yes | — |
 | `kubernetes/apps/database/cnpg/ks.yaml` | `cnpg-barman-cloud-crds` | 2m | unset | yes | — |
