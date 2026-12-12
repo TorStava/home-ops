@@ -24,6 +24,7 @@ spec:
   values:
     defaultPodOptions:
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         supplementalGroups: [568]
     controllers:
       tubearchivist:
@@ -62,9 +63,8 @@ spec:
                     - -c
                     - echo 'ta:x:568:root' >> /etc/group
             securityContext:
-              capabilities:
-                add:
-                  - CHOWN
+              allowPrivilegeEscalation: false
+              capabilities: { drop: [ALL] }
     service:
       app:
         controller: tubearchivist
