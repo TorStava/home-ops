@@ -9,7 +9,7 @@ spec:
     requests.cpu: "48"
     requests.memory: 200Gi
     limits.cpu: "96"
-    limits.memory: 240Gi
+    limits.memory: 288Gi
     pods: "200"
 ---
 apiVersion: v1
