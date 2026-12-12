@@ -28,6 +28,11 @@ spec:
           reloader.stakater.com/auto: 'true'
         initContainers:
           init-db:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 19
@@ -38,6 +43,8 @@ spec:
                   name: penpot-initdb
         containers:
           frontend:
+            securityContext:
+              allowPrivilegeEscalation: false
             dependsOn:
               - backend
               - exporter
@@ -52,6 +59,11 @@ spec:
               - secretRef:
                   name: *app
           backend:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: penpotapp/backend
               tag: 2.19.5@sha256:6bb018a295812ed1a7f0b996079187a72c314feeab1aa7ea65b5b0dc35aad341
@@ -74,6 +86,11 @@ spec:
               - secretRef:
                   name: *app
           exporter:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: penpotapp/exporter
               tag: 2.19.5@sha256:30eb19b6d86daa9f36fbfcbf3284835ae9da9cbe03ca2eab472bd1b8a6054e95
@@ -90,6 +107,8 @@ spec:
     defaultPodOptions:
       securityContext:
         # The backend runs as uid/gid 1001; the zfs volume mounts root:root 0755.
+        seccompProfile:
+          type: RuntimeDefault
         fsGroup: 1001
         fsGroupChangePolicy: OnRootMismatch
     service:
