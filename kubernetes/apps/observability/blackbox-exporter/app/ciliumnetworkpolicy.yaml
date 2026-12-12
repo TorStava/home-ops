@@ -1,0 +1,22 @@
+---
+# Prometheus calls the probe endpoint on TCP 9115. Egress stays open for DNS
+# and the configured HTTPS and NAS TCP probes.
+# Cilium allows local host traffic, including hostNetwork pods and access via
+# services/proxy or pods/portforward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: blackbox-exporter
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: blackbox-exporter
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: prometheus
+            operator.prometheus.io/name: kube-prometheus-stack
+      toPorts:
+        - ports:
+            - port: "9115"
+              protocol: TCP

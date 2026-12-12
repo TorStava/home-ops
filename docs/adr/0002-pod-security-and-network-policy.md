@@ -69,6 +69,8 @@ Today these workloads have a policy, in the files named:
 | `database` | CNPG operator, Barman Cloud plugin, PostgreSQL cluster and pgAdmin | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/database/cnpg/` |
 | `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |
 | `observability` | redfish-exporter | NetworkPolicy | `kubernetes/apps/observability/redfish-exporter/app/networkpolicy.yaml` |
+| `observability` | Alloy, blackbox-exporter, Gatus, Grafana, KEDA, Prometheus, Alertmanager, Prometheus Operator and kube-state-metrics | CiliumNetworkPolicy | `kubernetes/apps/observability/<app>/app/ciliumnetworkpolicy.yaml` |
+| `observability` | Goldilocks controller, dashboard and VPA recommender | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/observability/goldilocks/` |
 | `downloads` | Jellyseerr (canary, #1259) | CiliumNetworkPolicy | `kubernetes/apps/downloads/jellyseerr/app/ciliumnetworkpolicy.yaml` (ingress and egress default deny) |
 | `downloads` | Unpackerr | CiliumNetworkPolicy | `kubernetes/apps/downloads/unpackerr/app/ciliumnetworkpolicy.yaml` (gateway ingress on TCP 5656, egress to cluster DNS and the five configured Arr apps on TCP 80) |
 | `downloads` | Recyclarr | CiliumNetworkPolicy | `kubernetes/apps/downloads/recyclarr/app/ciliumnetworkpolicy.yaml` (Prometheus metrics ingress, egress to cluster DNS, four Arr APIs and the built-in TRaSH Guides provider) |
@@ -84,7 +86,7 @@ Today these workloads have a policy, in the files named:
 | `scrutiny-collector` | Scrutiny collector | NetworkPolicy | `kubernetes/apps/scrutiny-collector/scrutiny-collector/app/networkpolicy.yaml` |
 | `music-assistant` | Music Assistant | CiliumNetworkPolicy | `kubernetes/apps/music-assistant/music-assistant/app/ciliumnetworkpolicy.yaml` (default deny off in both directions) |
 
-The remaining workloads are covered by two issues, which are independent of each other and set no order between the two namespaces: #1259 (`downloads`) and #1260 (`database` and `observability`). The rules they share:
+Issues #1259 (`downloads`) and #1260 (`database` and `observability`) track independent rollouts. The rules they share:
 
 1. **One unit per PR.** One app per PR in `downloads`, one namespace per PR for #1260.
 2. **Never isolate a pod before its full allow set exists.** List the flows in a header comment (the existing policies do), render the Services to verify target ports, and check the app's own config for what it calls.
@@ -123,6 +125,43 @@ Before and after Flux reconciles `cnpg`, `cnpg-barman-cloud`, `postgres-cluster`
 
 If a required flow is blocked, revert the policy change and reconcile the affected
 Flux Kustomization so it prunes the policy. Recheck the failing flow before retrying.
+
+### Observability policy rollout checks
+
+The new policies isolate ingress for the remaining long-running workloads. Egress
+stays open for Kubernetes discovery, scrapes across namespaces, external probes,
+log delivery, OAuth, scaler backends and notification receivers. VM monitoring
+defines scrape configuration and alert rules without running a pod.
+
+Before merging, compare the policy selectors and ports with the live pods and
+EndpointSlices. In Hubble, check the source identity of Talos log delivery through
+the Alloy LoadBalancer and the paths from Gateway Envoy, Homepage and the API
+server. Save a baseline of Prometheus target health and probe results.
+
+Before and after Flux reconciles `alloy`, `blackbox-exporter`, `gatus`,
+`goldilocks`, `grafana`, `keda` and `kube-prometheus-stack`, check the following:
+
+- Prometheus still shows healthy Alloy, Gatus, Grafana, kube-state-metrics, Prometheus
+  Operator, Prometheus and Alertmanager targets, including both config reloaders.
+  Check the blackbox gateway and NAS probe results and compare all target health
+  with the baseline, including the database PodMonitors.
+- Fresh Talos machine logs arrive in Loki through Alloy. Query recent logs in
+  Grafana to verify the complete path.
+- Prometheus, Alertmanager, Grafana, Gatus and Goldilocks answer through their
+  configured routes. Complete a Grafana OAuth login, query its datasources, and
+  confirm the Homepage Prometheus and Gatus widgets load.
+- Confirm Prometheus and Loki can deliver alerts to Alertmanager and a notification
+  reaches the configured receiver. Confirm Goldilocks still shows VPA recommendations.
+- Run server-side dry runs of an existing PrometheusRule and ScaledObject to
+  verify admission. Read the external metrics API and confirm a Prometheus-backed
+  ScaledObject continues to report a metric and scale as expected.
+- From an unrelated regular pod, use bounded connection timeouts to verify that
+  direct access to the Alloy log receiver, blackbox exporter and Prometheus API
+  is blocked. Check the verdicts in Hubble and use ordinary pod traffic for this
+  test, since host traffic follows the path described above.
+
+If a required flow is blocked, revert the policy change and reconcile the
+affected Flux Kustomization to prune the policy. Recheck the failing flow.
 
 ## Consequences
 

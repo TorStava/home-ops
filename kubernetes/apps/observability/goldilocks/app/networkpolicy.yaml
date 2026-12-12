@@ -1,0 +1,16 @@
+---
+# The Goldilocks controller has no inbound clients. Egress stays open for the Kubernetes API.
+# Cilium allows local host traffic, including hostNetwork pods and access via
+# services/proxy or pods/portforward.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: goldilocks-controller
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: goldilocks
+      app.kubernetes.io/controller: controller
+  policyTypes:
+    - Ingress
+  ingress: []

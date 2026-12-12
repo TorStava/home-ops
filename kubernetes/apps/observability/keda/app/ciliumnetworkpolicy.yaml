@@ -1,0 +1,61 @@
+---
+# The KEDA metrics API server calls the operator over gRPC on TCP 9666.
+# Egress stays open for the Kubernetes API and scaler backends.
+# Cilium allows local host traffic, including hostNetwork pods and access via
+# services/proxy or pods/portforward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: keda-operator
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: keda-operator
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: keda-operator-metrics-apiserver
+      toPorts:
+        - ports:
+            - port: "9666"
+              protocol: TCP
+---
+# The Kubernetes API server calls the aggregated external metrics API on TCP 6443.
+# Egress stays open for the Kubernetes API and the KEDA operator.
+# Cilium allows local host traffic, including hostNetwork pods and access via
+# services/proxy or pods/portforward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: keda-metrics-apiserver
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: keda-operator-metrics-apiserver
+  ingress:
+    - fromEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+---
+# The Kubernetes API server calls admission webhooks on TCP 9443.
+# Egress stays open for Kubernetes API lookups.
+# Cilium allows local host traffic, including hostNetwork pods and access via
+# services/proxy or pods/portforward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: keda-admission-webhooks
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: keda-admission-webhooks
+  ingress:
+    - fromEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "9443"
+              protocol: TCP
