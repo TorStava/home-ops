@@ -78,6 +78,8 @@ spec:
                 cpu: 500m
                 memory: 256Mi
           cronjob:
+            securityContext:
+              allowPrivilegeEscalation: false
             image:
               repository: public.ecr.aws/docker/library/alpine
               tag: 3.24.3

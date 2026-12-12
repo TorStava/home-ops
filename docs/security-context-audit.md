@@ -98,6 +98,12 @@ It sets `allowPrivilegeEscalation: false` and drops all capabilities on compatib
 sidecar, and init containers. The Bambu Studio storage sidecar gets a container-level seccomp
 profile to preserve the desktop sandbox.
 
+Audiobookshelf listens on port 8080 so it can drop all capabilities without relying on the runtime
+to allow unprivileged binds to port 80. All three probes use 8080. The Service forwards port 80
+to 8080, and the route still uses port 80. Firefly III's cron sidecar and Paperless's OCR init
+disable privilege escalation while keeping capabilities for user switching and package installation,
+respectively.
+
 At the time of this follow-up, the manifest inventory lists 52 self-hosted HelmReleases. Among the
 51 releases it classifies as app-template, those missing both pod-level and container-level seccomp
 fall from 39 to 2. Those two are Afterword, which is owned by its product lead, and Collabora,

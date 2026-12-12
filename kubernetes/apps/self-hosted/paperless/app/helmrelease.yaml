@@ -45,6 +45,8 @@ spec:
               - secretRef:
                   name: paperless-initdb
           init-tessdata:
+            securityContext:
+              allowPrivilegeEscalation: false
             # Bake the Norwegian OCR data in before the app starts. Letting the
             # app install it (PAPERLESS_OCR_LANGUAGES) races its own startup
             # checks and crash-loops the pod.
