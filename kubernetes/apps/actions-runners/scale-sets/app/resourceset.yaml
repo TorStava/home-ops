@@ -13,8 +13,7 @@ spec:
     - { id: 3 }
     - { id: 4 }
     - { id: 5 }
-    - { id: 6 }
-    - { id: 7 }
+    # Slots 6 and 7 duplicate the first two URLs. Keep their original labels.
     - { id: 8 }
     - { id: 9 }
     - { id: 10 }

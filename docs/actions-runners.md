@@ -8,8 +8,12 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | --- | --- |
 | `k3s-runner` and `k3s-runner-2` (slots 1 and 2) | 4 each |
 | `k3s-runner-docker` (slot 2, independently managed) | 2 |
-| `k3s-runner-<id>` (slots 3–17) | 2 each by default |
+| `k3s-runner-<id>` (slots 3–5 and 8–17) | 2 each by default |
 | Organization slug in lowercase (Docker only) | 2 |
+
+Slots 6 and 7 are deliberately unused. Their URL keys duplicate slots 1 and 2
+respectively. Keep both marked entries and CI placeholders, and use the original
+workflow labels for those repositories.
 
 Only raise a maximum when host load is GREEN. Quotas can reduce concurrency below these maxima.
 
@@ -61,7 +65,7 @@ the operator prunes objects that disappear from its output.
 
 The [key list](../scripts/cluster-secrets.keys) reserves slots 3–20 for `valuesFrom`
 and [both CI fixtures](../.github/workflows/flux-local.yaml) have placeholders.
-CI caps the fleet at 20 listeners. The rollout uses 19, one for each of 17 repository
+CI caps the fleet at 20 listeners. The rollout uses 17, one for each of 15 repository
 sets, one for the separate Docker set and one for the organization. Each additional
 Docker option needs another listener. A set with `maxRunners: 0` still has a listener.
 To extend the range, update all three lists and check listener capacity first.
