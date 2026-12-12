@@ -189,39 +189,73 @@ kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runne
    inconclusive even with a matching digest. Readiness checks and failed
    mirror attempts generate traffic, and Docker can fall back to Hub.
    Discard results if the pod changes, loses readiness or other pulls overlap.
-3. Repeat the measurements with a small, previously uncached public MCR
-   platform tag in `MCR_IMAGE` (`repository:tag`, without the registry).
-   Check the file as well as the transfer. Docker info lists the Hub mirror only.
+3. Choose a small public MCR tag for a single platform in `MCR_IMAGE`
+   (`repository:tag`, without the registry). Use a repository absent from
+   Zot’s catalog. Set `ZOT_LOOPBACK` to the numeric IPv4 loopback address
+   for the catalog check inside the cache pod. Resolve the pin directly
+   over HTTPS and measure idle traffic before pulling once.
 
    ```bash
-   probe cat "/home/rootless/.config/docker/certs.d/$RUNNERS_MCR_DOMAIN/hosts.toml"
-   ref="$RUNNERS_MCR_DOMAIN/$MCR_IMAGE"
-   bytes
-   client pull "$ref"
-   bytes
-   PIN=$(client image inspect "$ref" --format '{{index .RepoDigests 0}}')
-   kubectl -n runner-cache logs deploy/runner-cache -c zot --since=2m |
-     jq -R 'fromjson? | select(.level=="error" or .level=="warn") | .level'
+   (
+     set -euo pipefail
+     repo=${MCR_IMAGE%:*}
+     probe cat "/home/rootless/.config/docker/certs.d/$RUNNERS_MCR_DOMAIN/hosts.toml"
+     catalog() {
+       kubectl -n runner-cache exec deploy/runner-cache -c public-pulls -- \
+         wget -qO- "http://${ZOT_LOOPBACK:?}:8080/v2/_catalog" |
+         jq -e --arg path "public/mcr/$repo" --argjson expected "$1" \
+           '(.repositories | type == "array") and ((.repositories | index($path) != null) == $expected)'
+     }
+     catalog false
+     hash=$(curl -qfsS -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+       "https://$RUNNERS_MCR_DOMAIN/v2/$repo/manifests/${MCR_IMAGE##*:}" | sha256sum)
+     pin="$RUNNERS_MCR_DOMAIN/$repo@sha256:${hash%% *}"
+     ref="$RUNNERS_MCR_DOMAIN/$MCR_IMAGE"
+     bytes
+     client pull "$ref"
+     bytes
+     test "$(client image inspect "$ref" --format '{{index .RepoDigests 0}}')" = "$pin"
+     catalog true
+     kubectl -n runner-cache logs deploy/runner-cache -c zot --since=2m |
+       jq -R 'fromjson? | select(.level=="error" or .level=="warn") | .level'
+     printf 'PIN=%s\n' "$pin"
+   )
    ```
 
    Expect a cold transfer in both directions. Zot logs warnings and errors
-   only. Check the cached platform manifest outside the measurement window.
+   only. Stop if either catalog check fails. Before any retry or cache
+   manifest GET, have the storage operator check the published index and
+   manifest on TrueNAS. A GET can fill a missing entry. Use the printed
+   `PIN` and existing `NAS_PATH` for this read-only check.
 
    ```bash
-   base=http://runner-cache.runner-cache.svc.cluster.local:5001/v2/mcr
-   probe wget -qO- "$base/${MCR_IMAGE%:*}/manifests/${PIN#*@}" |
-     jq -e '[.layers[].size] | add | select(. > 0)'
+   (
+     set -euo pipefail
+     path=${PIN#*/}
+     repo=${path%@*}
+     digest=${path##*@}
+     [[ $repo =~ ^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$ ]]
+     [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+     layout="${NAS_PATH:?}/runner-cache/public/mcr/$repo"
+     jq -e --arg digest "$digest" 'any(.manifests[]?; .digest == $digest)' "$layout/index.json"
+     blob="$layout/blobs/sha256/${digest#*:}"
+     hash=$(sha256sum "$blob")
+     test "sha256:${hash%% *}" = "$digest"
+     jq -e '[.layers[].size] | add | select(. > 0)' "$blob"
+   )
    ```
 
-   Pull `"$PIN"` on another empty daemon and compare digests and TX as
-   above. A warm hit needs little RX.
+   Only after that succeeds, set `PIN` to the printed value in the probe
+   terminal. Run `client pull "$PIN"` on another empty daemon and compare
+   digests and TX as above. A warm hit needs little RX.
 4. Repeat the [public and private GHCR checks](#first-pull-after-merge) below.
    Verify authenticated private pulls only at the origin in an authorized job.
 5. To test fallback, arrange a maintenance window. This briefly stops the
    shared cache. In a Bash shell with a fresh probe pod name in `POD`, check
-   that the test image is absent first. Set `OUTAGE_IMAGE` to a different,
-   uncached small MCR `repository:tag`. For a Hub check set `ref=busybox:1.37`
-   instead. Allow for mirror timeouts on multiple requests. One small MCR
+   that the test image is absent first. Set `OUTAGE_REF` to the full pull
+   reference for each run. Use `OUTAGE_REF="$RUNNERS_MCR_DOMAIN/<repository>:<tag>"`
+   with a different, uncached small MCR image or `OUTAGE_REF=busybox:1.37`
+   for Hub. Allow for mirror timeouts on multiple requests. One small MCR
    pull took 123 seconds during an outage. Confirm zero Ready endpoints
    through the pull and verify one Ready replica on exit.
 
@@ -229,7 +263,7 @@ kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runne
    (
      set -euo pipefail
      : "${POD:?fresh probe pod}"
-     ref="${RUNNERS_MCR_DOMAIN:?}/${OUTAGE_IMAGE:?}"
+     ref="${OUTAGE_REF:?complete image reference}"
      cache() { kubectl -n runner-cache "$@"; }
      client() { kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runner-docker/docker.sock "$@"; }
      offline() {
