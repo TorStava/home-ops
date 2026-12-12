@@ -13,8 +13,8 @@
 # works again: the ContinuousArchiving condition on the Cluster says so.
 # Later Kustomizations (Keycloak, the web app and the scheduler) dependsOn this one.
 #
-# Database turvis, owned by role turvis (CNPG's secret postgres-turvis-app: username, password, host,
-# dbname, uri). The owner runs web migrations and sets the turvis_app and turvis_scheduler passwords
+# CNPG provides the database owner credentials in postgres-turvis-app.
+# The owner runs web migrations and sets the web and scheduler login passwords
 # from turvis-app-db and turvis-scheduler-db on every run. The owner gets CREATEROLE at bootstrap.
 # CNPG does not manage these roles because revoking memberships outside inRoles would remove the
 # owner's ADMIN grants on the logins, which the migration runner needs for ALTER ROLE.
@@ -88,13 +88,13 @@ spec:
               localeCType: en_US.utf8
               # Runs once, as the superuser, when the cluster is created. Only CREATEROLE: the owner stays
               # NOSUPERUSER and NOBYPASSRLS, and Postgres (16+) lets a CREATEROLE role give no attribute it
-              # lacks itself, so turvis_app can never get BYPASSRLS through it.
+              # lacks itself, so neither login can get BYPASSRLS through it.
               postInitApplicationSQL:
                 - ALTER ROLE turvis CREATEROLE
     # To restore this cluster from its backup: switch the component above to
     # ../../../../components/cnpg/restore and replace the initdb patch with this one. database and
     # owner are required: without them CNPG names both "app" and postgres-turvis-app points at a new,
-    # empty database. Roles (including turvis with CREATEROLE) and the keycloak database come
+    # empty database. Roles (including the owner with CREATEROLE) and the keycloak database come
     # back with the data. Optional: recoveryTarget.targetTime for a point in time.
     # - target:
     #     kind: Cluster
@@ -203,8 +203,8 @@ spec:
 # Turvis itself (step 6): the web app on app.<turvis domain> and the scheduler (turvis ADR 0011), one
 # HelmRelease named turvis with two controllers, so both pods carry app.kubernetes.io/instance=turvis,
 # which the Garage NetworkPolicy lets in. The web pod migrates the database at every start (turvis
-# apps/web/docker/start.ts) as the owner turvis, then serves requests as turvis_app. The scheduler
-# waits for web health in its init container and connects as turvis_scheduler.
+# apps/web/docker/start.ts) as the owner, then serves requests with the web login. The scheduler
+# waits for web health in its init container and connects with the scheduler login.
 # Mail goes out through turvis-mail, bilder go to turvis-garage.
 # yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
 apiVersion: kustomize.toolkit.fluxcd.io/v1
