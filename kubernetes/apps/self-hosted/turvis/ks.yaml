@@ -14,12 +14,10 @@
 # Later Kustomizations (Keycloak, the web app and the scheduler) dependsOn this one.
 #
 # Database turvis, owned by role turvis (CNPG's secret postgres-turvis-app: username, password, host,
-# dbname, uri). The owner runs Turvis's migrations, and the migration runner itself creates the app's
-# login role turvis_app and sets its password from APP_DB_PASSWORD (secret turvis-app-db) on every run.
-# So the owner gets CREATEROLE once, at bootstrap, and is deliberately not a CNPG managed role: CNPG
-# revokes every membership a managed role has that is not in its inRoles, and that would take away the
-# ADMIN grant on turvis_app that Postgres gives the owner when it creates the role (without it the
-# runner's ALTER ROLE turvis_app ... PASSWORD fails). turvis_app is not managed by CNPG either.
+# dbname, uri). The owner runs web migrations and sets the turvis_app and turvis_scheduler passwords
+# from turvis-app-db and turvis-scheduler-db on every run. The owner gets CREATEROLE at bootstrap.
+# CNPG does not manage these roles because revoking memberships outside inRoles would remove the
+# owner's ADMIN grants on the logins, which the migration runner needs for ALTER ROLE.
 #
 # Database keycloak, owned by role keycloak (password in secret turvis-keycloak-db): ./db/keycloak.yaml.
 # yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
@@ -96,7 +94,7 @@ spec:
     # To restore this cluster from its backup: switch the component above to
     # ../../../../components/cnpg/restore and replace the initdb patch with this one. database and
     # owner are required: without them CNPG names both "app" and postgres-turvis-app points at a new,
-    # empty database. Roles (turvis with CREATEROLE, turvis_app, keycloak) and the keycloak database come
+    # empty database. Roles (including turvis with CREATEROLE) and the keycloak database come
     # back with the data. Optional: recoveryTarget.targetTime for a point in time.
     # - target:
     #     kind: Cluster
@@ -121,9 +119,8 @@ spec:
           configuration:
             endpointURL: ${CLOUDFLARE_S3_ENDPOINT_EU}
     # The component's ExternalSecret (turvis-cnpg): Turvis's own R2 token instead of the shared one.
-    # Selected by name, not kind alone: ./db has two more ExternalSecrets (turvis-app-db,
-    # turvis-keycloak-db) that this must not touch. A regex, because at patch time the name is still
-    # the unsubstituted APP-cnpg.
+    # Match only the backup ExternalSecret so the database passwords stay untouched.
+    # At patch time the name is still the unsubstituted APP-cnpg.
     - target:
         kind: ExternalSecret
         name: .*-cnpg
@@ -206,9 +203,9 @@ spec:
 # Turvis itself (step 6): the web app on app.<turvis domain> and the scheduler (turvis ADR 0011), one
 # HelmRelease named turvis with two controllers, so both pods carry app.kubernetes.io/instance=turvis,
 # which the Garage NetworkPolicy lets in. The web pod migrates the database at every start (turvis
-# apps/web/docker/start.ts) as the owner turvis, and that run creates the app role turvis_app; both
-# pods then log in as turvis_app. The scheduler's pod waits for the web app first (see its
-# initContainer). Mail goes out through turvis-mail, bilder go to turvis-garage.
+# apps/web/docker/start.ts) as the owner turvis, then serves requests as turvis_app. The scheduler
+# waits for web health in its init container and connects as turvis_scheduler.
+# Mail goes out through turvis-mail, bilder go to turvis-garage.
 # yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

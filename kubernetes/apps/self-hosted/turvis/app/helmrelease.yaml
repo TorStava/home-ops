@@ -38,8 +38,7 @@ spec:
               POSTGRES_HOST: postgres-turvis-rw.self-hosted.svc.cluster.local
               POSTGRES_PORT: "5432"
               POSTGRES_DB: &db turvis
-              # The schema owner (CNPG's secret): the migrations run as turvis, which has CREATEROLE and
-              # makes turvis_app on the first start. The scheduler does not get these two.
+              # The schema owner has CREATEROLE for both logins. Only web gets the owner credentials.
               POSTGRES_USER:
                 valueFrom:
                   secretKeyRef:
@@ -50,10 +49,16 @@ spec:
                   secretKeyRef:
                     name: postgres-turvis-app
                     key: password
-              APP_DB_PASSWORD: &appDbPassword
+              APP_DB_PASSWORD:
                 valueFrom:
                   secretKeyRef:
                     name: turvis-app-db
+                    key: password
+              # The migration runner sets this password before starting the web server.
+              SCHEDULER_DB_PASSWORD: &schedulerDbPassword
+                valueFrom:
+                  secretKeyRef:
+                    name: turvis-scheduler-db
                     key: password
               APP_URL: &appUrl https://app.${SECRET_DOMAIN_TURVIS}
               # https only: the app refuses a plain-http issuer unless OIDC_ALLOW_HTTP_PRIVATE is set,
@@ -148,15 +153,15 @@ spec:
               capabilities: { drop: ["ALL"] }
 
       # The scheduler (turvis ADR 0011): the payment reminder, the e-post queue sweep, the bilde sweep and each
-      # company's Keycloak organization (#235), every SCHEDULER_INTERVAL_MINUTES (5), as turvis_app. Exactly
+      # company's Keycloak organization (#235), every SCHEDULER_INTERVAL_MINUTES (5), as turvis_scheduler. Exactly
       # one: Recreate, never two during a rollout. It gets no owner password and of the OIDC settings only
-      # the turvis-platform ones. No probe: it has no port.
+      # the turvis-platform ones. Its health endpoint listens on loopback only.
       scheduler:
         strategy: Recreate
         annotations:
           reloader.stakater.com/auto: "true"
         initContainers:
-          # turvis_app and the schema are made by the web pod's migration. Wait until the web app answers
+          # Web migrations create turvis_scheduler and the schema. Wait until the web app answers
           # /api/health (it listens only after migrating), as compose's depends_on: service_healthy does.
           # Without this, the very first start would fail every job until web has migrated.
           wait-for-web:
@@ -189,7 +194,7 @@ spec:
               POSTGRES_HOST: postgres-turvis-rw.self-hosted.svc.cluster.local
               POSTGRES_PORT: "5432"
               POSTGRES_DB: *db
-              APP_DB_PASSWORD: *appDbPassword
+              SCHEDULER_DB_PASSWORD: *schedulerDbPassword
               # Links in the e-post it sends: the web app's address.
               APP_URL: *appUrl
               SMTP_URL: *smtpUrl
