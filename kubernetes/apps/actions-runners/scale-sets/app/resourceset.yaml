@@ -120,6 +120,18 @@ spec:
           metadata:
             labels:
               app.kubernetes.io/component: runner
+    <<- if $suffix >>
+    <<- $pod := inputs.dockerSpec >>
+    <<- if $org >>
+    <<- range $container := $pod.containers >>
+    <<- if eq $container.name "runner" >>
+    <<- $_ := set $container.resources.requests "memory" "3Gi" >>
+    <<- $_ := set $container.resources.limits "memory" "16Gi" >>
+    <<- end >>
+    <<- end >>
+    <<- end >>
+          spec: << $pod | toJson >>
+    <<- else >>
           spec:
             priorityClassName: runners-low
             imagePullSecrets:
@@ -131,71 +143,6 @@ spec:
               options:
                 - name: ndots
                   value: "1"
-    <<- if $suffix >>
-            hostUsers: false
-            securityContext:
-              fsGroup: 1000
-            containers:
-              - name: runner
-                image: << inputs.runnerImage >>
-                command: ["/bin/bash", "-c"]
-                args:
-                  - |
-                    for attempt in $(seq 1 60); do
-                      if timeout 2 docker info >/dev/null 2>&1; then exec /home/runner/run.sh; fi
-                      sleep 2
-                    done
-                    echo "docker not ready" >&2
-                    exit 1
-                env:
-                  - name: DOCKER_HOST
-                    value: unix:///runner-docker/docker.sock
-                securityContext:
-                  runAsUser: 1001
-                  runAsGroup: 1001
-                  allowPrivilegeEscalation: false
-                  capabilities:
-                    drop: [ALL]
-                  seccompProfile:
-                    type: RuntimeDefault
-                volumeMounts:
-                  - {name: docker-socket, mountPath: /runner-docker}
-                  - {name: work, mountPath: /home/runner/_work}
-                resources:
-                  requests: {cpu: 500m, memory: << ternary "3Gi" "1Gi" $org >>, ephemeral-storage: 2Gi}
-                  limits: {cpu: "3", memory: << ternary "16Gi" "7Gi" $org >>, ephemeral-storage: 9Gi}
-              - name: dind
-                image: << inputs.dockerImage >>
-                command: ["sh", "-c"]
-                args:
-                  - |
-                    # Exclude pod UID 0 and rootless UID 1000, but include inner UID 65534.
-                    printf "rootless:1:999\nrootless:1001:64535\n" > /etc/subuid
-                    printf "rootless:1:999\nrootless:1001:64535\n" > /etc/subgid
-                    chown 1000:1000 /runner-docker
-                    chmod 0770 /runner-docker
-                    exec su rootless -s /bin/sh -c 'dockerd-entrypoint.sh dockerd --group=0 --host=unix:///runner-docker/docker.sock'
-                env:
-                  - {name: XDG_RUNTIME_DIR, value: /runner-docker}
-                securityContext:
-                  runAsUser: 0
-                  procMount: Unmasked
-                  seccompProfile:
-                    type: Unconfined
-                  appArmorProfile:
-                    type: Unconfined
-                volumeMounts:
-                  - {name: docker-socket, mountPath: /runner-docker}
-                  - {name: work, mountPath: /home/runner/_work}
-                resources:
-                  requests: {cpu: 100m, memory: 1Gi, ephemeral-storage: 4Gi}
-                  limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
-            volumes:
-              - name: docker-socket
-                emptyDir: {}
-              - name: work
-                emptyDir: {}
-    <<- else >>
             securityContext:
               runAsNonRoot: true
               runAsUser: 1001
