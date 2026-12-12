@@ -27,6 +27,38 @@ Only raise a maximum when host load is GREEN. Quotas can reduce concurrency belo
 | `kubernetes/apps/actions-runners/scale-sets/` | ResourceSet for ordinary sets, optional Docker sets and the organization set |
 | `kubernetes/apps/actions-runners-docker/` | Docker platform, two separate App credentials and the slot 2 Docker set |
 
+## Runner image: what is in it, how to add a tool
+
+All sets run the same [image](../images/actions-runner/Dockerfile) as UID 1001.
+The stock runner provides Git and the Docker CLI. The image includes `zip`, `unzip`,
+`gh`, `jq`, `rsync`, `curl`, `wget`, `xmllint` (libxml2-utils), ShellCheck, SQLite,
+the MySQL and PostgreSQL clients, Python 3 with pip and venv, and Make.
+Keep PHP, Composer and Node versions in workflow setup steps. Jobs cannot install
+system packages with sudo.
+
+1. Add the package to the existing apt install list and its executable to the
+   [workflow smoke test](../.github/workflows/build-actions-runner.yaml). Keep
+   the final `USER runner`. Renovate tracks the base in `FROM`. The build checks
+   the GitHub CLI keyring checksum and installs the current signed stable package.
+2. Open a PR. The workflow builds and checks the image as the runner user.
+   A Dockerfile change on `main` publishes the tested build to GHCR. The
+   `df-` tag is the SHA-256 of the Dockerfile, so a squash merge keeps the tag.
+3. After publication, copy the tag from the build summary into the runner
+   container of the [Docker HelmRelease](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
+   in a rollout PR. Kustomize copies it to every `runnerImage`, including
+   slots 1 and 2. Leave the Docker daemon image alone. To roll back, restore
+   the previous runner reference.
+
+For first use, set `RUNNERS_GHCR_OWNER` to the lowercase package owner in
+`cluster-secrets` before merge. Keep the package private. Both runner platforms
+create a namespace-local `ghcr-pull` through the
+[shared ExternalSecret](../kubernetes/apps/tools/platform/app/externalsecret-ghcr-pull.yaml).
+Grant its read-only identity package access. Check that the secret is Ready in
+both namespaces and the tag is published before starting jobs. If Flux reconciles
+the initial pin before publication, pods may report `ImagePullBackOff` until
+Kubernetes retries. Verify with `zip --version`, `unzip -v` and `gh --version`
+on an ordinary runner and a Docker runner.
+
 ## Add a repository
 
 1. Choose an unused numeric slot. Slots 18–20 are reserved for expansion. Check listener capacity first. Keep the mapping private. Tor installs the
@@ -246,7 +278,7 @@ registers against). Confirm each required key reached the live Secret before ena
 Use the Flux Operator CLI matching the deployed version. Flux Local checks the
 Kustomization and ResourceSet manifest. Expand an enabled example separately to
 check the generated chart sources and releases. Kustomize copies the chart spec and both
-images from the existing Docker manifests into each input. Renovate tracks those manifests.
+images from the existing Docker manifests into each input. Renovate tracks the chart and daemon there.
 The local reference resources are excluded from the output. CI checks the generated chart tag
 against the controller and the runner image against the Docker source. Renovate groups both
 ARC charts in one PR. Keep them together because a minor mismatch can delete live sets.
@@ -254,6 +286,8 @@ ARC charts in one PR. Keep them together because a minor mismatch can delete liv
 ```sh
 app=kubernetes/apps/actions-runners/scale-sets/app
 kubectl kustomize --load-restrictor LoadRestrictionsNone "$app" |
+  RUNNERS_GHCR_DOMAIN=registry.example.com RUNNERS_GHCR_OWNER=example-owner \
+    envsubst '$RUNNERS_GHCR_DOMAIN $RUNNERS_GHCR_OWNER' |
   yq '(.spec.inputs[] | select(.url) | .url) = "fixture/preview"' |
   flux-operator build rset -f - | kubectl apply --server-side --dry-run=server --force-conflicts -f -
 ```

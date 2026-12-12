@@ -4,3 +4,4 @@ resources:
   - ./quota.yaml
   - ./network.yaml
   - ./externalsecret.yaml
+  - ../../../tools/platform/app/externalsecret-ghcr-pull.yaml
