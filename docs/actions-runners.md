@@ -33,6 +33,7 @@ All sets run the same [image](../images/actions-runner/Dockerfile) as UID 1001.
 The stock runner provides Git and the Docker CLI. The image includes `zip`, `unzip`,
 `gh`, `jq`, `rsync`, `curl`, `wget`, `xmllint` (libxml2-utils), ShellCheck, SQLite,
 the MySQL and PostgreSQL clients, Python 3 with pip and venv, and Make.
+The Docker CLI includes Buildx and the pinned Compose v2 plugin (`docker compose`).
 Keep PHP, Composer and Node versions in workflow setup steps. Jobs cannot install
 system packages with sudo.
 
