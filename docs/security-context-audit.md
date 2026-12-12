@@ -121,7 +121,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/radarr-4k` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/recyclarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/sabnzbd` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
-| `downloads/sonarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
+| `downloads/sonarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/sonarr-4k` | nonroot 568 | no | ALL | ro | media: NFS media mount |
 | `downloads/tautulli` | nonroot 568 | no | ALL | ro | media: Plex stats state |
 | `downloads/tdarr` | unset | no | no | rw | media: runs as uid 0 with CHOWN, NFS |
