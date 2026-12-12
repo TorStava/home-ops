@@ -10,6 +10,7 @@ on:
       - kubernetes/apps/actions-runners/**
       - kubernetes/apps/actions-runners-docker/**
       - kubernetes/apps/runner-cache/**
+      - docs/runbooks/runner-cache.md
       - kubernetes/apps/observability/scrutiny/app/metrics.py
       - .github/workflows/check-script-tests.yaml
 

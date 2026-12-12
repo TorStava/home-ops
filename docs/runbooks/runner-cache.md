@@ -183,10 +183,10 @@ Use the direct Hub registry API host for authenticated Hub pulls once mirroring 
    digest = sys.argv[2].split("@")[1]
    if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
        sys.exit("Expected a platform digest")
+   # Zot also writes a complete layout under .sync before publishing.
+   index = root / "public/mcr/playwright/index.json"
    while True:
-       index = next((p for p in root.rglob("mcr/playwright/index.json")
-                     if any(m["digest"] == digest for m in json.loads(p.read_text())["manifests"])), None)
-       if index:
+       if index.is_file() and any(m["digest"] == digest for m in json.loads(index.read_text())["manifests"]):
            break
        time.sleep(3)
 
