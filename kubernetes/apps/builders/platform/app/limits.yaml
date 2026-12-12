@@ -6,10 +6,10 @@ spec:
   hard:
     requests.ephemeral-storage: 100Gi
     limits.ephemeral-storage: 400Gi
-    requests.cpu: "48"
-    requests.memory: 224Gi
-    limits.cpu: "152"
-    limits.memory: 600Gi
+    requests.cpu: "64"
+    requests.memory: 300Gi
+    limits.cpu: "200"
+    limits.memory: 800Gi
     pods: "200"
 ---
 apiVersion: v1
