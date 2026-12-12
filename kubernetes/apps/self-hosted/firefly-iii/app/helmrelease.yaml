@@ -22,21 +22,12 @@ spec:
       strategy: rollback
       retries: 3
   values:
-    defaultPodOptions:
-      securityContext:
-        seccompProfile:
-          type: RuntimeDefault
     controllers:
       *app :
         annotations:
           reloader.stakater.com/auto: 'true'
         initContainers:
           init-db:
-            securityContext:
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop:
-                  - ALL
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 19
@@ -78,8 +69,6 @@ spec:
                 cpu: 500m
                 memory: 256Mi
           cronjob:
-            securityContext:
-              allowPrivilegeEscalation: false
             image:
               repository: public.ecr.aws/docker/library/alpine
               tag: 3.24.3

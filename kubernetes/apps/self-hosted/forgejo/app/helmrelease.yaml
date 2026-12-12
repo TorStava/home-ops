@@ -31,11 +31,6 @@ spec:
                 value:
                   name: init-db
                   image: ghcr.io/home-operations/postgres-init:19
-                  securityContext:
-                    allowPrivilegeEscalation: false
-                    capabilities:
-                      drop:
-                        - ALL
                   envFrom:
                     - secretRef:
                         name: forgejo-db
@@ -44,14 +39,6 @@ spec:
   values:
     image:
       rootless: true
-    podSecurityContext:
-      seccompProfile:
-        type: RuntimeDefault
-    containerSecurityContext:
-      allowPrivilegeEscalation: false
-      capabilities:
-        drop:
-          - ALL
     strategy:
       type: Recreate
     deployment:

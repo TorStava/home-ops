@@ -21,21 +21,12 @@ spec:
     remediation:
       retries: 3
   values:
-    defaultPodOptions:
-      securityContext:
-        seccompProfile:
-          type: RuntimeDefault
     controllers:
       *app :
         annotations:
           reloader.stakater.com/auto: 'true'
         initContainers:
           init-db:
-            securityContext:
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop:
-                  - ALL
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 19
@@ -45,8 +36,6 @@ spec:
               - secretRef:
                   name: paperless-initdb
           init-tessdata:
-            securityContext:
-              allowPrivilegeEscalation: false
             # Bake the Norwegian OCR data in before the app starts. Letting the
             # app install it (PAPERLESS_OCR_LANGUAGES) races its own startup
             # checks and crash-loops the pod.
@@ -124,11 +113,6 @@ spec:
                 cpu: 3000m
                 memory: 4Gi
           gotenberg:
-            securityContext:
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop:
-                  - ALL
             image:
               repository: gotenberg/gotenberg
               tag: 8.40.0
@@ -143,11 +127,6 @@ spec:
                 cpu: 500m
                 memory: 256Mi
           tika:
-            securityContext:
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop:
-                  - ALL
             image:
               repository: docker.io/apache/tika
               tag: 3.4.0.0@sha256:9f3e5bb9da4229a971a4839416b3204499f20668ee834fa741a6a7504bbea7bf

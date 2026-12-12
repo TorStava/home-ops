@@ -40,12 +40,6 @@ spec:
             env:
               TIMEZONE: ${TIMEZONE}
             securityContext:
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop:
-                  - ALL
-              seccompProfile:
-                type: RuntimeDefault
               fsGroup: 1000
               fsGroupChangePolicy: OnRootMismatch
     service:
