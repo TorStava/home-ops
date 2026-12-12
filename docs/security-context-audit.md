@@ -110,7 +110,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/bazarr/bazarr` | nonroot 568 | yes | ALL | ro | done earlier (hardened); NFS mount, git-sync sidecar |
 | `downloads/bazarr/bazarr-4k` | nonroot 568 | yes | ALL | ro | done earlier (hardened); NFS mount, git-sync sidecar |
 | `downloads/bazarr/subgen` | unset | yes | no | rw | RuntimeDefault; startup creates the PUID/PGID account, chowns paths, and switches user with gosu. |
-| `downloads/flaresolverr` | unset | no | no | rw | unverified: headless browser; needs a tested non-root uid and shm |
+| `downloads/flaresolverr` | unset | yes | ALL | rw | RuntimeDefault and drop ALL. |
 | `downloads/jellyseerr` | unset | no | ALL | ro | media: Arr stack, config state; seccomp only left |
 | `downloads/lidarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
 | `downloads/maintainerr` | nonroot 568 | no | ALL | rw | media: Plex/Arr state; rootfs writable |
