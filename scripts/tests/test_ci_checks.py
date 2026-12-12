@@ -322,6 +322,16 @@ def test_reserved_runner_url_requires_both_fixtures(tmp_path):
     assert "RUNNERS_REPO_3_URL must appear in both fixtures" in result.stdout
 
 
+def test_reserved_runner_url_cannot_also_be_listed_as_live(tmp_path):
+    key = "RUNNERS_REPO_3_URL"
+    write(tmp_path, ".github/workflows/flux-local.yaml", WORKFLOW_FIXTURE.replace("NAS_IP", key) * 2)
+    write(tmp_path, "scripts/cluster-secrets.keys", f"{key}  # valuesFrom only\n{key}\n")
+    write(tmp_path, "kubernetes/a.yaml", "x: ${RUNNERS_REPO_3_URL}\n")
+    result = run_check(tmp_path, "check-cluster-secret-keys.py")
+    assert result.returncode == 1
+    assert "Keep only the marked entry for RUNNERS_REPO_3_URL" in result.stdout
+
+
 @pytest.mark.parametrize("inputs, expected", [
     ("[]", 1),
     ("[{id: 3}]", 0),

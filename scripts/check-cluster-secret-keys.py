@@ -247,6 +247,11 @@ def main() -> int:
     if bad:
         print(f"{KEYS}: not a variable name: {', '.join(bad)}")
         return 1
+    overlap = allowed & reserved
+    if overlap:
+        print(f"{KEYS}: duplicate live and valuesFrom-only keys. "
+              f"Keep only the marked entry for {', '.join(sorted(overlap))}.")
+        return 1
     fixtures = fixture_keys(WORKFLOW)
     problems = check_runner_inputs(reserved, fixtures)
     if problems:

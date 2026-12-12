@@ -53,8 +53,10 @@ reserved slot with valid options. Leave the marker in place when the slot become
 kubectl -n flux-system get secret cluster-secrets -o json | jq -r '.data|keys[]'
 ```
 
-The list drifts from the store only when someone changes the store by hand. A key in the list
-that is not in the store defeats the check for that name, so remove it again.
+Compare the output with the committed list. For every reserved slot, including active
+slots, keep only the entry marked `# valuesFrom only`. CI rejects a second, unmarked
+entry because a strict reference could break when the slot retires. Remove any other
+unmarked keys that are no longer live.
 
 ## Run it
 
