@@ -64,6 +64,8 @@ spec:
         - matchName: ${RUNNERS_PLAYWRIGHT_DOMAIN}
         - matchPattern: "*.${RUNNERS_PLAYWRIGHT_DOMAIN}"
         - matchName: ${RUNNERS_PLAYWRIGHT_CDN_DOMAIN}
+        - matchName: ${RUNNERS_COMPOSER_DOMAIN}
+        - matchName: ${RUNNERS_COMPOSER_SIG_DOMAIN}
         - matchName: ${RUNNERS_NODE_DOMAIN}
         - matchPattern: "*.${RUNNERS_NODE_DOMAIN}"
         - matchName: ${RUNNERS_MISE_DOMAIN}
