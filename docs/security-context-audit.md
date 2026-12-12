@@ -1,18 +1,15 @@
 # securityContext audit
 
-State of pod and container `securityContext` for every HelmRelease under `kubernetes/apps/`, what blocks
-hardening, and the small batch hardened in the same change (issue #1372). Read from the manifests, not from
-live pods: a chart or image may add defaults the values do not show.
+The original audit (#1372) covered 107 HelmReleases under `kubernetes/apps/`, including 84 app-template
+releases and 23 upstream charts. The downloads update (#1609) refreshed those rows for downloads and
+added Unpackerr. The tables now cover **108 releases** (85 app-template and 23 upstream).
 
-**107 HelmReleases**: 84 take app-template values (one release, `default/echo`, names its chart source
-`echo` but that source is app-template) and 23 use an upstream chart. Every one is in a table below.
-
-Reproduce the list and the count (the script needs PyYAML, `pip install pyyaml`, or the repo's venv):
+At the time of #1609, the full inventory counted **123 releases** (96 with app-template values and 27
+upstream). The script reads the manifests. Charts and images may supply additional defaults at runtime.
+Run it with PyYAML installed to see the current list and count.
 
 ```sh
-rg -l '^kind: HelmRelease$' kubernetes/apps | wc -l           # 107 files, one release each
-rg --no-filename '^kind: HelmRelease$' kubernetes/apps | wc -l # 107
-python3 scripts/securitycontext-inventory.py                   # one line per release: path, name, chart, user, seccomp, caps, rootfs, privileged
+python3 scripts/securitycontext-inventory.py
 python3 scripts/securitycontext-inventory.py --count
 ```
 
@@ -24,7 +21,7 @@ the image decides, normally root); **seccomp** is `seccompProfile: RuntimeDefaul
 **caps** is `capabilities.drop: [ALL]` on at least one container; **rootfs** is `readOnlyRootFilesystem` on at
 least one container. A `uid 0` value or a container-level `runAsUser` is noted in the last column.
 
-## What was hardened
+## What was hardened in #1372
 
 Four stateless apps, each with a chart that exposes the values and an image that already runs as a
 non-root user. No media, database, VPN, NFS or hostPath volume.
@@ -91,7 +88,7 @@ Rollback: revert the PR (or the single app's lines) and let Flux reconcile. Remo
 `HTTP_PORT: 80` and the Service `port`/`targetPort` lines. For an immediate stop while the revert is reviewed:
 `flux suspend hr -n <ns> <app>`, then `helm rollback <app> -n <ns>`.
 
-## Inventory: app-template apps (84)
+## Audited app-template apps (85)
 
 Notes come from the values (volumes, sidecars, images); `unverified` rows were not run read-only or as another
 user.
@@ -129,6 +126,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/tdarr/node` | unset | yes | no | rw | Privilege escalation disabled. s6 starts as root and keeps capabilities to chown mounts and switch to the configured UID and GID. |
 | `downloads/tubearchivist` | unset | yes | ALL | rw | [v0.6.1 startup](https://github.com/tubearchivist/tubearchivist/blob/v0.6.1/docker_assets/run.sh) leaves file ownership unchanged. The root postStart hook can append to root-owned `/etc/group` without capabilities. |
 | `downloads/tubearchivist/elasticsearch` | nonroot 1000 | yes | ALL | rw | RuntimeDefault and drop ALL. |
+| `downloads/unpackerr` | nonroot 568 | yes | ALL | rw | RuntimeDefault; existing container restrictions retained. |
 | `home-automation/esphome` | unset | no | no | rw | unverified: image user not checked; config PVC |
 | `home-automation/node-red` | nonroot 1000 | no | no | rw | unverified: flow state and device nodes |
 | `immich-direct/photos-direct` | nonroot 1000 | yes | ALL | ro | -: already hardened |
@@ -188,11 +186,11 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/vikunja` | nonroot 1000 | no | ALL | rw | db: state; seccomp only left |
 | `self-hosted/watchstate` | nonroot 1000 | no | no | rw | media: Plex/Jellyfin sync state |
 
-## Inventory: upstream charts (23)
+## Audited upstream charts (23)
 
 These set their context through the chart's own values, which the script cannot read, so there is no context
 column: check the chart's rendered output (`flux-local build helmrelease`) before adding values. None was
-changed here. Every release is listed.
+changed here.
 
 | App | Chart | Note |
 | --- | --- | --- |
