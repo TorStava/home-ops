@@ -1,0 +1,149 @@
+---
+# Gateway Envoy, Grafana, Homepage, KEDA's Prometheus scaler and Prometheus self-scrapes
+# use TCP 9090. Prometheus scrapes its config reloader on TCP 8080.
+# Egress stays open for discovery, cluster and external scrapes, probes and alerts.
+# Cilium allows local host traffic, including hostNetwork pods and access via
+# services/proxy or pods/portforward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: prometheus
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+      operator.prometheus.io/name: kube-prometheus-stack
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/instance: grafana
+        - matchLabels:
+            app.kubernetes.io/instance: homepage
+            k8s:io.kubernetes.pod.namespace: self-hosted
+        - matchLabels:
+            app.kubernetes.io/name: keda-operator
+        - matchLabels:
+            app.kubernetes.io/name: prometheus
+            operator.prometheus.io/name: kube-prometheus-stack
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: prometheus
+            operator.prometheus.io/name: kube-prometheus-stack
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
+# Gateway Envoy and Grafana use HTTP on TCP 9093. Prometheus and Loki send alerts
+# on TCP 9093. Prometheus also scrapes TCP 9093 and the config reloader on TCP 8080.
+# Alertmanager peers use TCP and UDP 9094. Egress stays open for notification receivers.
+# Cilium allows local host traffic, including hostNetwork pods and access via
+# services/proxy or pods/portforward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: alertmanager
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+      alertmanager: kube-prometheus-stack
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "9093"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/instance: grafana
+        - matchLabels:
+            app.kubernetes.io/name: loki
+        - matchLabels:
+            app.kubernetes.io/name: prometheus
+            operator.prometheus.io/name: kube-prometheus-stack
+      toPorts:
+        - ports:
+            - port: "9093"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: prometheus
+            operator.prometheus.io/name: kube-prometheus-stack
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: alertmanager
+            alertmanager: kube-prometheus-stack
+      toPorts:
+        - ports:
+            - port: "9094"
+              protocol: TCP
+            - port: "9094"
+              protocol: UDP
+---
+# The Kubernetes API server calls admission and Prometheus scrapes the operator
+# on TCP 10250. Egress stays open for Kubernetes reconciliation.
+# Cilium allows local host traffic, including hostNetwork pods and access via
+# services/proxy or pods/portforward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: prometheus-operator
+spec:
+  endpointSelector:
+    matchLabels:
+      app: kube-prometheus-stack-operator
+      app.kubernetes.io/instance: kube-prometheus-stack
+  ingress:
+    - fromEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "10250"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: prometheus
+            operator.prometheus.io/name: kube-prometheus-stack
+      toPorts:
+        - ports:
+            - port: "10250"
+              protocol: TCP
+---
+# Prometheus scrapes kube-state-metrics on TCP 8080. Egress stays open for
+# Kubernetes API discovery and watches.
+# Cilium allows local host traffic, including hostNetwork pods and access via
+# services/proxy or pods/portforward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kube-state-metrics
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: kube-state-metrics
+      app.kubernetes.io/instance: kube-prometheus-stack
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: prometheus
+            operator.prometheus.io/name: kube-prometheus-stack
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP

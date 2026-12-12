@@ -1,0 +1,28 @@
+---
+# Gateway Envoy serves the UI and Prometheus scrapes metrics on TCP 3000.
+# Egress stays open for the Kubernetes API, OAuth, datasources, plugins and dashboards.
+# Cilium allows local host traffic, including hostNetwork pods and access via
+# services/proxy or pods/portforward.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: grafana
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: grafana
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: prometheus
+            operator.prometheus.io/name: kube-prometheus-stack
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
