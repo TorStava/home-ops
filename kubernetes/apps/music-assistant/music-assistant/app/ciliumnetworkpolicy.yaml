@@ -29,3 +29,19 @@ spec:
               protocol: TCP
             - port: "80"
               protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: gateway-to-music-assistant-proxy
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: music-assistant-proxy
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
