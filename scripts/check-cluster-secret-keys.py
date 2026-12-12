@@ -10,8 +10,8 @@ fixture in .github/workflows/flux-local.yaml supplies, and compares the names wi
 committed list scripts/cluster-secrets.keys (names only, never values).
 
 Ignored: `$${VAR}` (escaped), `${VAR:-default}` style references (they cannot fail), any
-name set in `postBuild.substitute` by every Kustomization that substitutes the file, and
-uses of generator inputs marked with `kustomize.toolkit.fluxcd.io/substitute: disabled`.
+name set in `postBuild.substitute` by every Kustomization that substitutes the reference,
+base64-encoded Secret generator inputs, and resources with substitution disabled.
 
 Runs without a cluster. Exit status 1 with one line per unknown key, 0 when all pass.
 """
@@ -151,45 +151,94 @@ def files():
 
 
 KUSTOMIZATION_NAMES = {"kustomization.yaml", "kustomization.yml", "Kustomization"}
-SKIP_ANNOTATION = "kustomize.toolkit.fluxcd.io/substitute"
+SUBSTITUTE = "kustomize.toolkit.fluxcd.io/substitute"
 
 
 @dataclass
 class BuildInputs:
-    # Paths include directories, ordinary resources and inputs to enabled generators.
+    # A resource can opt out per document. A generator consumes the entire file.
     paths: set[Path] = field(default_factory=set)
+    config_files: set[Path] = field(default_factory=set)
     literal_files: set[Path] = field(default_factory=set)
 
 
-def annotations(options):
-    value = options.get("annotations") if isinstance(options, dict) else None
-    return value if isinstance(value, dict) else {}
+def substitution_disabled(options, defaults=None) -> bool:
+    """Per-generator options override the corresponding generatorOptions keys."""
+    def values(source, field):
+        value = source.get(field) if isinstance(source, dict) else None
+        return value if isinstance(value, dict) else {}
+
+    for field in ("annotations", "labels"):
+        default = values(defaults, field).get(SUBSTITUTE)
+        if values(options, field).get(SUBSTITUTE, default) == "disabled":
+            return True
+    return False
+
+
+def documents(source: Path | str):
+    """Read YAML documents from a manifest file or inline generator definition."""
+    try:
+        text = source.read_text() if isinstance(source, Path) else source
+        yield from yaml.load_all(text, Loader=Loader)
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
+        return
+
+
+def generator_documents(directory: Path, entry: str, inputs: dict[Path, BuildInputs]):
+    """Kustomize accepts inline plugins, plugin files and directories of resources."""
+    if "\n" in entry or entry.lstrip().startswith("{"):
+        yield from documents(entry)
+        return
+    path = (directory / entry).resolve()
+    if path in inputs:
+        for resource in built(path, None, inputs).paths:
+            if resource.is_file():
+                yield from documents(resource)
+    elif path.is_file():
+        yield from documents(path)
+
+
+def generators(directory: Path, doc: dict, inputs: dict[Path, BuildInputs]):
+    """Yield each generator and whether Flux sees its input as literal data."""
+    for key in ("configMapGenerator", "secretGenerator"):
+        for gen in doc.get(key) or []:
+            if not isinstance(gen, dict):
+                continue
+            if gen.get("env"):
+                gen = {**gen, "envs": [*(gen.get("envs") or []), gen["env"]]}
+            disabled = substitution_disabled(gen.get("options"), doc.get("generatorOptions"))
+            yield gen, key == "secretGenerator" or disabled
+
+    # Built-in plugins use only their own options, even with generatorOptions set.
+    for entry in doc.get("generators") or []:
+        for gen in generator_documents(directory, str(entry), inputs):
+            if not isinstance(gen, dict) or gen.get("apiVersion") != "builtin":
+                continue
+            if gen.get("kind") in ("ConfigMapGenerator", "SecretGenerator"):
+                yield gen, gen["kind"] == "SecretGenerator" or substitution_disabled(gen.get("options"))
 
 
 def kustomize_inputs() -> dict[Path, BuildInputs]:
-    """Record both ways a build can use a file, by the directory declaring each use."""
+    """Resolve resources first since generators can refer to other Kustomizations."""
     inputs = {}
+    declarations = {}
     for file in files():
         if file.name not in KUSTOMIZATION_NAMES:
             continue
         directory = file.parent.resolve()
         declared = inputs.setdefault(directory, BuildInputs())
-        try:
-            doc = yaml.load(file.read_text(), Loader=Loader)
-        except (yaml.YAMLError, UnicodeDecodeError):
-            continue
+        doc = next(documents(file), None)
         if not isinstance(doc, dict):
             continue
-        for key in ("resources", "components"):
+        declarations[directory] = doc
+        for key in ("resources", "bases", "components"):
             declared.paths.update((directory / str(entry)).resolve() for entry in doc.get(key) or [])
 
-        shared = annotations(doc.get("generatorOptions"))
-        for gen in (doc.get("configMapGenerator") or []) + (doc.get("secretGenerator") or []):
-            if not isinstance(gen, dict):
-                continue
-            own = annotations(gen.get("options"))
-            annotation = own.get(SKIP_ANNOTATION, shared.get(SKIP_ANNOTATION))
-            paths = declared.literal_files if annotation == "disabled" else declared.paths
+    for directory, doc in declarations.items():
+        declared = inputs[directory]
+        for gen, literal in generators(directory, doc, inputs):
+            # Secret data is already base64-encoded when Flux runs envsubst.
+            paths = declared.literal_files if literal else declared.config_files
             for entry in gen.get("files") or []:
                 paths.add((directory / str(entry).split("=", 1)[-1]).resolve())
             paths.update((directory / str(entry)).resolve() for entry in gen.get("envs") or [])
@@ -220,6 +269,7 @@ def built(base: Path, components, inputs: dict[Path, BuildInputs]) -> BuildInput
         build.paths.add(path)
         if path in inputs:
             todo.extend(inputs[path].paths)
+            build.config_files.update(inputs[path].config_files)
             build.literal_files.update(inputs[path].literal_files)
     return build
 
@@ -230,28 +280,75 @@ def consumers(inputs: dict[Path, BuildInputs]) -> list[tuple[BuildInputs, set[st
     for file in files():
         if file.suffix not in (".yaml", ".yml"):
             continue
-        try:
-            docs = list(yaml.load_all(file.read_text(), Loader=Loader))
-        except (yaml.YAMLError, UnicodeDecodeError):
-            continue
-        for doc in docs:
+        for doc in documents(file):
             for path, components, mapping in walk(doc):
                 base = Path(str(path)).resolve()
                 scopes.append((built(base, components, inputs), {str(k) for k in mapping}))
     return scopes
 
 
-def references(checked) -> dict[str, list[str]]:
-    """Map each checked variable name to the files that reference it."""
+def resource_references(text: str, raw: set[str]) -> set[str]:
+    """Exclude only the YAML documents whose metadata opts out of substitution."""
+    if SUBSTITUTE not in text:
+        return raw
+    loader = Loader(text)
+    try:
+        names = set()
+        while loader.check_node():
+            node = loader.get_node()
+            doc = loader.construct_document(node)
+            if isinstance(doc, dict) and substitution_disabled(doc.get("metadata")):
+                continue
+            names.update(REFERENCE.findall(text[node.start_mark.index:node.end_mark.index]))
+        return names
+    except yaml.YAMLError:
+        # Non-manifest inputs (scripts, templates, etc.) still need a text scan.
+        return raw
+    finally:
+        loader.dispose()
+
+
+def references(inputs, scopes) -> dict[str, list[str]]:
+    """Map names missing from at least one substituting consumer to their files."""
     found: dict[str, list[str]] = {}
+    literal_files = set().union(*(item.literal_files for item in inputs.values()))
+    config_files = set().union(*(item.config_files for item in inputs.values()))
+    declared_paths = set().union(*(item.paths for item in inputs.values()))
     for file in files():
         try:
             text = file.read_text()
         except (UnicodeDecodeError, OSError):
             continue
-        for name in sorted(set(REFERENCE.findall(text))):
-            if checked(name, file):
-                found.setdefault(name, []).append(str(file))
+        raw = set(REFERENCE.findall(text))
+        if not raw:
+            continue
+        resource = resource_references(text, raw)
+        here = file.resolve()
+        # A generator input is only an ordinary resource if the build includes it.
+        # For other files (e.g. patches), keep the enclosing directory's scope.
+        generator = here in literal_files or here in config_files
+        missing = set()
+        consumed = False
+        for build, local in scopes:
+            if here in build.config_files:
+                names = raw
+            elif here in build.paths or (not generator and here.parent in build.paths):
+                names = resource
+            elif here in build.literal_files:
+                names = set()
+            else:
+                continue
+            missing.update(names - local)
+            consumed = True
+
+        # Also check standalone manifests and generators outside the Flux graph.
+        if not consumed:
+            if here in config_files:
+                missing = raw
+            elif here not in literal_files or here in declared_paths:
+                missing = resource
+        for name in missing:
+            found.setdefault(name, []).append(str(file))
     return found
 
 
@@ -274,26 +371,11 @@ def main() -> int:
     fixture = set().union(*fixtures)
     inputs = kustomize_inputs()
     scopes = consumers(inputs)
-    literal_files = set().union(*(item.literal_files for item in inputs.values()))
-    declared_paths = set().union(*(item.paths for item in inputs.values()))
-
-    def checked(name: str, file: Path) -> bool:
-        if name in PATCHED_AWAY or not (name.startswith("SECRET_") or name in fixture):
-            return False
-        here = file.resolve()
-        # A generator input needs a tracked use. Sharing a directory with other
-        # resources does not make the input an ordinary resource.
-        mine = [names for build, names in scopes
-                if here in build.paths or (here not in literal_files and here.parent in build.paths)]
-        if mine:
-            return any(name not in names for names in mine)
-        if any(here in build.literal_files for build, _ in scopes):
-            return False
-        # Also scan files outside the Flux build graph, unless their only declared use is literal.
-        return here not in literal_files or here in declared_paths
 
     problems = []
-    for name, where in sorted(references(checked).items()):
+    for name, where in sorted(references(inputs, scopes).items()):
+        if name in PATCHED_AWAY or not (name.startswith("SECRET_") or name in fixture):
+            continue
         if name not in allowed:
             shown = ", ".join(where[:3]) + (f" (+{len(where) - 3} more)" if len(where) > 3 else "")
             problems.append(f"unknown cluster-secrets key {name}: used in {shown}")

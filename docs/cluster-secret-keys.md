@@ -17,16 +17,19 @@ flux-local fixture supplies, and compares the names with `scripts/cluster-secret
 names (never values) of the keys in the live Secret. An unknown name fails the check, with the
 files that use it.
 
-It ignores:
+The following references do not require a key in the live Secret.
 
-- `$${VAR}`, the escaped form that Flux leaves as a literal `${VAR}`;
-- `${VAR:-default}`, `${VAR:=default}` and `${VAR-default}`, which cannot fail when unset;
-- names supplied by `postBuild.substitute` in every Kustomization that substitutes the file;
-- uses of generator inputs marked with `kustomize.toolkit.fluxcd.io/substitute: disabled`.
+- `$${VAR}`, the escaped form that Flux leaves as a literal `${VAR}`.
+- `${VAR:-default}`, `${VAR:=default}` and `${VAR-default}`, which cannot fail when unset.
+- Names supplied by `postBuild.substitute` in every Kustomization that substitutes the reference.
+- Resources with the annotation or label `kustomize.toolkit.fluxcd.io/substitute: disabled`.
+  This applies to individual YAML documents and to generated ConfigMaps.
+- Secret generator inputs, which Kustomize base64-encodes before Flux runs substitution.
 
-When a file is shared, the check still covers each use as an ordinary resource or through
-a generator with substitution enabled. A Kustomization that uses the file only through a
-disabled generator does not need to supply its variables.
+The check follows each use of a shared file, including built-in generators listed under
+`generators` and the legacy `bases` and `env` fields. For example, a YAML document can opt
+out of substitution as a resource. If another Kustomization embeds the file in a ConfigMap
+with substitution enabled, that Kustomization still needs every key in the file.
 
 Variables from a `substituteFrom` ConfigMap are only checked if they start with `SECRET_` or
 appear in the fixture, so give them other names.

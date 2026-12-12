@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from textwrap import indent
 
 import pytest
 
@@ -479,32 +480,113 @@ configMapGenerator:
     assert result.returncode == 0, result.stdout
 
 
-@pytest.mark.parametrize("enabled_use", [
-    "resources:\n  - ../shared/nested/config.yaml\n",
-    "configMapGenerator:\n  - name: cfg\n    files:\n      - config.yaml=../shared/nested/config.yaml\n",
-    None,
-], ids=["resource", "generator", "implicit-resource"])
-@pytest.mark.parametrize("local_value", [False, True], ids=["missing-key", "local-key"])
-def test_secret_keys_shared_disabled_generator_input(tmp_path, enabled_use, local_value):
+SHARED_CONFIG = """apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cfg
+data:
+  value: ${SECRET_NEW}
+"""
+DISABLED_CONFIG = SHARED_CONFIG.replace("  name: cfg", """  name: literal
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled""")
+SHARED_GENERATOR = """configMapGenerator:
+  - name: cfg
+    files:
+      - config.yaml=../shared/nested/config.yaml
+"""
+BUILTIN_GENERATOR = """apiVersion: builtin
+kind: ConfigMapGenerator
+metadata: {name: cfg}
+files: [../shared/nested/config.yaml]
+"""
+
+
+def shared_generator_input(second_use, content=SHARED_CONFIG, local_value=False):
     post_build = "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n" if local_value else ""
-    enabled_path = "shared" if enabled_use is None else "enabled"
+    second_path = "shared" if second_use is None else "second"
     manifests = {
         "ks.yaml": (
             "kind: Kustomization\nspec:\n  path: ./kubernetes/disabled\n"
-            f"---\nkind: Kustomization\nspec:\n  path: ./kubernetes/{enabled_path}\n{post_build}"
+            f"---\nkind: Kustomization\nspec:\n  path: ./kubernetes/{second_path}\n{post_build}"
         ),
-        "disabled/kustomization.yaml": (
-            "configMapGenerator:\n  - name: cfg\n    files:\n      - ../shared/nested/config.yaml\n"
+        "disabled/kustomization.yaml": SHARED_GENERATOR + (
             "    options:\n      annotations:\n        kustomize.toolkit.fluxcd.io/substitute: disabled\n"
         ),
-        "shared/nested/config.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cfg\n"
-                                     "data:\n  value: ${SECRET_NEW}\n",
+        "shared/nested/config.yaml": content,
     }
-    if enabled_use is not None:
-        manifests["enabled/kustomization.yml"] = enabled_use
-    result = secret_keys(tmp_path, manifests)
+    if second_use is not None:
+        manifests["second/kustomization.yml"] = second_use
+    return manifests
+
+
+@pytest.mark.parametrize("enabled_use, extra, content", [
+    ("resources: [../shared/nested/config.yaml]\n", {}, SHARED_CONFIG),
+    (SHARED_GENERATOR, {}, SHARED_CONFIG),
+    (None, {}, SHARED_CONFIG),
+    ("generators: [plugins/config.yaml]\n", {"second/plugins/config.yaml": BUILTIN_GENERATOR}, SHARED_CONFIG),
+    ("generators: [plugins]\n", {
+        "second/plugins/kustomization.yaml": "resources: [config.yaml]\n",
+        "second/plugins/config.yaml": BUILTIN_GENERATOR,
+    }, SHARED_CONFIG),
+    ("generators:\n  - |\n" + indent(BUILTIN_GENERATOR, "    "), {}, SHARED_CONFIG),
+    ("bases: [../shared]\n", {"shared/Kustomization": "resources: [nested/config.yaml]\n"}, SHARED_CONFIG),
+    ("configMapGenerator:\n  - name: cfg\n    env: ../shared/nested/config.yaml\n", {}, "KEY=${SECRET_NEW}\n"),
+    (SHARED_GENERATOR, {}, DISABLED_CONFIG),
+    ("generatorOptions:\n  labels:\n    kustomize.toolkit.fluxcd.io/substitute: disabled\n"
+     + SHARED_GENERATOR + "    options:\n      labels:\n        kustomize.toolkit.fluxcd.io/substitute: enabled\n",
+     {}, SHARED_CONFIG),
+], ids=["resource", "generator", "implicit-resource", "builtin", "builtin-dir", "builtin-inline", "bases", "env",
+        "disabled-resource-as-data", "override-label"])
+@pytest.mark.parametrize("local_value", [False, True], ids=["missing-key", "local-key"])
+def test_secret_keys_shared_disabled_generator_input(tmp_path, enabled_use, extra, content, local_value):
+    manifests = shared_generator_input(enabled_use, content, local_value)
+    result = secret_keys(tmp_path, {**manifests, **extra})
     if local_value:
         assert result.returncode == 0, result.stdout
     else:
         assert result.returncode == 1, result.stdout
         assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout
+
+
+@pytest.mark.parametrize("second_use", [
+    SHARED_GENERATOR.replace("configMapGenerator", "secretGenerator"),
+    "generatorOptions:\n  labels:\n    kustomize.toolkit.fluxcd.io/substitute: disabled\n" + SHARED_GENERATOR,
+    SHARED_GENERATOR + "    options:\n      labels:\n        kustomize.toolkit.fluxcd.io/substitute: disabled\n",
+], ids=["secret", "shared-label", "own-label"])
+def test_secret_keys_shared_literal_generator_inputs(tmp_path, second_use):
+    result = secret_keys(tmp_path, shared_generator_input(second_use))
+    assert result.returncode == 0, result.stdout
+
+
+def test_secret_keys_generator_and_resource_use_different_references(tmp_path):
+    # Only the ConfigMap generator needs the variable from the disabled document.
+    content = DISABLED_CONFIG + "---\n" + SHARED_CONFIG.replace("SECRET_NEW", "SECRET_OTHER")
+    manifests = shared_generator_input("resources: [../shared/nested/config.yaml]\n", content)
+    manifests["ks.yaml"] += (
+        "  postBuild:\n    substitute:\n      SECRET_OTHER: demo\n"
+        "---\nkind: Kustomization\nspec:\n  path: ./kubernetes/third\n"
+        "  postBuild:\n    substitute:\n      SECRET_OTHER: demo\n"
+    )
+    manifests["third/kustomization.yaml"] = SHARED_GENERATOR
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 1, result.stdout
+    assert "SECRET_NEW" in result.stdout
+    assert "SECRET_OTHER" not in result.stdout
+
+    manifests["ks.yaml"] += "      SECRET_NEW: demo\n"
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("use", ["resources: [../shared/nested/config.yaml]\n", None], ids=["explicit", "implicit"])
+def test_secret_keys_resource_opt_out_per_document(tmp_path, use):
+    manifests = shared_generator_input(use, DISABLED_CONFIG)
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 0, result.stdout
+
+    manifests["shared/nested/config.yaml"] += "---\n" + SHARED_CONFIG.replace("SECRET_NEW", "SECRET_OTHER")
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 1, result.stdout
+    assert "SECRET_OTHER" in result.stdout
+    assert "SECRET_NEW" not in result.stdout
