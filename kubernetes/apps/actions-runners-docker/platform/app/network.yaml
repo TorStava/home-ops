@@ -53,6 +53,13 @@ spec:
         - matchPattern: "*.${RUNNERS_WORDPRESS_DOMAIN}"
         - matchName: ${RUNNERS_GOOGLE_FONTS_DOMAIN}
         - matchName: ${RUNNERS_GOOGLE_FONTS_CDN_DOMAIN}
+        - matchName: ${RUNNERS_ALPINE_DOMAIN}
+        - matchPattern: "*.${RUNNERS_ALPINE_DOMAIN}"
+        - matchName: ${RUNNERS_DEBIAN_DOMAIN}
+        - matchPattern: "*.${RUNNERS_DEBIAN_DOMAIN}"
+        - matchName: ${RUNNERS_PLAYWRIGHT_DOMAIN}
+        - matchPattern: "*.${RUNNERS_PLAYWRIGHT_DOMAIN}"
+        - matchName: ${RUNNERS_PLAYWRIGHT_CDN_DOMAIN}
         - matchName: ${RUNNERS_NODE_DOMAIN}
         - matchPattern: "*.${RUNNERS_NODE_DOMAIN}"
         - matchName: ${RUNNERS_MISE_DOMAIN}

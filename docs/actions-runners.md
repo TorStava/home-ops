@@ -182,6 +182,7 @@ CDN and these Docker-only destinations on TCP port 443.
 | `RUNNERS_WORDPRESS_DOMAIN` | WordPress and `*.${RUNNERS_WORDPRESS_DOMAIN}` for API, source and package downloads |
 | `RUNNERS_GOOGLE_FONTS_DOMAIN` | Google Fonts stylesheet host only |
 | `RUNNERS_GOOGLE_FONTS_CDN_DOMAIN` | Google Fonts file host only |
+| `RUNNERS_ALPINE_DOMAIN`, `RUNNERS_DEBIAN_DOMAIN`, `RUNNERS_PLAYWRIGHT_DOMAIN`, `RUNNERS_PLAYWRIGHT_CDN_DOMAIN` | Alpine, Debian and Playwright domains and their direct subdomains for package and browser downloads. Only the exact Playwright CDN host is allowed. |
 
 Only the package archive and security repositories allow both HTTP and HTTPS.
 APT verifies signed package indexes. Add new destinations to the policy, key
@@ -257,7 +258,6 @@ The names below are proposed variables only. No policy grants them yet.
 
 | Proposed variable | Host to resolve for the pinned version |
 | --- | --- |
-| `RUNNERS_PLAYWRIGHT_CDN_DOMAIN` | Playwright CDN for browser builds, FFmpeg and Chrome for Testing |
 | `RUNNERS_PLAYWRIGHT_DOWNLOAD_DOMAIN` | Microsoft PRSS download host for the ESRP mirror and redirects |
 | `RUNNERS_PLAYWRIGHT_STORAGE_DOMAIN` | Google Cloud Storage host for the Chrome for Testing redirect |
 
@@ -280,6 +280,7 @@ All live in the store's cluster secret item and are listed in `scripts/cluster-s
 `RUNNERS_NPM_DOMAIN`, `RUNNERS_PYPI_DOMAIN`, `RUNNERS_PYPI_FILES_DOMAIN`, `RUNNERS_PACKAGIST_DOMAIN`,
 `RUNNERS_DOCKER_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN`, `RUNNERS_DOCKER_LEGACY_CDN_DOMAIN`,
 `RUNNERS_MCR_DOMAIN`, `RUNNERS_WORDPRESS_DOMAIN`, `RUNNERS_GOOGLE_FONTS_DOMAIN`, `RUNNERS_GOOGLE_FONTS_CDN_DOMAIN`,
+`RUNNERS_ALPINE_DOMAIN`, `RUNNERS_DEBIAN_DOMAIN`, `RUNNERS_PLAYWRIGHT_DOMAIN`, `RUNNERS_PLAYWRIGHT_CDN_DOMAIN`,
 `RUNNERS_APT_ARCHIVE_DOMAIN`, `RUNNERS_APT_SECURITY_DOMAIN`, `RUNNERS_SIGSTORE_DOMAIN`, `RUNNERS_QUAY_DOMAIN`, `RUNNERS_NODE_DOMAIN`, `RUNNERS_MISE_DOMAIN` (service root hostnames, no wildcard; the policy
 adds the subdomain patterns), `RUNNERS_APP_SECRET_ITEM`, `RUNNERS_APP_BR_SECRET_ITEM`, `RUNNERS_BR_ORG_URL`, and `RUNNERS_REPO_<n>_URL` (the repository URL a scale set
 registers against). Confirm each required key reached the live Secret before enabling the set
