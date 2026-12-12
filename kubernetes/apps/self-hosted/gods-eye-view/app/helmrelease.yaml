@@ -13,10 +13,6 @@ spec:
     mode: enabled
 
   values:
-    defaultPodOptions:
-      securityContext:
-        seccompProfile:
-          type: RuntimeDefault
     controllers:
       gods-eye-view:
         replicas: 1
@@ -30,6 +26,8 @@ spec:
             runAsUser: 1000
             runAsGroup: 1000
             runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
 
         # Upstream's image runs the Vite dev server: ~1000 unbundled module
         # requests per page load, each through Cloudflare and the authentik

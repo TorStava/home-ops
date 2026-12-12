@@ -102,8 +102,10 @@ At the time of this follow-up, the manifest inventory lists 52 self-hosted HelmR
 51 releases it classifies as app-template, those missing both pod-level and container-level seccomp
 fall from 39 to 2. Those two are Afterword, which is owned by its product lead, and Collabora,
 which uses namespace and chroot jails. The inventory checks for the presence of a control anywhere
-in a release. Check the rendered pod template for every application and init container. Verify
-Forgejo's upstream chart against its rendered manifests. The remaining startup exceptions are
+in a release. Check the rendered pod template for every application and init container. In
+app-template 5.3.0, a controller's pod security context replaces the default security context.
+Gods Eye View and FiveFilters therefore set `RuntimeDefault` directly on their controllers.
+Verify Forgejo's upstream chart against its rendered manifests. The remaining startup exceptions are
 recorded in [the kubeconform allowlist comments](../scripts/kubeconform.allowlist).
 
 Turvis (including the releases in its subtree), Slektly, and Afterword are outside this pass.
