@@ -7,6 +7,7 @@ from pathlib import Path
 from textwrap import indent
 
 import pytest
+import yaml
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 APP = Path("kubernetes/apps/security/authentik/app")
@@ -590,3 +591,76 @@ def test_secret_keys_resource_opt_out_per_document(tmp_path, use):
     assert result.returncode == 1, result.stdout
     assert "SECRET_OTHER" in result.stdout
     assert "SECRET_NEW" not in result.stdout
+
+
+@pytest.mark.parametrize("local_value", [False, True], ids=["missing-key", "local-key"])
+def test_secret_keys_secret_input_used_as_patch(tmp_path, local_value):
+    manifests = shared_generator_input(
+        "resources: [target.yaml]\npatches:\n  - path: ../shared/nested/config.yaml\n",
+        local_value=local_value,
+    )
+    manifests["disabled/kustomization.yaml"] = SHARED_GENERATOR.replace("configMapGenerator", "secretGenerator")
+    manifests["second/target.yaml"] = SHARED_CONFIG.replace("${SECRET_NEW}", "original")
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == (0 if local_value else 1), result.stdout
+    if not local_value:
+        assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout
+
+
+@pytest.mark.parametrize("field", ["annotations", "labels"])
+@pytest.mark.parametrize("generated", [False, True], ids=["resource", "config-map"])
+@pytest.mark.parametrize("setting", ["enabled", "disabled"])
+def test_secret_keys_overlay_substitution_per_consumer(tmp_path, field, generated, setting):
+    key = "kustomize.toolkit.fluxcd.io/substitute"
+    original = "disabled" if setting == "enabled" else "enabled"
+    overlay = {"resources": ["../base"]}
+    if field == "annotations":
+        overlay["commonAnnotations"] = {key: setting}
+    else:
+        overlay["labels"] = [{"pairs": {key: setting}}]
+    content = yaml.safe_load(SHARED_CONFIG)
+    if generated:
+        base = yaml.safe_load(SHARED_GENERATOR)
+        base["configMapGenerator"][0]["options"] = {field: {key: original}}
+    else:
+        base = {"resources": ["../shared/nested/config.yaml"]}
+        content["metadata"][field] = {key: original}
+    manifests = {
+        "shared/nested/config.yaml": yaml.safe_dump(content),
+        "base/kustomization.yaml": yaml.safe_dump(base),
+        "overlay/kustomization.yaml": yaml.safe_dump(overlay),
+        "ks.yaml": (
+            "kind: Kustomization\nspec:\n  path: ./kubernetes/base\n"
+            "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n"
+            "---\nkind: Kustomization\nspec:\n  path: ./kubernetes/overlay\n"
+        ),
+    }
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == (1 if setting == "enabled" else 0), result.stdout
+    if setting == "enabled":
+        assert "unknown cluster-secrets key SECRET_NEW" in result.stdout
+
+
+def test_secret_keys_overlay_enabling_label_keeps_disabled_annotation(tmp_path):
+    manifests = shared_generator_input(
+        "resources: [../shared/nested/config.yaml]\n"
+        "labels:\n  - pairs:\n      kustomize.toolkit.fluxcd.io/substitute: enabled\n",
+        DISABLED_CONFIG,
+    )
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("disabled_wrapper, item, expected", [
+    (True, SHARED_CONFIG, 1),
+    (False, DISABLED_CONFIG, 0),
+], ids=["disabled-wrapper", "disabled-item"])
+def test_secret_keys_list_substitution_per_item(tmp_path, disabled_wrapper, item, expected):
+    wrapper = {"apiVersion": "v1", "kind": "List", "items": [yaml.safe_load(item)]}
+    if disabled_wrapper:
+        wrapper["metadata"] = {"annotations": {"kustomize.toolkit.fluxcd.io/substitute": "disabled"}}
+    manifests = shared_generator_input("resources: [../shared/nested/config.yaml]\n", yaml.safe_dump(wrapper))
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == expected, result.stdout
+    if expected:
+        assert "unknown cluster-secrets key SECRET_NEW" in result.stdout

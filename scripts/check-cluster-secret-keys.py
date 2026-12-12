@@ -154,25 +154,43 @@ KUSTOMIZATION_NAMES = {"kustomization.yaml", "kustomization.yml", "Kustomization
 SUBSTITUTE = "kustomize.toolkit.fluxcd.io/substitute"
 
 
+# An overlay can replace an annotation without replacing a label, or vice versa.
+Settings = dict[str, str]
+
+
+def settings(metadata) -> Settings:
+    result = {}
+    if isinstance(metadata, dict):
+        for key in ("annotations", "labels"):
+            values = metadata.get(key)
+            if isinstance(values, dict) and SUBSTITUTE in values:
+                result[key] = values[SUBSTITUTE]
+    return result
+
+
+def transformations(doc: dict) -> Settings:
+    result = settings({"annotations": doc.get("commonAnnotations"), "labels": doc.get("commonLabels")})
+    for label in doc.get("labels") or []:
+        if isinstance(label, dict):
+            result.update(settings({"labels": label.get("pairs")}))
+    return result
+
+
+@dataclass
+class Kustomization:
+    paths: set[Path] = field(default_factory=set)
+    patches: set[Path] = field(default_factory=set)
+    overrides: Settings = field(default_factory=dict)
+    # None denotes a Secret, whose data is base64-encoded before substitution.
+    generators: list[tuple[set[Path], Settings | None]] = field(default_factory=list)
+
+
 @dataclass
 class BuildInputs:
-    # A resource can opt out per document. A generator consumes the entire file.
-    paths: set[Path] = field(default_factory=set)
+    # The same base can be reached through overlays with different settings.
+    paths: dict[Path, list[Settings]] = field(default_factory=dict)
     config_files: set[Path] = field(default_factory=set)
     literal_files: set[Path] = field(default_factory=set)
-
-
-def substitution_disabled(options, defaults=None) -> bool:
-    """Per-generator options override the corresponding generatorOptions keys."""
-    def values(source, field):
-        value = source.get(field) if isinstance(source, dict) else None
-        return value if isinstance(value, dict) else {}
-
-    for field in ("annotations", "labels"):
-        default = values(defaults, field).get(SUBSTITUTE)
-        if values(options, field).get(SUBSTITUTE, default) == "disabled":
-            return True
-    return False
 
 
 def documents(source: Path | str):
@@ -184,7 +202,7 @@ def documents(source: Path | str):
         return
 
 
-def generator_documents(directory: Path, entry: str, inputs: dict[Path, BuildInputs]):
+def generator_documents(directory: Path, entry: str, inputs: dict[Path, Kustomization]):
     """Kustomize accepts inline plugins, plugin files and directories of resources."""
     if "\n" in entry or entry.lstrip().startswith("{"):
         yield from documents(entry)
@@ -198,16 +216,16 @@ def generator_documents(directory: Path, entry: str, inputs: dict[Path, BuildInp
         yield from documents(path)
 
 
-def generators(directory: Path, doc: dict, inputs: dict[Path, BuildInputs]):
-    """Yield each generator and whether Flux sees its input as literal data."""
+def generators(directory: Path, doc: dict, inputs: dict[Path, Kustomization]):
+    """Yield generators with their metadata before overlay transformations."""
     for key in ("configMapGenerator", "secretGenerator"):
         for gen in doc.get(key) or []:
             if not isinstance(gen, dict):
                 continue
             if gen.get("env"):
                 gen = {**gen, "envs": [*(gen.get("envs") or []), gen["env"]]}
-            disabled = substitution_disabled(gen.get("options"), doc.get("generatorOptions"))
-            yield gen, key == "secretGenerator" or disabled
+            options = settings(doc.get("generatorOptions")) | settings(gen.get("options"))
+            yield gen, options if key == "configMapGenerator" else None
 
     # Built-in plugins use only their own options, even with generatorOptions set.
     for entry in doc.get("generators") or []:
@@ -215,10 +233,10 @@ def generators(directory: Path, doc: dict, inputs: dict[Path, BuildInputs]):
             if not isinstance(gen, dict) or gen.get("apiVersion") != "builtin":
                 continue
             if gen.get("kind") in ("ConfigMapGenerator", "SecretGenerator"):
-                yield gen, gen["kind"] == "SecretGenerator" or substitution_disabled(gen.get("options"))
+                yield gen, settings(gen.get("options")) if gen["kind"] == "ConfigMapGenerator" else None
 
 
-def kustomize_inputs() -> dict[Path, BuildInputs]:
+def kustomize_inputs() -> dict[Path, Kustomization]:
     """Resolve resources first since generators can refer to other Kustomizations."""
     inputs = {}
     declarations = {}
@@ -226,26 +244,28 @@ def kustomize_inputs() -> dict[Path, BuildInputs]:
         if file.name not in KUSTOMIZATION_NAMES:
             continue
         directory = file.parent.resolve()
-        declared = inputs.setdefault(directory, BuildInputs())
+        declared = inputs.setdefault(directory, Kustomization())
         doc = next(documents(file), None)
         if not isinstance(doc, dict):
             continue
         declarations[directory] = doc
+        declared.overrides = transformations(doc)
+        for patch in doc.get("patches") or []:
+            if isinstance(patch, dict) and patch.get("path"):
+                declared.patches.add((directory / str(patch["path"])).resolve())
         for key in ("resources", "bases", "components"):
             declared.paths.update((directory / str(entry)).resolve() for entry in doc.get(key) or [])
 
     for directory, doc in declarations.items():
         declared = inputs[directory]
-        for gen, literal in generators(directory, doc, inputs):
-            # Secret data is already base64-encoded when Flux runs envsubst.
-            paths = declared.literal_files if literal else declared.config_files
-            for entry in gen.get("files") or []:
-                paths.add((directory / str(entry).split("=", 1)[-1]).resolve())
+        for gen, options in generators(directory, doc, inputs):
+            paths = {(directory / str(entry).split("=", 1)[-1]).resolve() for entry in gen.get("files") or []}
             paths.update((directory / str(entry)).resolve() for entry in gen.get("envs") or [])
+            declared.generators.append((paths, options))
     return inputs
 
 
-def implicit_resources(base: Path, inputs: dict[Path, BuildInputs]):
+def implicit_resources(base: Path, inputs: dict[Path, Kustomization]):
     """Flux discovers YAML resources under a base with no Kustomize file."""
     for root, dirs, names in os.walk(base):
         directory = Path(root)
@@ -255,26 +275,35 @@ def implicit_resources(base: Path, inputs: dict[Path, BuildInputs]):
         yield from (directory / name for name in names if Path(name).suffix in (".yaml", ".yml"))
 
 
-def built(base: Path, components, inputs: dict[Path, BuildInputs]) -> BuildInputs:
+def built(base: Path, components, inputs: dict[Path, Kustomization]) -> BuildInputs:
     """Follow resources and components transitively for one Flux Kustomization."""
     build = BuildInputs()
-    todo = [base]
-    todo.extend(base / str(entry) for entry in components or [])
+    todo = [(base, {})]
+    base_settings = inputs[base].overrides if base in inputs else {}
+    todo.extend(((base / str(entry)).resolve(), base_settings) for entry in components or [])
     if base not in inputs:
-        todo.extend(implicit_resources(base, inputs))
+        todo.extend((path.resolve(), {}) for path in implicit_resources(base, inputs))
     while todo:
-        path = todo.pop().resolve()
-        if path in build.paths or not path.exists():
+        path, outer = todo.pop()
+        declared = inputs.get(path)
+        # Kustomize transforms inner resources first. The outermost value wins.
+        overrides = declared.overrides | outer if declared else outer
+        if overrides in build.paths.get(path, []) or not path.exists():
             continue
-        build.paths.add(path)
-        if path in inputs:
-            todo.extend(inputs[path].paths)
-            build.config_files.update(inputs[path].config_files)
-            build.literal_files.update(inputs[path].literal_files)
+        build.paths.setdefault(path, []).append(overrides)
+        if declared:
+            todo.extend((child, overrides) for child in declared.paths)
+            for patch in declared.patches:
+                build.paths.setdefault(patch, []).append(overrides)
+            for paths, options in declared.generators:
+                if options is None or "disabled" in (options | overrides).values():
+                    build.literal_files.update(paths)
+                else:
+                    build.config_files.update(paths)
     return build
 
 
-def consumers(inputs: dict[Path, BuildInputs]) -> list[tuple[BuildInputs, set[str]]]:
+def consumers(inputs: dict[Path, Kustomization]) -> list[tuple[BuildInputs, set[str]]]:
     """Inputs and names set locally for each Flux Kustomization."""
     scopes = []
     for file in files():
@@ -287,33 +316,58 @@ def consumers(inputs: dict[Path, BuildInputs]) -> list[tuple[BuildInputs, set[st
     return scopes
 
 
-def resource_references(text: str, raw: set[str]) -> set[str]:
-    """Exclude only the YAML documents whose metadata opts out of substitution."""
-    if SUBSTITUTE not in text:
+def expand_lists(doc):
+    """Kustomize expands Lists before Flux sees the individual resources."""
+    if isinstance(doc, dict) and doc.get("kind") == "List" and isinstance(doc.get("items"), list):
+        for item in doc["items"]:
+            yield from expand_lists(item)
+    else:
+        yield doc
+
+
+def resource_references(text: str, raw: set[str], overrides: Settings) -> set[str]:
+    """Apply the consumer's transformations to each resource independently."""
+    if "disabled" in overrides.values():
+        return set()
+    if SUBSTITUTE not in text and "List" not in text:
         return raw
-    loader = Loader(text)
     try:
         names = set()
-        while loader.check_node():
-            node = loader.get_node()
-            doc = loader.construct_document(node)
-            if isinstance(doc, dict) and substitution_disabled(doc.get("metadata")):
-                continue
-            names.update(REFERENCE.findall(text[node.start_mark.index:node.end_mark.index]))
+        # Keep scalar text, including values with custom YAML tags.
+        for doc in yaml.load_all(text, Loader=yaml.BaseLoader):
+            for item in expand_lists(doc):
+                metadata = settings(item.get("metadata")) if isinstance(item, dict) else {}
+                if "disabled" not in (metadata | overrides).values():
+                    names.update(REFERENCE.findall(str(item)))
         return names
     except yaml.YAMLError:
         # Non-manifest inputs (scripts, templates, etc.) still need a text scan.
         return raw
-    finally:
-        loader.dispose()
+
+
+def file_uses(scopes) -> dict[Path, list[tuple[Settings | None, set[str]]]]:
+    """Index each use by path. None means the entire file is ConfigMap data."""
+    uses = {}
+    for build, local in scopes:
+        for path in build.literal_files:
+            # Keep an empty entry so the enclosing directory can't re-enable it.
+            uses.setdefault(path, [])
+        for path in build.config_files:
+            uses.setdefault(path, []).append((None, local))
+        for path, overlays in build.paths.items():
+            uses.setdefault(path, []).extend((overrides, local) for overrides in overlays)
+    return uses
 
 
 def references(inputs, scopes) -> dict[str, list[str]]:
     """Map names missing from at least one substituting consumer to their files."""
     found: dict[str, list[str]] = {}
-    literal_files = set().union(*(item.literal_files for item in inputs.values()))
-    config_files = set().union(*(item.config_files for item in inputs.values()))
-    declared_paths = set().union(*(item.paths for item in inputs.values()))
+    # Include standalone builds without treating their bases as independent consumers.
+    scoped = file_uses(scopes)
+    children = {path for item in inputs.values() for path in item.paths}
+    roots = inputs.keys() - children - scoped.keys()
+    standalone = file_uses((built(root, None, inputs), set()) for root in roots)
+    uses = standalone | scoped
     for file in files():
         try:
             text = file.read_text()
@@ -322,31 +376,12 @@ def references(inputs, scopes) -> dict[str, list[str]]:
         raw = set(REFERENCE.findall(text))
         if not raw:
             continue
-        resource = resource_references(text, raw)
         here = file.resolve()
-        # A generator input is only an ordinary resource if the build includes it.
-        # For other files (e.g. patches), keep the enclosing directory's scope.
-        generator = here in literal_files or here in config_files
         missing = set()
-        consumed = False
-        for build, local in scopes:
-            if here in build.config_files:
-                names = raw
-            elif here in build.paths or (not generator and here.parent in build.paths):
-                names = resource
-            elif here in build.literal_files:
-                names = set()
-            else:
-                continue
+        # Fall back to the enclosing scope only for files without explicit uses.
+        for overrides, local in uses.get(here, uses.get(here.parent, [({}, set())])):
+            names = raw if overrides is None else resource_references(text, raw, overrides)
             missing.update(names - local)
-            consumed = True
-
-        # Also check standalone manifests and generators outside the Flux graph.
-        if not consumed:
-            if here in config_files:
-                missing = raw
-            elif here not in literal_files or here in declared_paths:
-                missing = resource
         for name in missing:
             found.setdefault(name, []).append(str(file))
     return found

@@ -23,13 +23,18 @@ The following references do not require a key in the live Secret.
 - `${VAR:-default}`, `${VAR:=default}` and `${VAR-default}`, which cannot fail when unset.
 - Names supplied by `postBuild.substitute` in every Kustomization that substitutes the reference.
 - Resources with the annotation or label `kustomize.toolkit.fluxcd.io/substitute: disabled`.
-  This applies to individual YAML documents and to generated ConfigMaps.
+  The check evaluates each YAML document, each item in a Kubernetes `List` and each generated
+  ConfigMap separately. The `List` wrapper's metadata does not apply to its items.
 - Secret generator inputs, which Kustomize base64-encodes before Flux runs substitution.
 
-The check follows each use of a shared file, including built-in generators listed under
-`generators` and the legacy `bases` and `env` fields. For example, a YAML document can opt
-out of substitution as a resource. If another Kustomization embeds the file in a ConfigMap
-with substitution enabled, that Kustomization still needs every key in the file.
+The check follows each use of a shared file, including `patches.path`, built-in generators
+listed under `generators` and the legacy `bases` and `env` fields. For example, a file used
+by a Secret generator can also patch a ConfigMap. The patch consumer still needs the keys
+in the patch when substitution is enabled.
+
+Each overlay can change substitution through `commonAnnotations`, `labels` or `commonLabels`.
+An overlay that changes a disabled annotation to `enabled` still leaves substitution off if
+the resource also has a disabled label.
 
 Variables from a `substituteFrom` ConfigMap are only checked if they start with `SECRET_` or
 appear in the fixture, so give them other names.
