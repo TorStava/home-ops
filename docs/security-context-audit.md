@@ -119,7 +119,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/qbittorrent` | nonroot 568 | yes | ALL | ro | RuntimeDefault; the Gluetun VPN sidecar keeps NET_ADMIN and its startup capabilities for tunnel and firewall setup. |
 | `downloads/radarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/radarr-4k` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
-| `downloads/recyclarr` | nonroot 568 | no | ALL | ro | media: Arr stack config |
+| `downloads/recyclarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/sabnzbd` | nonroot 568 | no | ALL | ro | media: NFS downloads |
 | `downloads/sonarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
 | `downloads/sonarr-4k` | nonroot 568 | no | ALL | ro | media: NFS media mount |
