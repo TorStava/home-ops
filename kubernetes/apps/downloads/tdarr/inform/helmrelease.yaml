@@ -20,6 +20,7 @@ spec:
   values:
     defaultPodOptions:
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 568
@@ -30,6 +31,9 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           node:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: [ALL] }
             image:
               repository: ghcr.io/deathbybandaid/tdarr_inform
               # Upstream publishes no version tags; keep the pinned latest digest.

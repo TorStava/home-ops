@@ -30,3 +30,9 @@ Deployment pgadmin /spec/template/spec/initContainers/0/securityContext props=fs
 # read-only run first, and dnscrypt-proxy is on the DNS path. Tracked in docs/kubeconform.md.
 Deployment dnscrypt-proxy /spec/template/spec/containers/0/securityContext props=readOnlyRootFileSystem  # readOnlyRootFileSystem typo, not enforced
 StatefulSet pihole /spec/template/spec/containers/0/securityContext props=fsGroup,fsGroupChangePolicy,readOnlyRootFileSystem  # readOnlyRootFileSystem typo and container-level fsGroup
+
+# Security context exceptions (inventory notes only, no schema errors suppressed).
+# downloads/bazarr/subgen: capabilities.drop — startup creates the PUID/PGID account, chowns paths, and switches user with gosu.
+# downloads/qbittorrent: capabilities.drop — the Gluetun VPN sidecar keeps NET_ADMIN and its startup capabilities for tunnel and firewall setup.
+# downloads/tdarr: capabilities.drop — s6 starts as root to chown mounts and switch to the configured UID and GID.
+# downloads/tdarr/node: capabilities.drop — s6 starts as root to chown mounts and switch to the configured UID and GID.

@@ -22,7 +22,9 @@ spec:
       strategy: rollback
       retries: 3
   values:
-    defaultPodOptions: {}
+    defaultPodOptions:
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
       # affinity:
       #   nodeAffinity:
       #     preferredDuringSchedulingIgnoredDuringExecution:
@@ -71,6 +73,7 @@ spec:
                 cpu: 10m
                 memory: 250Mi
             securityContext:
+              allowPrivilegeEscalation: false
               runAsUser: 0
               runAsGroup: 0
               fsGroup: 568

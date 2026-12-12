@@ -43,6 +43,7 @@ spec:
       # The pod sandbox reaps orphaned processes; the Seerr image has no init.
       shareProcessNamespace: true
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
     service:

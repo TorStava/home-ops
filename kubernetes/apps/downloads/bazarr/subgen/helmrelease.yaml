@@ -21,12 +21,17 @@ spec:
     remediation:
       retries: 3
   values:
+    defaultPodOptions:
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
     controllers:
       *app :
         annotations:
           reloader.stakater.com/auto: "true"
         containers:
           app:
+            securityContext:
+              allowPrivilegeEscalation: false
             image:
               repository: mccloud/subgen
               tag: 2026.12.6-cpu@sha256:27db8c46078a23123c34245e38d8e565907a1ff1c425b347559212b8aad005fd
