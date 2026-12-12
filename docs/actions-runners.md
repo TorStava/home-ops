@@ -212,6 +212,19 @@ container logs and verify that `/__e/node24/bin/node` runs in the job
 container. Until verified, use explicit `docker run` with the working
 directory mounted from `_work`.
 
+When a Compose service writes to the checkout, run it as the runner. For
+example, with a `tools` service that mounts the checkout as its working directory,
+run `docker compose run --build --rm --user "$(id -u):$(id -g)" tools composer install`.
+The rootless daemon maps UID and GID 1001 to the same IDs in the pod. Files
+under a setgid checkout inherit group 1000 and still belong to UID 1001.
+Remove any workaround that runs as UID 1000 once the new pods are in use.
+
+Container root (including `--user 0`) writes as pod UID 1000. The runner
+cannot clean out a populated `vendor/` owned by that user with mode `2755`.
+If a tool requires root, set `umask 002` inside that container before it
+creates directories and ensure they stay group-writable under the setgid
+checkout. See [checking bind mounts](runbooks/runner-cache.md#check-bind-mount-ownership).
+
 The Docker socket and volumes are pod-local. There is no host socket or
 hostPath. The runner gets no service-account token. ARC needs the App
 credential Secret in the namespace and creates a short-lived registration Secret per runner; no

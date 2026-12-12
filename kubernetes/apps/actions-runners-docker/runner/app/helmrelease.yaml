@@ -115,9 +115,9 @@ spec:
             command: ["sh", "-c"]
             args:
               - |
-                # Exclude pod UID 0 and rootless UID 1000, but include inner UID 65534.
-                printf "rootless:1:999\nrootless:1001:64535\n" > /etc/subuid
-                printf "rootless:1:999\nrootless:1001:64535\n" > /etc/subgid
+                # Inner root uses pod ID 1000. Map inner 1000 to 65535 so the runner
+                # (1001) and nobody (65534) keep their IDs on bind mounts.
+                printf "rootless:1:999\nrootless:65535:1\nrootless:1001:64534\n" | tee /etc/subuid > /etc/subgid
                 chown 1000:1000 /runner-docker
                 chmod 0770 /runner-docker
                 exec su rootless -s /bin/sh -c '

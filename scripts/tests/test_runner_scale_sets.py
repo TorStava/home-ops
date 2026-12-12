@@ -60,6 +60,24 @@ def test_docker_job_mounts(docker_values):
     assert init["volumeMounts"][0]["name"] == externals["name"]
 
 
+def test_rootless_runner_ids(docker_values, tmp_path):
+    runner, daemon = docker_values["template"]["spec"]["containers"]
+    # RootlessKit assigns inner IDs from 1 in file order. ID 0 uses the daemon user.
+    setup, _ = daemon["args"][0].split("chown 1000:1000", 1)
+    subprocess.run(["sh", "-ec", setup.replace("/etc/sub", "./sub")], cwd=tmp_path, check=True)
+    for name, field in (("subuid", "runAsUser"), ("subgid", "runAsGroup")):
+        mapping = [1000]
+        for line in (tmp_path / name).read_text().splitlines():
+            user, start, count = line.split(":")
+            assert user == "rootless"
+            mapping.extend(range(int(start), int(start) + int(count)))
+        runner_id = runner["securityContext"][field]
+        assert mapping[runner_id] == runner_id
+        assert mapping[1000] == 65535
+        assert mapping[1:1000] == list(range(1, 1000))
+        assert mapping[1001:] == list(range(1001, 65535))
+
+
 def test_rootless_mirrors(docker_values, tmp_path):
     containers = docker_values["template"]["spec"]["containers"]
     command = next(c["args"][0] for c in containers if c["name"] == "dind")
