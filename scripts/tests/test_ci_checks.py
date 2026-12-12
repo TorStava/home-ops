@@ -660,7 +660,9 @@ def test_secret_keys_overlay_enabling_label_keeps_disabled_annotation(tmp_path):
     assert result.returncode == 0, result.stdout
 
 
-@pytest.mark.parametrize("change", ["patch", "flux-patch", "implicit-flux-patch", "component", "merge"])
+@pytest.mark.parametrize("change", [
+    "patch", "flux-patch", "implicit-flux-patch", "component", "merge", "remove-labels", "flux-remove-labels",
+])
 @pytest.mark.parametrize("setting", ["enabled", "disabled"])
 def test_secret_keys_transformed_generator(tmp_path, change, setting):
     key = "kustomize.toolkit.fluxcd.io/substitute"
@@ -676,7 +678,7 @@ def test_secret_keys_transformed_generator(tmp_path, change, setting):
         ),
         "shared/nested/config.yaml": SHARED_CONFIG,
     }
-    if change.endswith("patch"):
+    if change.endswith(("patch", "remove-labels")):
         base["configMapGenerator"].append({
             "name": "other", "files": ["other.txt"], "options": {"labels": {key: "disabled"}},
         })
@@ -684,11 +686,15 @@ def test_secret_keys_transformed_generator(tmp_path, change, setting):
         patch = yaml.safe_dump({
             "apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "cfg", "labels": {key: setting}},
         })
-        if change == "patch":
+        target = {}
+        if change.endswith("remove-labels"):
+            patch = "- op: remove\n  path: /metadata/labels\n"
+            target = {"target": {"kind": "ConfigMap", "name": "cfg"}}
+        if change in ("patch", "remove-labels"):
             manifests["overlay/patch.yaml"] = patch
-            overlay["patches"] = [{"path": "patch.yaml"}]
+            overlay["patches"] = [{"path": "patch.yaml", **target}]
         else:
-            manifests["ks.yaml"] += "  patches:\n    - patch: |\n" + indent(patch, "        ")
+            manifests["ks.yaml"] += indent(yaml.safe_dump({"patches": [{"patch": patch, **target}]}), "  ")
     elif change == "component":
         overlay["components"] = ["../first", "../second"]
         for name, value in [("first", original), ("second", setting)]:
@@ -705,10 +711,41 @@ def test_secret_keys_transformed_generator(tmp_path, change, setting):
     if change != "implicit-flux-patch":
         manifests["overlay/kustomization.yaml"] = yaml.safe_dump(overlay)
     result = secret_keys(tmp_path, manifests)
+    enabled = setting == "enabled" or change.endswith("remove-labels")
+    assert result.returncode == int(enabled), result.stdout
+    if enabled:
+        assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout
+        assert "SECRET_OTHER" not in result.stdout
+
+
+@pytest.mark.parametrize("change", ["component", "patch", "flux-patch"])
+@pytest.mark.parametrize("setting", ["enabled", "disabled"])
+def test_secret_keys_transformed_resource(tmp_path, change, setting):
+    key = "kustomize.toolkit.fluxcd.io/substitute"
+    resource = yaml.safe_load(SHARED_CONFIG)
+    resource["metadata"]["labels"] = {key: "disabled" if setting == "enabled" else "enabled"}
+    overlay = {"resources": ["../shared/nested/config.yaml"]}
+    manifests = shared_generator_input("", yaml.safe_dump(resource))
+    if change == "component":
+        overlay["components"] = ["../component"]
+        manifests["component/kustomization.yaml"] = yaml.safe_dump({
+            "apiVersion": "kustomize.config.k8s.io/v1alpha1", "kind": "Component",
+            "labels": [{"pairs": {key: setting}}],
+        })
+    else:
+        patch = yaml.safe_dump({
+            "apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "cfg", "labels": {key: setting}},
+        })
+        if change == "patch":
+            manifests["second/patch.yaml"] = patch
+            overlay["patches"] = [{"path": "patch.yaml"}]
+        else:
+            manifests["ks.yaml"] += "  patches:\n    - patch: |\n" + indent(patch, "        ")
+    manifests["second/kustomization.yml"] = yaml.safe_dump(overlay)
+    result = secret_keys(tmp_path, manifests)
     assert result.returncode == (1 if setting == "enabled" else 0), result.stdout
     if setting == "enabled":
         assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout
-        assert "SECRET_OTHER" not in result.stdout
 
 
 @pytest.mark.parametrize("disabled_wrapper, item, expected", [

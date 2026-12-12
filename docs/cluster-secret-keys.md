@@ -37,11 +37,11 @@ Each overlay can change substitution through `commonAnnotations`, `labels` or `c
 An overlay that changes a disabled annotation to `enabled` still leaves substitution off if
 the resource also has a disabled label.
 
-When a patch or component changes the substitution setting on a generated ConfigMap, or
-a generator merges or replaces data, the check uses `kubectl kustomize` to see which keys
-remain in enabled ConfigMaps. It applies Flux `spec.patches` and `spec.components` in a
-temporary copy. For example, a merge that enables substitution also enables it for any
-files retained from the base generator.
+For patched builds, components that set substitution, and generator merges or replacements,
+the check uses `kubectl kustomize` to see which keys remain in resources with substitution
+enabled. This includes ordinary resources and generated ConfigMaps. For example, removing
+all labels can re-enable a ConfigMap without naming the substitution label in the patch.
+The check applies Flux `spec.patches` and `spec.components` in a temporary copy.
 
 Variables from a `substituteFrom` ConfigMap are only checked if they start with `SECRET_` or
 appear in the fixture, so give them other names.

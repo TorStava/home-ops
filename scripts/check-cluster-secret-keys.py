@@ -186,7 +186,7 @@ class Kustomization:
     paths: set[Path] = field(default_factory=set)
     patches: set[Path] = field(default_factory=set)
     overrides: Settings = field(default_factory=dict)
-    transforms_generators: bool = False
+    needs_render: bool = False
     # None denotes a Secret, whose data is base64-encoded before substitution.
     generators: list[tuple[set[Path], Settings | None]] = field(default_factory=list)
 
@@ -257,23 +257,21 @@ def kustomize_inputs() -> dict[Path, Kustomization]:
             continue
         declarations[directory] = doc
         declared.overrides = transformations(doc)
-        declared.transforms_generators = doc.get("kind") == "Component" and bool(declared.overrides)
+        declared.needs_render = doc.get("kind") == "Component" and bool(declared.overrides)
         for field in ("patches", "patchesJson6902", "patchesStrategicMerge"):
             for patch in doc.get(field) or []:
+                # A patch can drop an entire metadata map without naming the setting.
+                declared.needs_render = True
                 path = patch.get("path") if isinstance(patch, dict) else patch
                 if path and "\n" not in str(path) and not str(path).lstrip().startswith("{"):
-                    source = (directory / str(path)).resolve()
-                    declared.patches.add(source)
-                    if source.is_file():
-                        patch = source.read_text()
-                declared.transforms_generators |= "substitute" in str(patch)
+                    declared.patches.add((directory / str(path)).resolve())
         for key in ("resources", "bases", "components"):
             declared.paths.update((directory / str(entry)).resolve() for entry in doc.get(key) or [])
 
     for directory, doc in declarations.items():
         declared = inputs[directory]
         for gen, options in generators(directory, doc, inputs):
-            declared.transforms_generators |= gen.get("behavior") in ("merge", "replace")
+            declared.needs_render |= gen.get("behavior") in ("merge", "replace")
             paths = {(directory / str(entry).split("=", 1)[-1]).resolve() for entry in gen.get("files") or []}
             paths.update((directory / str(entry)).resolve() for entry in gen.get("envs") or [])
             declared.generators.append((paths, options))
@@ -290,7 +288,7 @@ def implicit_resources(base: Path, inputs: dict[Path, Kustomization]):
         yield from (directory / name for name in names if Path(name).suffix in (".yaml", ".yml"))
 
 
-def rendered_config_keys(base: Path, components, patches, inputs) -> set[str]:
+def rendered_keys(base: Path, components, patches, inputs) -> set[str]:
     """Let Kustomize resolve patch targets, component order and generator merges."""
     relative = base.relative_to(ROOT.resolve())
     with tempfile.TemporaryDirectory() as tmp:
@@ -316,19 +314,15 @@ def rendered_config_keys(base: Path, components, patches, inputs) -> set[str]:
             capture_output=True, text=True,
         )
         if result.returncode:
-            sys.exit(f"Could not render {ROOT / relative} to check ConfigMap substitution. Check the Kustomization.")
-    names = set()
-    for item in yaml.load_all(result.stdout, Loader=yaml.BaseLoader):
-        if item and item.get("kind") == "ConfigMap" and "disabled" not in settings(item.get("metadata")).values():
-            names.update(REFERENCE.findall(str(item.get("data", {}))))
-    return names
+            sys.exit(f"Could not render {ROOT / relative} to check substitution. Check the Kustomization.")
+    return resource_references(result.stdout, set(REFERENCE.findall(result.stdout)), {})
 
 
 def built(base: Path, components, inputs: dict[Path, Kustomization], patches=None) -> BuildInputs:
     """Follow resources and components transitively for one Flux Kustomization."""
     build = BuildInputs()
     config_inputs = set()
-    render = "substitute" in str(patches)
+    render = bool(patches)
     todo = [(base, {})]
     base_settings = inputs[base].overrides if base in inputs else {}
     todo.extend(((base / str(entry)).resolve(), base_settings) for entry in components or [])
@@ -343,7 +337,7 @@ def built(base: Path, components, inputs: dict[Path, Kustomization], patches=Non
             continue
         build.paths.setdefault(path, []).append(overrides)
         if declared:
-            render |= declared.transforms_generators
+            render |= declared.needs_render
             todo.extend((child, overrides) for child in declared.paths)
             for patch in declared.patches:
                 build.paths.setdefault(patch, []).append(overrides)
@@ -354,8 +348,8 @@ def built(base: Path, components, inputs: dict[Path, Kustomization], patches=Non
                     build.literal_files.update(paths)
                 else:
                     build.config_files.update(paths)
-    if render and config_inputs:
-        build.rendered_keys = rendered_config_keys(base, components, patches, inputs)
+    if render:
+        build.rendered_keys = rendered_keys(base, components, patches, inputs)
         build.config_files = config_inputs
     return build
 
@@ -404,7 +398,7 @@ def resource_references(text: str, raw: set[str], overrides: Settings) -> set[st
 
 
 def file_uses(scopes) -> dict[Path, list[tuple[Settings | set[str] | None, set[str]]]]:
-    """Index resource settings or the keys retained in enabled ConfigMaps (None for all)."""
+    """Index resource settings or rendered keys. None scans the entire generator input."""
     uses = {}
     for build, local in scopes:
         for path in build.literal_files:
@@ -413,7 +407,10 @@ def file_uses(scopes) -> dict[Path, list[tuple[Settings | set[str] | None, set[s
         for path in build.config_files:
             uses.setdefault(path, []).append((build.rendered_keys, local))
         for path, overlays in build.paths.items():
-            uses.setdefault(path, []).extend((overrides, local) for overrides in overlays)
+            if build.rendered_keys is not None:
+                uses.setdefault(path, []).append((build.rendered_keys, local))
+            else:
+                uses.setdefault(path, []).extend((overrides, local) for overrides in overlays)
     return uses
 
 
