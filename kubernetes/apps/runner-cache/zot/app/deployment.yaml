@@ -1,0 +1,96 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: runner-cache
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: runner-cache
+  ports:
+    - {name: hub, port: 5000, targetPort: hub}
+    - {name: prefixed, port: 5001, targetPort: prefixed}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner-cache
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: runner-cache
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: runner-cache
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: zot
+          image: ${RUNNERS_GHCR_DOMAIN}/project-zot/zot:v2.1.24@sha256:d8e106547699efc16c0267d7ff29efd7b17d93ecfc8c3b4d76437c2a690d9030
+          args: [serve, /conf/config.json]
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            exec:
+              command: [/usr/local/bin/zot-linux-amd64, healthcheck, /conf/config.json]
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi, ephemeral-storage: 256Mi}
+            limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 4Gi}
+          volumeMounts:
+            - {name: config, mountPath: /conf, readOnly: true}
+            - {name: blobs, mountPath: /cache}
+            - {name: state, mountPath: /state}
+            - {name: scratch, mountPath: /tmp}
+        - name: public-pulls
+          image: nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+          command: [sh, -ec]
+          args:
+            - |
+              dns=$(awk '/^nameserver / {print $2; exit}' /etc/resolv.conf)
+              test -n "$dns"
+              printf 'resolver %s ipv6=off;\n' "$dns" > /tmp/resolver.conf
+              exec nginx -c /conf/nginx.conf -g 'daemon off;'
+          securityContext: *restricted
+          ports:
+            - {name: hub, containerPort: 5000}
+            - {name: prefixed, containerPort: 5001}
+          readinessProbe:
+            httpGet:
+              path: /v2/
+              port: prefixed
+          resources:
+            requests: {cpu: 50m, memory: 64Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: "1", memory: 256Mi, ephemeral-storage: 128Mi}
+          volumeMounts:
+            - {name: frontend, mountPath: /conf, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap:
+            name: zot
+        - name: frontend
+          configMap:
+            name: public-pulls
+        - name: blobs
+          persistentVolumeClaim:
+            claimName: runner-cache
+        - name: state
+          emptyDir: {sizeLimit: 3Gi}
+        - name: scratch
+          emptyDir: {sizeLimit: 1Gi}
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}

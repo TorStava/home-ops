@@ -9,6 +9,8 @@ on:
       - scripts/**
       - kubernetes/apps/actions-runners/**
       - kubernetes/apps/actions-runners-docker/**
+      - kubernetes/apps/runner-cache/**
+      - docs/runbooks/runner-cache.md
       - kubernetes/apps/observability/scrutiny/app/metrics.py
       - .github/workflows/check-script-tests.yaml
 
@@ -26,6 +28,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check public image access with offline registry fixtures
+        run: node --test scripts/tests/runner-cache.mjs
 
       - name: Run pytest
         run: |

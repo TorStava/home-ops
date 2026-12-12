@@ -76,6 +76,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | scrutiny | observability | influxdb, python, scrutiny | internal | yes | yes | observability/kube-prometheus-stack, volsync-system/volsync |
 | vm-monitoring | observability | — | — | no | no | observability/kube-prometheus-stack |
 | openebs | openebs-system | — | — | no | no | kube-system/snapshot-controller |
+| zot | runner-cache | — | — | no | no | — |
 | scrutiny-collector | scrutiny-collector | scrutiny | — | no | no | observability/scrutiny |
 | authentik | security | postgres-init | external | no | yes | database/postgres-cluster, openebs-system/openebs |
 | trivy-operator | security | trivy, trivy-operator | internal | no | yes | observability/kube-prometheus-stack |
