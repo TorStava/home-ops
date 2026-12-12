@@ -287,3 +287,18 @@ and reverse restore if needed. Before restarting the old app, remove the
 destination Service and route, confirm its Pods have exited and its IP is
 free, pause its backup writers, and revert the second PR. Keep both claims
 until the lead verifies recovery.
+
+## Internal gateway
+
+The internal HTTPS route sends UI and WebSocket traffic to the
+`music-assistant-proxy` ClusterIP Service. The proxy runs on the pod network
+and forwards to the `music-assistant` Service on TCP 8095. Cilium allows
+gateway ingress to the proxy on TCP 8080. The server still runs on the host
+network for LAN discovery, and players use its existing LoadBalancer address
+and stream port. See [ADR 0010](adr/0010-music-assistant-gateway.md).
+
+After Flux reconciles both HelmReleases, request the route from the LAN
+through the internal gateway and verify HTTP 200. Open the UI and confirm
+that its WebSocket connects. Verify the LoadBalancer still has its assigned
+address, an existing player appears, and playback starts. There is no
+Music Assistant Gatus check in the repository.
