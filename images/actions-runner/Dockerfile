@@ -1,3 +1,5 @@
+FROM docker.io/docker/compose-bin:v2.40.3@sha256:e39da8206cc48c6e2c99ce371935eef9d7eff7db600a993fd357de8b75621edf AS compose
+
 # Renovate tracks the stock runner tag and digest in FROM.
 FROM ghcr.io/actions/actions-runner:2.339.0@sha256:10b27a808cadac719f97ba54e0aad3f97de2809fae33a9d7c0e7173147952359
 
@@ -17,5 +19,7 @@ RUN set -eu; \
         curl gh jq libxml2-utils make mysql-client postgresql-client \
         python3-pip python3-venv rsync shellcheck sqlite3 unzip wget zip; \
     rm -rf /var/lib/apt/lists/*
+
+COPY --from=compose --chmod=0755 /docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
 
 USER runner

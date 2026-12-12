@@ -46,6 +46,7 @@ jobs:
             zip --version
             unzip -v
             gh --version
+            docker compose version
             for tool in jq rsync curl wget xmllint shellcheck sqlite3 mysql psql make git docker; do
               command -v "$tool"
             done
