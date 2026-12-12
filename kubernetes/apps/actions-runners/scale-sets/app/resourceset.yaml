@@ -122,6 +122,8 @@ spec:
               app.kubernetes.io/component: runner
           spec:
             priorityClassName: runners-low
+            imagePullSecrets:
+              - name: ghcr-pull
             # No Kubernetes API token in job pods.
             automountServiceAccountToken: false
             enableServiceLinks: false

@@ -57,6 +57,8 @@ spec:
           app.kubernetes.io/component: runner
       spec:
         priorityClassName: runners-low
+        imagePullSecrets:
+          - name: ghcr-pull
         # No Kubernetes API token in job pods.
         automountServiceAccountToken: false
         enableServiceLinks: false
@@ -69,7 +71,8 @@ spec:
           fsGroup: 1000
         containers:
           - name: runner
-            image: ghcr.io/actions/actions-runner:2.339.0
+            # Kustomize copies this pin into every ResourceSet input.
+            image: ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:df-5759958e1d254444be448057fa60e2f430b7ee488cfa95fe8a41de41433ec865
             command: ["/bin/bash", "-c"]
             args:
               - |
