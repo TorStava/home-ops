@@ -132,19 +132,37 @@ def test_plain_headroom(slots, docker_values):
             assert storage_mi(hard[f"{kind}.{resource}"]) * 10 >= total_mi * 11
 
 
-def test_docker_memory_headroom(slots, docker_values):
+def test_dind_limits(slots, docker_values):
+    _, daemon = docker_values["template"]["spec"]["containers"]
+    assert daemon["name"] == "dind"
+    limits = daemon["resources"]["limits"]
+    assert (limits["cpu"], limits["memory"]) == ("2", "6Gi")
+    assert daemon["resources"]["requests"] == {"cpu": "100m", "memory": "1Gi", "ephemeral-storage": "4Gi"}
+    assert any(s["id"] == 5 and s.get("docker") and not s.get("disabled") for s in slots)
+    overrides = {
+        slot["id"]: (slot.get("dindCpuLimit"), slot.get("dindMemoryLimit"))
+        for slot in slots if "dindCpuLimit" in slot or "dindMemoryLimit" in slot
+    }
+    assert overrides == {5: ("6", "12Gi")}
+
+
+def test_docker_headroom(slots, docker_values):
     quota = yaml.safe_load((DOCKER / "platform/app/quota.yaml").read_text())["spec"]["hard"]
-    jobs = docker_values["maxRunners"] + sum(
-        slot.get("dockerMaxRunners", slot.get("maxRunners", 2))
-        for slot in slots if slot.get("docker") and not slot.get("disabled")
-    )
-    org, = [slot for slot in slots if slot["id"] == "org"]
-    runner, daemon = docker_values["template"]["spec"]["containers"]
-    runner_gi = int(runner["resources"]["limits"]["memory"].removesuffix("Gi"))
-    daemon_gi = int(daemon["resources"]["limits"]["memory"].removesuffix("Gi"))
-    # Only the organization runner has a separate limit in the ResourceSet template.
-    total = jobs * (runner_gi + daemon_gi) + org.get("maxRunners", 2) * (16 + daemon_gi)
-    assert int(quota["limits.memory"].removesuffix("Gi")) * 10 >= total * 11
+    runner, daemon = [c["resources"]["limits"] for c in docker_values["template"]["spec"]["containers"]]
+    cpu = memory_mi = 0
+    # Include the standalone Docker release alongside the generated sets.
+    standalone = {"id": 2, "docker": True, "maxRunners": docker_values["maxRunners"]}
+    for slot in [standalone, *slots]:
+        org = slot["id"] == "org"
+        if slot.get("disabled") or not (slot.get("docker") or org):
+            continue
+        jobs = slot.get("dockerMaxRunners", slot.get("maxRunners", 2))
+        runner_memory = "16Gi" if org else runner["memory"]
+        cpu += jobs * (int(runner["cpu"]) + int(slot.get("dindCpuLimit", daemon["cpu"])))
+        daemon_memory = slot.get("dindMemoryLimit", daemon["memory"])
+        memory_mi += jobs * (storage_mi(runner_memory) + storage_mi(daemon_memory))
+    assert int(quota["limits.cpu"]) * 10 >= cpu * 11
+    assert storage_mi(quota["limits.memory"]) * 10 >= memory_mi * 11
 
 
 def test_docker_tun_capacity():
