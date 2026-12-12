@@ -182,6 +182,7 @@ CDN and these Docker-only destinations on TCP port 443. Port 80 is limited to pa
 | `RUNNERS_GOOGLE_FONTS_DOMAIN` | Google Fonts stylesheet host only |
 | `RUNNERS_GOOGLE_FONTS_CDN_DOMAIN` | Google Fonts file host only |
 | `RUNNERS_PLAYWRIGHT_DOMAIN`, `RUNNERS_PLAYWRIGHT_CDN_DOMAIN` | Playwright and its direct subdomains for browser downloads. Only the exact Playwright CDN host is allowed. |
+| `RUNNERS_COMPOSER_DOMAIN`, `RUNNERS_COMPOSER_SIG_DOMAIN` | Dockerfile builds can download the Composer installer and its signature from these two exact hosts only. |
 | `RUNNERS_ALPINE_DOMAIN`, `RUNNERS_DEBIAN_DOMAIN` | Alpine and Debian mirrors and their direct subdomains also allow port 80 because APK and APT can fetch signed package indexes over HTTP and verify their signatures. |
 
 The runner base image's archive and security repositories also allow HTTP and HTTPS.
@@ -306,6 +307,7 @@ All live in the store's cluster secret item and are listed in `scripts/cluster-s
 `RUNNERS_DOCKER_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN`, `RUNNERS_DOCKER_LEGACY_CDN_DOMAIN`,
 `RUNNERS_MCR_DOMAIN`, `RUNNERS_WORDPRESS_DOMAIN`, `RUNNERS_GOOGLE_FONTS_DOMAIN`, `RUNNERS_GOOGLE_FONTS_CDN_DOMAIN`,
 `RUNNERS_ALPINE_DOMAIN`, `RUNNERS_DEBIAN_DOMAIN`, `RUNNERS_PLAYWRIGHT_DOMAIN`, `RUNNERS_PLAYWRIGHT_CDN_DOMAIN`,
+`RUNNERS_COMPOSER_DOMAIN`, `RUNNERS_COMPOSER_SIG_DOMAIN`,
 `RUNNERS_APT_ARCHIVE_DOMAIN`, `RUNNERS_APT_SECURITY_DOMAIN`, `RUNNERS_SIGSTORE_DOMAIN`, `RUNNERS_QUAY_DOMAIN`, `RUNNERS_NODE_DOMAIN`, `RUNNERS_MISE_DOMAIN` (service root hostnames, no wildcard; the policy
 adds the subdomain patterns), `RUNNERS_APP_SECRET_ITEM`, `RUNNERS_APP_BR_SECRET_ITEM`, `RUNNERS_BR_ORG_URL`, and `RUNNERS_REPO_<n>_URL` (the repository URL a scale set
 registers against). Confirm each required key reached the live Secret before enabling the set
