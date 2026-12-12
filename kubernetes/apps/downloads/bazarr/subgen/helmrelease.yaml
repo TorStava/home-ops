@@ -29,7 +29,7 @@ spec:
           app:
             image:
               repository: mccloud/subgen
-              tag: 2026.11.5-cpu@sha256:ca8d52736d20c61e0b4d8f6eb40fe47eb1b806eb92c6fdaf3139fe40ad9009da
+              tag: 2026.12.6-cpu@sha256:27db8c46078a23123c34245e38d8e565907a1ff1c425b347559212b8aad005fd
             env:
               TZ: "${TIMEZONE}"
 
