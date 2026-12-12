@@ -2,8 +2,7 @@
 
 Docker runner pods and builder Jobs can read public images through the
 [runner cache](../../kubernetes/apps/runner-cache/zot/app). The separate
-[node cache](../registry-cache.md) is unchanged. This stage leaves every runner
-daemon on its existing settings. Test the service before enabling the Hub mirror.
+[node cache](../registry-cache.md) is unchanged. See [Daemon wiring](#daemon-wiring) for Hub pulls and fallback.
 
 ## Before merge
 
@@ -87,11 +86,11 @@ Never log in to it. Keep TLS verification on for every external registry.
 | Quay | `$CACHE:5001/quay/<owner>/<image>:<tag>` |
 
 Preserve all repository path components. Replace `:<tag>` with
-`@sha256:<digest>` for a pin. The Hub daemon mirror will use the root on port
+`@sha256:<digest>` for a pin. The Hub daemon mirror uses the root on port
 5000. All unprefixed GHCR, MCR and Quay pulls, private packages, other registries,
 and node image pulls bypass this Service. Keep private GHCR pulls on the original
 host with their existing client credentials. Never add those to the cache.
-Use the direct Hub registry API host for authenticated Hub pulls once mirroring is enabled.
+Use the direct Hub registry API host for authenticated Hub pulls when mirroring is enabled.
 
 * Default deny applies in both directions. Only Docker runner pods and builders
   have a path to the two read ports. There is no route or ingress controller.
@@ -110,6 +109,106 @@ Use the direct Hub registry API host for authenticated Hub pulls once mirroring 
   or API token. Clients cannot push private layers. Only the cache pod gets
   the added DNS and registry egress policy. Existing direct client rules remain.
   As with other Cilium DNS rules, shared addresses limit isolation.
+
+## Daemon wiring
+
+Each new Docker runner starts [its sidecar](../../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
+as the rootless user after preparing the socket and subordinate IDs. That user
+writes `~/.config/docker/daemon.json` before starting Docker. The standalone set
+and generated Docker sets share this command. Hub pulls use
+`http://runner-cache.runner-cache.svc.cluster.local:5000` as their mirror.
+Only the two cache Service endpoints are added to `insecure-registries`.
+Port 5001 accepts explicit prefixed references. Jobs keep their original
+references and digest pins. Never send credentials to the cache.
+
+### Verify a fresh daemon
+
+Use a fresh Docker daemon for each pull. For a pre-merge check, run
+`bash docs/runbooks/runner-cache-probe.sh hub` from the repo root. The
+[manual probe](runner-cache-probe.sh) starts the branch’s unmodified
+`dind` command with the live sidecar image. In a second terminal set `POD`
+as printed. The pod has a ten-minute deadline. Press Enter in the first terminal to delete it when done.
+Run the Docker commands on the runner, or use `docker -H unix:///runner-docker/docker.sock`
+inside its sidecar. Check the mirror and both insecure entries with `docker info`.
+
+```sh
+kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runner-docker/docker.sock info
+```
+
+1. Record cache receive bytes from an operator shell before and after
+   `docker pull alpine:3.21`. Check the same cache pod stayed Ready. An increase
+   on an otherwise idle cache confirms mirror traffic. A successful pull alone
+   can also mean fallback.
+   ```sh
+   kubectl -n runner-cache exec deploy/runner-cache -c public-pulls -- cat /sys/class/net/eth0/statistics/rx_bytes
+   ```
+2. Save `docker image inspect alpine:3.21 --format '{{index .RepoDigests 0}}'`
+   as `PIN`. Repeat the measurement on a fresh daemon with `docker pull "$PIN"`
+   and check the returned digest equals the pin.
+3. Repeat the [public and private GHCR checks](#first-pull-after-merge) below.
+   Verify authenticated private pulls only at the origin in an authorized job.
+4. To test fallback, arrange a maintenance window. This briefly stops the
+   shared cache. In a Bash shell with a fresh probe pod name in `POD`, check
+   that BusyBox is absent first. Allow for mirror timeouts. Confirm zero
+   endpoints through the pull and verify one Ready replica on exit.
+
+   ```bash
+   (
+     set -euo pipefail
+     : "${POD:?fresh probe pod}"
+     cache() { kubectl -n runner-cache "$@"; }
+     client() { kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runner-docker/docker.sock "$@"; }
+     offline() {
+       cache get endpointslice -l kubernetes.io/service-name=runner-cache -o json |
+         jq -e '[.items[].endpoints[]? | select(.conditions.ready)] | length == 0'
+     }
+     restore() {
+       trap '' HUP INT TERM
+       cache scale deploy/runner-cache --replicas=1 || cache scale deploy/runner-cache --replicas=1
+       cache rollout status deploy/runner-cache --timeout=5m
+       cache get deploy/runner-cache -o json | jq -e '.status.readyReplicas == 1'
+     }
+     client info >/dev/null
+     ids=$(client image ls -q busybox:1.37)
+     test -z "$ids"
+     cache get deploy/runner-cache -o json | jq -e '.spec.replicas == 1 and .status.readyReplicas == 1'
+     trap restore EXIT
+     trap 'exit 1' HUP INT TERM
+     cache scale deploy/runner-cache --current-replicas=1 --replicas=0
+     cache wait --for=delete pod -l app.kubernetes.io/name=runner-cache --timeout=90s
+     offline
+     timeout 240 kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runner-docker/docker.sock pull busybox:1.37
+     offline
+   )
+   ```
+
+### Test prefixed mirrors by hand
+
+Run `bash docs/runbooks/runner-cache-probe.sh` from the repo root with Bash,
+kubectl, jq and yq v4. Export the public origin names in `RUNNERS_MCR_DOMAIN`,
+`RUNNERS_GHCR_DOMAIN` and `RUNNERS_QUAY_DOMAIN`. Export `MCR_IMAGE`, `GHCR_IMAGE`
+and `QUAY_IMAGE` to small public `repository:tag` paths without the host.
+Choose images with identifiable layer sizes. Keep other clients idle.
+
+The script creates one disposable `actions-runners-docker` pod per combination
+with the runner label, live sidecar image, one TUN device, one CPU and 1 GiB
+of memory. It places a `<host>/hosts.toml` under one certs directory before
+startup, then pulls the original references. The mirror URL includes
+`/v2/<prefix>` with `override_path = true`. Check the actual storage driver in
+each result. The script sets the access time of each file to Sat 1 Jan 2000.
+A current `hosts_atime` indicates a read on filesystems that track access.
+Compare cache **transmit** bytes with expected layer sizes, even
+on warm hits. Discard results if the cache restarts or unrelated traffic
+overlaps. A successful pull with only background traffic indicates a direct
+pull. The script deletes each pod on completion or error. After interruption,
+check for leftover `daemon-probe-` pods and delete yours by name.
+
+### Roll back the daemon
+
+Remove the `daemon.json` creation from the sidecar command in Git and let
+Flux reconcile. Each new pod gets a clean home directory. Let active jobs
+finish and confirm the next runner has no mirror in `docker info`. Leave the
+Service, policies and storage in place.
 
 ## First pull after merge
 
