@@ -120,7 +120,20 @@ spec:
                 printf "rootless:1:999\nrootless:1001:64535\n" > /etc/subgid
                 chown 1000:1000 /runner-docker
                 chmod 0770 /runner-docker
-                exec su rootless -s /bin/sh -c 'dockerd-entrypoint.sh dockerd --group=0 --host=unix:///runner-docker/docker.sock'
+                exec su rootless -s /bin/sh -c '
+                set -e
+                mkdir -p "$HOME/.config/docker"
+                cat > "$HOME/.config/docker/daemon.json" <<EOF
+                {
+                  "insecure-registries": [
+                    "runner-cache.runner-cache.svc.cluster.local:5000",
+                    "runner-cache.runner-cache.svc.cluster.local:5001"
+                  ],
+                  "registry-mirrors": ["http://runner-cache.runner-cache.svc.cluster.local:5000"]
+                }
+                EOF
+                exec dockerd-entrypoint.sh dockerd --group=0 --host=unix:///runner-docker/docker.sock
+                '
             env:
               - {name: XDG_RUNTIME_DIR, value: /runner-docker}
               - {name: DOCKERD_ROOTLESS_ROOTLESSKIT_NET, value: pasta}
