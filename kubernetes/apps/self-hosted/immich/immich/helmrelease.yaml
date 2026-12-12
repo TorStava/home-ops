@@ -43,10 +43,19 @@ spec:
       targetPath: immich.configuration.notifications.smtp.from
       valuesKey: EMAIL_FROM
   values:
+    defaultPodOptions:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
     controllers:
       main:
         containers:
           main:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               # renovate: datasource=github-releases depName=immich-app/immich
               tag: v3.4.2
