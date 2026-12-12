@@ -141,7 +141,13 @@ Use the direct Hub registry API host for authenticated Hub pulls once mirroring 
    for the failing job's exact version, and `SKOPEO` to a digest-pinned public
    Skopeo CLI image. Resolve the digest directly before starting. Pull the tool
    directly. A fresh container and directory per run avoid the daemon layer cache.
-   This measures complete image transfers before daemon wiring.
+   This measures complete image transfers before daemon wiring. Run two
+   dispatches with the same inputs. Set `PHASE=cold` first and keep all other
+   clients away. Before and after each phase, the cluster operator records
+   pod receive bytes with `kubectl -n runner-cache exec deploy/runner-cache -c
+   public-pulls -- cat /sys/class/net/eth0/statistics/rx_bytes`. Check that
+   the pod UID stays constant across each measurement. NFS uses the node
+   network. Large inbound transfers on the pod indicate an upstream download.
 
    ```bash
    set -euo pipefail
@@ -153,20 +159,66 @@ Use the direct Hub registry API host for authenticated Hub pulls once mirroring 
        --src-tls-verify="$verify" "docker://$source" dir:/tmp/image
      printf '%s %ss\n' "$label" "$(( $(date +%s) - start ))"
    }
-   measure cold "$CACHE:5001/mcr/$PLAYWRIGHT" false
-   measure warm "$CACHE:5001/mcr/$PLAYWRIGHT" false
-   measure direct "$MCR/$PLAYWRIGHT" true
+   case "$PHASE" in
+     cold) measure cold "$CACHE:5001/mcr/$PLAYWRIGHT" false ;;
+     warm)
+       measure warm "$CACHE:5001/mcr/$PLAYWRIGHT" false
+       measure direct "$MCR/$PLAYWRIGHT" true ;;
+     *) exit 2 ;;
+   esac
    ```
 
-   Record cold, warm and direct seconds, digest equality and any reset or retry.
-   Check cache storage growth and reduced upstream bytes on the warm run.
-   Report privately to the lead. Do not substitute job duration for pull time.
+   Streaming can finish at the client before Zot commits the image. Between
+   dispatches, the storage operator checks the OCI index and all referenced
+   blobs on TrueNAS with the same `NAS_PATH` and `PLAYWRIGHT` inputs. Stop on
+   error or timeout. An in-flight transfer cannot count as a cache hit.
+
+   ```bash
+   set -euo pipefail
+   timeout 300s python3 - "$NAS_PATH/runner-cache" "$PLAYWRIGHT" <<'PY'
+   from pathlib import Path
+   import hashlib, json, re, sys, time
+
+   root = Path(sys.argv[1])
+   digest = sys.argv[2].split("@")[1]
+   if not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+       sys.exit("Expected a platform digest")
+   while True:
+       index = next((p for p in root.rglob("mcr/playwright/index.json")
+                     if any(m["digest"] == digest for m in json.loads(p.read_text())["manifests"])), None)
+       if index:
+           break
+       time.sleep(3)
+
+   def verify(d):
+       if not re.fullmatch(r"sha256:[a-f0-9]{64}", d):
+           sys.exit("Invalid digest")
+       blob = index.parent / "blobs" / "sha256" / d[7:]
+       with blob.open("rb") as f:
+           if hashlib.file_digest(f, "sha256").hexdigest() != d[7:]:
+               sys.exit("Incomplete cache entry")
+       return blob
+
+   manifest = json.loads(verify(digest).read_text())
+   for descriptor in [manifest["config"], *manifest["layers"]]:
+       verify(descriptor["digest"])
+   print("Playwright committed and verified")
+   PY
+   ```
+
+   Only then dispatch `PHASE=warm`. If inbound bytes indicate a second layer
+   transfer, investigate the miss before claiming a warm result. Report cold,
+   warm and direct seconds, digest equality, byte deltas and resets or retries
+   privately to the lead. Keep total job duration separate.
 
 3. Prove private GHCR refusal from that runner. Set `PUBLIC` and `PRIVATE` to
    known existing public and private GHCR repository paths, with valid tags in
-   `PUBLIC_TAG` and `PRIVATE_TAG`. Confirm the private reference independently
+   `PUBLIC_TAG` and `PRIVATE_TAG` and their corresponding manifest digests
+   (including `sha256:`) in `PUBLIC_DIGEST` and `PRIVATE_DIGEST`. Confirm the private reference independently
    with the existing authenticated direct workflow. Disable command tracing.
-   The first request controls for a broken GHCR path. A timeout or 5xx fails.
+   The first request controls for a broken GHCR path. Only an upstream 401
+   or 403 counts as refusal on these anonymous requests. A missing reference,
+   throttling, timeout or other upstream error fails the probe.
 
    ```bash
    set -euo pipefail
@@ -174,11 +226,19 @@ Use the direct Hub registry API host for authenticated Hub pulls once mirroring 
    status_code() {
      curl -q -s --max-time 120 -o /dev/null -w '%{http_code}' "http://$CACHE:5001/v2/ghcr/$1/manifests/$2"
    }
-   test "$(status_code "$PUBLIC" "$PUBLIC_TAG")" = 200
-   test "$(status_code "$PRIVATE" "$PRIVATE_TAG")" = 403
+   public_tag=$(status_code "$PUBLIC" "$PUBLIC_TAG")
+   test "$public_tag" = 200
+   public_digest=$(status_code "$PUBLIC" "$PUBLIC_DIGEST")
+   test "$public_digest" = 200
+   private_tag=$(status_code "$PRIVATE" "$PRIVATE_TAG")
+   test "$private_tag" = 403
+   private_digest=$(status_code "$PRIVATE" "$PRIVATE_DIGEST")
+   test "$private_digest" = 403
+   printf 'public tag/digest %s/%s, private tag/digest %s/%s\n' \
+     "$public_tag" "$public_digest" "$private_tag" "$private_digest"
    ```
 
-   Repeat with a known private manifest digest. Check a public Hub and Quay
+   Check a public Hub and Quay
    pull, a builder read, refusal of writes, and a denied connection from an
    ordinary runner. Share only sanitized status codes and boolean results.
    Hold daemon rollout until all probes pass.

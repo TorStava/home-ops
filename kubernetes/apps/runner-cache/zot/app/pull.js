@@ -17,6 +17,13 @@ function origin(prefix) {
     }
 }
 
+// A refusal probe must never pass because of a rate limit or broken upstream.
+function upstreamError(status) {
+    if (status === 401 || status === 403) return 403;
+    if (status === 404 || status === 429) return status;
+    return 502;
+}
+
 async function handle(r) {
     if (r.method !== 'GET' && r.method !== 'HEAD') return r.return(405);
     if (r.headersIn.Authorization) return r.return(403);
@@ -41,10 +48,10 @@ async function handle(r) {
         const headers = {Accept: 'application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json, */*'};
         if (upstream[1]) {
             const grant = await ngx.fetch(upstream[1] + '&scope=repository:' + repo + ':pull');
-            if (grant.status !== 200) return r.return(403);
+            if (grant.status !== 200) return r.return(upstreamError(grant.status));
             const body = await grant.json();
             const token = body.token || body.access_token;
-            if (!token) return r.return(403);
+            if (typeof token !== 'string' || !/^\S+$/.test(token)) return r.return(502);
             headers.Authorization = 'Bearer ' + token;
         }
 
@@ -54,11 +61,11 @@ async function handle(r) {
         // Registries can authorize a blob by redirecting to a signed CDN URL.
         const redirect = kind === 'blobs' && [302, 307].includes(check.status) &&
                          /^https:\/\//.test(check.headers.get('Location'));
-        if (check.status !== 200 && !redirect) return r.return(403);
+        if (check.status !== 200 && !redirect) return r.return(upstreamError(check.status));
 
         // Pin tags to the exact public manifest. Never fall back to an old tag.
         const id = kind === 'blobs' ? ref : check.headers.get('Docker-Content-Digest');
-        if (!digest.test(id) || (digest.test(ref) && id !== ref)) return r.return(403);
+        if (!digest.test(id) || (digest.test(ref) && id !== ref)) return r.return(502);
         r.internalRedirect('/checked/' + prefix + '/' + base + id);
     } catch (e) {
         r.return(502);
