@@ -34,6 +34,7 @@ paths:
 - Trivy Operator v0.37.0 needs permissions for informers and lazy cached-client reads by the metrics collector even when scanners are disabled; check both namespaces, scrape findings metrics, and run past the cache-sync timeout.
 - Flux substitutes before ResourceSet expansion. For a key derived from an input, use HelmRelease `valuesFrom` in the Secret's namespace with a separate `targetNamespace`. Expand enabled inputs with `flux-operator build rset` because Flux Local checks only the parent.
 - Each Docker runner needs a shared TUN slot from the generic device plugin. Check other TUN consumers and the ordinary namespace's listener budget when increasing Docker capacity.
+- Include the ordinary LimitRange's ephemeral storage defaults for the controller and every listener when sizing runner quotas. Check actual free disk separately from allocatable requests.
 - For Actions `container:` jobs, Docker resolves bind sources inside the daemon sidecar. Seed the shared `externals` volume from the exact runner image before mounting it or checkout loses its bundled Node runtime.
 - To hand live releases to a ResourceSet, preserve object identities and switch old Kustomizations to new empty paths with pruning off and orphan deletion. Leaving empty builds at the old paths risks pruning before the parent updates the child specs.
 - Runner cache: a client reset during streaming can leave Zot’s published OCI index empty (`"manifests": null`). Keep streaming off and verify the requested digest after one cold pull before testing a warm hit.

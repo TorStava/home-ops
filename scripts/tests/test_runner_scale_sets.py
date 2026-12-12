@@ -103,10 +103,40 @@ def test_rootless_mirrors(docker_values, tmp_path):
     assert json.loads((config / "daemon.json").read_text())["registry-mirrors"] == [f"{cache}:5000"]
 
 
+def storage_mi(value):
+    if value.endswith("Gi"):
+        return int(value.removesuffix("Gi")) * 1024
+    return int(value.removesuffix("Mi"))
+
+
+def test_plain_headroom(slots, docker_values):
+    quota, limits = yaml.safe_load_all((RUNNERS / "platform/app/limits.yaml").read_text())
+    hard = quota["spec"]["hard"]
+    plain = [s for s in slots if s["id"] != "org" and not s.get("disabled")]
+    jobs = sum(s.get("maxRunners", 2) for s in plain)
+    # Every enabled input has one listener. Pairs have a second, and slot 2 has a standalone one.
+    listeners = 1 + sum(2 if s.get("docker") else 1 for s in slots if not s.get("disabled"))
+    overhead = listeners + 1  # controller
+    assert int(hard["pods"]) * 10 >= (jobs + overhead) * 11
+    defaults = limits["spec"]["limits"][0]
+    controller = yaml.safe_load((RUNNERS / "controller/app/helmrelease.yaml").read_text())
+    controller_resources = controller["spec"]["values"]["resources"]
+    listener = docker_values["listenerTemplate"]["spec"]["containers"][0]["resources"]
+    # Plain jobs use the same runner resources as the standalone set, without the daemon.
+    runner = docker_values["template"]["spec"]["containers"][0]["resources"]
+    for kind, default in (("requests", "defaultRequest"), ("limits", "default")):
+        for resource in ("memory", "ephemeral-storage"):
+            total_mi = jobs * storage_mi(runner[kind][resource])
+            total_mi += listeners * storage_mi(listener[kind].get(resource, defaults[default][resource]))
+            total_mi += storage_mi(controller_resources[kind].get(resource, defaults[default][resource]))
+            assert storage_mi(hard[f"{kind}.{resource}"]) * 10 >= total_mi * 11
+
+
 def test_docker_memory_headroom(slots, docker_values):
     quota = yaml.safe_load((DOCKER / "platform/app/quota.yaml").read_text())["spec"]["hard"]
     jobs = docker_values["maxRunners"] + sum(
-        slot.get("maxRunners", 2) for slot in slots if slot.get("docker") and not slot.get("disabled")
+        slot.get("dockerMaxRunners", slot.get("maxRunners", 2))
+        for slot in slots if slot.get("docker") and not slot.get("disabled")
     )
     org, = [slot for slot in slots if slot["id"] == "org"]
     runner, daemon = docker_values["template"]["spec"]["containers"]
@@ -115,3 +145,13 @@ def test_docker_memory_headroom(slots, docker_values):
     # Only the organization runner has a separate limit in the ResourceSet template.
     total = jobs * (runner_gi + daemon_gi) + org.get("maxRunners", 2) * (16 + daemon_gi)
     assert int(quota["limits.memory"].removesuffix("Gi")) * 10 >= total * 11
+
+
+def test_docker_tun_capacity():
+    quota = yaml.safe_load((DOCKER / "platform/app/quota.yaml").read_text())["spec"]["hard"]
+    plugin = RUNNERS.parent / "kube-system/generic-device-plugin/app/helmrelease.yaml"
+    controllers = yaml.safe_load(plugin.read_text())["spec"]["values"]["controllers"]
+    args = controllers["generic-device-plugin"]["containers"]["app"]["args"]
+    device = yaml.safe_load(args[args.index("--device") + 1])
+    assert device["name"] == "tun"
+    assert device["groups"][0]["count"] >= int(quota["pods"]) + 1
