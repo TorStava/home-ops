@@ -123,7 +123,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/sabnzbd` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/sonarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/sonarr-4k` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
-| `downloads/tautulli` | nonroot 568 | no | ALL | ro | media: Plex stats state |
+| `downloads/tautulli` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/tdarr` | unset | no | no | rw | media: runs as uid 0 with CHOWN, NFS |
 | `downloads/tdarr/inform` | uid 1000 | no | no | rw | unverified: image user not documented; state PVC |
 | `downloads/tdarr/node` | unset | no | no | rw | media: runs as uid 0 with CHOWN (container-level), NFS |
