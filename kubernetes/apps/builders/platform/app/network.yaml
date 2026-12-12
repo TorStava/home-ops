@@ -34,6 +34,9 @@ spec:
         - matchPattern: "*.${BUILDERS_OPENAI_DOMAIN}"
         - matchName: ${BUILDERS_NPM_DOMAIN}
         - matchPattern: "*.${BUILDERS_NPM_DOMAIN}"
+        - matchName: ${BUILDERS_PYPI_DOMAIN}
+        - matchPattern: "*.${BUILDERS_PYPI_DOMAIN}"
+        - matchName: ${BUILDERS_PYPI_FILES_DOMAIN}
         - matchName: ${BUILDERS_PACKAGIST_DOMAIN}
         - matchPattern: "*.${BUILDERS_PACKAGIST_DOMAIN}"
         - matchName: ${BUILDERS_DOCKER_DOMAIN}
@@ -41,6 +44,12 @@ spec:
         - matchName: ${BUILDERS_DOCKER_CDN_DOMAIN}
         - matchName: ${BUILDERS_GHCR_DOMAIN}
         - matchPattern: "*.${BUILDERS_GHCR_DOMAIN}"
+        - matchName: ${BUILDERS_NODE_DOMAIN}
+        - matchPattern: "*.${BUILDERS_NODE_DOMAIN}"
+        - matchName: ${BUILDERS_MISE_DOMAIN}
+        - matchPattern: "*.${BUILDERS_MISE_DOMAIN}"
+        - matchName: ${BUILDERS_SIGSTORE_DOMAIN}
+        - matchPattern: "*.${BUILDERS_SIGSTORE_DOMAIN}"
         - matchName: ${BUILDERS_QUAY_DOMAIN}
         - matchPattern: "*.${BUILDERS_QUAY_DOMAIN}"
       toPorts:
