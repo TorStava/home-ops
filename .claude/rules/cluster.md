@@ -39,3 +39,4 @@ paths:
 - Runner cache: a client reset during streaming can leave Zot’s published OCI index empty (`"manifests": null`). Keep streaming off and verify the requested digest after one cold pull before testing a warm hit.
 - On rootless Docker 29.10.2 the containerd image store reads `~/.config/docker/certs.d/<host>/hosts.toml`. Check cache bytes as well as pull success because a failed mirror can fall back to the origin.
 - The runner cache disables NGINX access logs and Zot logs only warnings and errors. Check a cold fill against the Zot catalog and manifest digest. Silent logs cannot prove that a client sent no credentials.
+- RootlessKit consumes subordinate ranges in file order. Keep inner 1000 mapped to pod 65535 so 1001 stays the runner in both maps, and test a bind-mounted write and cleanup as 1001 on a fresh pod.

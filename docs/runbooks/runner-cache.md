@@ -311,6 +311,32 @@ overlaps. A successful pull with only background traffic indicates a direct
 pull. The script deletes each pod on completion or error. After interruption,
 check for leftover `daemon-probe-` pods and delete yours by name.
 
+### Check bind mount ownership
+
+The standalone and generated Docker sets use the same ordered ranges in
+`/etc/subuid` and `/etc/subgid`. Inner root maps to pod ID 1000, IDs 1–999
+map directly, inner 1000 maps to pod 65535, and 1001–65534 map directly.
+This keeps the runner and `nobody` mapped while excluding pod ID 0.
+
+Run this in a fresh Docker job on the runner. The daemon must see the
+same path on the shared work volume. Expect owner 1001 on both entries
+and group 1000 when the parent has the setgid bit.
+
+```sh
+set -eu
+dir=$(mktemp -d "$GITHUB_WORKSPACE/uid-check.XXXXXX")
+docker run --rm -u "$(id -u):$(id -g)" -v "$dir:/w" alpine:3.21 \
+  sh -ec 'mkdir /w/vendor && touch /w/vendor/file'
+stat -c '%u:%g %a %n' "$dir/vendor" "$dir/vendor/file"
+rm "$dir/vendor/file"
+rmdir "$dir/vendor" "$dir"
+```
+
+To roll back, revert the ID map change in Git and let Flux reconcile.
+Running pods retain their startup map until they recycle. The previous
+map shifts inner 1001 to pod 1002, so expect the checkout write to fail
+again on new pods after rollback. Leave the cache configuration in place.
+
 ### Roll back the daemon
 
 To roll back MCR alone, revert the MCR change in Git, including its test
