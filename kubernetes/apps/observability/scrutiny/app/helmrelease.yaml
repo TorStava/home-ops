@@ -72,7 +72,7 @@ spec:
           metrics:
             image:
               repository: docker.io/library/python
-              tag: 3.13-alpine@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5
+              tag: 3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
             command: [python3, -B, /opt/metrics/metrics.py]
             securityContext:
               <<: *securityContext
