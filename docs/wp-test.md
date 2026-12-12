@@ -61,6 +61,18 @@ run with `wp eval-file`, or a `.sh`, path relative to the plugin, under 10 MB, f
 - `list` shows READY=yes only when every expected pod (database; WordPress as well in a full stack) exists and has
   its Ready condition true. A pending pod or a partial stack is `no`.
 
+### Composer dependencies
+
+`up NAME --plugin DIR` and `cp NAME DIR` run `composer install --no-dev -o` when `DIR/composer.json` exists and
+`DIR/vendor/autoload.php` is missing. The script uses Docker's `composer:2` image, so you don't need Composer
+on the host. It mounts the plugin directory writable and runs as your user. Use a trusted checkout because
+Composer can run project scripts. The generated `vendor/` and any new `composer.lock` stay in the checkout.
+
+If Docker is unavailable, installation fails or the autoloader is still missing, `up` stops before creating
+the stack and `cp` leaves the installed plugin untouched. You can also build the dependencies yourself first.
+Both commands reuse an existing autoloader, so refresh `vendor/` yourself when dependencies change.
+Plain plugins and `--plugin-image` need no local Docker build.
+
 ### Seed contract
 
 A seed script (`--seed-script`) is applied **once per stack for a given content**. After it succeeds, the stack
@@ -204,11 +216,14 @@ merges, because the builder applies nothing to the cluster; the result is report
 
 ## Tests
 
-`scripts/test-wp-test-stack` is an integration test against a throwaway cluster (it needs the wp-test platform's
+`python3 -m pytest -q scripts/tests/test_wp_test_stack.py` checks plugin copies and build failures with a stub
+`kubectl`. The test that builds and copies a plugin with `composer:2` needs Docker.
+
+`scripts/test-wp-test-stack` is an integration test against a throwaway cluster (it needs Docker, the wp-test platform's
 namespace and RBAC, an HTTPRoute CRD and a stack-manager kubeconfig; set `WP_TEST_DOMAIN` to any domain and, for the
 pending-pod check, `WP_TEST_ADMIN_KUBECONFIG`). It covers concurrent same-name `up`, the replacement race against
-the reaper (`reap.sh` can be sourced to call `reap_one NAME UID`), a real install, the same seed twice, the URL
-prefix and the READY state of pending and partial stacks.
+the reaper (`reap.sh` can be sourced to call `reap_one NAME UID`), activation of a plugin that requires the
+Composer autoloader, the same seed twice, the URL prefix and the READY state of pending and partial stacks.
 
 ## What Flux manages
 
