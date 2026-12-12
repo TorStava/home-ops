@@ -50,7 +50,7 @@ A blackbox-exporter `Probe` that reads the certificate one gateway (internal, ex
 
 ## Container images
 
-**Pull-through cache** — A registry mirror that downloads image manifests and blobs on demand and stores them for later pulls. See the [registry cache operator guide](docs/registry-cache.md).
+**Pull-through cache** — A registry mirror that downloads image manifests and blobs on demand and stores them for later pulls. See the [node cache](docs/registry-cache.md) and [runner cache](docs/runbooks/runner-cache.md) guides.
 
 ## Cluster maintenance
 

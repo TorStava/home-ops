@@ -6,6 +6,8 @@ From the repository root, with kubectl available and pytest and PyYAML installed
 python3 -m pytest -q scripts/tests
 ```
 
+The workflow also runs `node --test scripts/tests/runner-cache.mjs` with synthetic registry responses. This checks prefix routing and refusal of private requests, including after a visibility change. See the [live probe](runbooks/runner-cache.md) before enabling clients.
+
 The tests invoke the Authentik blueprint and external route validators and the tools site renderer against
 temporary manifests. They need no cluster or credentials. The CI Check Script
 Tests workflow runs them for pull requests that change files under `scripts/`

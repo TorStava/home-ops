@@ -27,6 +27,14 @@ spec:
           rules:
             dns:
               - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: runner-cache
+            k8s:app.kubernetes.io/name: runner-cache
+      toPorts:
+        - ports:
+            - {port: "5000", protocol: TCP}
+            - {port: "5001", protocol: TCP}
     - toFQDNs:
         - matchName: ${RUNNERS_GITHUB_DOMAIN}
         - matchPattern: "*.${RUNNERS_GITHUB_DOMAIN}"

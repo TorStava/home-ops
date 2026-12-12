@@ -1,0 +1,58 @@
+{
+  "distSpecVersion": "1.1.1",
+  "storage": {
+    "rootDirectory": "/state",
+    "subPaths": {
+      "/public": {
+        "rootDirectory": "/cache",
+        "dedupe": false,
+        "gc": true,
+        "gcInterval": "1h",
+        "gcDelay": "1h",
+        "retention": {
+          "delay": "1h",
+          "policies": [{
+            "repositories": ["**"],
+            "deleteReferrers": true,
+            "deleteUntagged": true,
+            "keepTags": [{"pushedWithin": "168h"}],
+            "keepUntagged": {"pushedWithin": "168h"}
+          }]
+        }
+      }
+    }
+  },
+  "http": {
+    "address": "localhost",
+    "port": "8080",
+    "compat": ["docker2s2"]
+  },
+  "log": {"level": "warn"},
+  "extensions": {
+    "sync": {
+      "enable": true,
+      "registries": [
+        {
+          "urls": ["https://${RUNNERS_CACHE_DOCKER_DOMAIN}"],
+          "content": [{"prefix": "**", "destination": "/public/docker"}],
+          "onDemand": true, "stream": true, "syncTimeout": "15m"
+        },
+        {
+          "urls": ["https://${RUNNERS_GHCR_DOMAIN}"],
+          "content": [{"prefix": "**", "destination": "/public/ghcr"}],
+          "onDemand": true, "stream": true, "syncTimeout": "15m"
+        },
+        {
+          "urls": ["https://${RUNNERS_MCR_DOMAIN}"],
+          "content": [{"prefix": "**", "destination": "/public/mcr"}],
+          "onDemand": true, "stream": true, "syncTimeout": "15m"
+        },
+        {
+          "urls": ["https://${RUNNERS_QUAY_DOMAIN}"],
+          "content": [{"prefix": "**", "destination": "/public/quay"}],
+          "onDemand": true, "stream": true, "syncTimeout": "15m"
+        }
+      ]
+    }
+  }
+}

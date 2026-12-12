@@ -207,6 +207,8 @@ unconfined profiles and a TUN device succeeded under privileged namespace enforc
 subordinate ID ranges fit within the 65,536 IDs mapped into the pod. Baseline rejects the
 unconfined profiles; a future node-local seccomp profile may allow a lower enforcement level.
 
+Docker runner pods can also reach the [public image cache](runbooks/runner-cache.md) on TCP ports 5000 and 5001. Keep private pulls direct. Daemon configuration is unchanged until the cache passes verification.
+
 ### Organization Docker jobs
 
 The `org` input derives the workflow label from the last path component of
