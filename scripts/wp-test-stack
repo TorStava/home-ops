@@ -73,24 +73,26 @@ check_slug() {
 }
 
 prepare_plugin() (
-  local dir="$1" src
+  local dir="$1" autoload="$1/vendor/autoload.php" src
   [ -f "$dir/composer.json" ] || return 0
   # Composer writes the autoloader before its post-install scripts finish. Lock
   # the checkout even on a cache hit, and release it when this subshell exits.
   exec 9<"$dir"
   flock 9 || die "could not lock '$dir' for Composer (check that flock is installed)"
-  [ ! -f "$dir/vendor/autoload.php" ] || return 0
+  [ ! -f "$autoload" ] || return 0
   command -v docker >/dev/null 2>&1 ||
     die "'$dir' needs vendor/autoload.php: install Docker or run 'composer install --no-dev -o' in the plugin first"
   src="$(CDPATH='' cd -- "$dir" && pwd -P)"
   echo "installing Composer dependencies in '$dir'..."
-  if ! docker run --rm --user "$(id -u):$(id -g)" --volume "$src:/app" --workdir /app \
-    composer:2 composer install --no-dev -o --no-interaction; then
-    rm -f -- "$dir/vendor/autoload.php" ||
-      die "composer install failed in '$dir': remove vendor/autoload.php before retrying"
+  # Invalidate partial builds before this subshell releases the lock, even
+  # when timeout terminates the whole process group during a Composer script.
+  trap 'exit 1' HUP INT TERM
+  trap 'rm -f -- "$autoload" || die "remove $autoload before retrying"' EXIT
+  docker run --rm --user "$(id -u):$(id -g)" --volume "$src:/app" --workdir /app \
+    composer:2 composer install --no-dev -o --no-interaction ||
     die "composer install failed in '$dir' (check Docker and the Composer output above)"
-  fi
-  [ -f "$dir/vendor/autoload.php" ] || die "composer install in '$dir' did not produce vendor/autoload.php"
+  [ -f "$autoload" ] || die "composer install in '$dir' did not produce vendor/autoload.php"
+  trap - EXIT
 )
 
 domain() {

@@ -78,7 +78,8 @@ exit 1
     assert not Path("copied").exists()
 
 
-def test_overlapping_copies_wait_for_post_autoload_dump(plugin):
+@pytest.fixture
+def signal_contention(plugin):
     # Signal actual lock contention so the build can finish without a timing guess.
     real_flock = shutil.which("flock")
     flock = Path("flock")
@@ -88,6 +89,36 @@ touch waiting
 exec "{real_flock}" "$@"
 """)
     flock.chmod(0o755)
+
+
+def test_timeout_forces_waiting_copy_to_rebuild(plugin, plugin_command, signal_contention):
+    docker = Path("docker")
+    docker.write_text(f"""#!/bin/sh
+set -e
+mkdir -p "{plugin}/vendor"
+touch "{plugin}/vendor/autoload.php"
+if [ ! -f waiting ]; then
+    echo building
+    exec sleep 15
+fi
+touch "{plugin}/generated.php"
+""")
+    docker.chmod(0o755)
+    with subprocess.Popen(
+        ["timeout", "2s", STACK, *plugin_command], stdout=subprocess.PIPE, text=True
+    ) as first:
+        assert any(line.strip() == "building" for line in first.stdout)
+        second = run("cp", "existing", plugin, "plug")
+        assert first.wait(timeout=15) == 124
+        assert second.returncode == 0, second.stderr
+    assert Path("waiting").exists()
+    assert not Path("unexpected").exists()
+    copied = Path("copied").read_text().splitlines()
+    assert copied.count("./vendor/autoload.php") == 1
+    assert copied.count("./generated.php") == 1
+
+
+def test_overlapping_copies_wait_for_post_autoload_dump(plugin, signal_contention):
     docker = Path("docker")
     docker.write_text(f"""#!/bin/sh
 set -e
