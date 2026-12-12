@@ -10,7 +10,9 @@ RUNNERS = Path(__file__).resolve().parents[2] / "kubernetes/apps/actions-runners
 
 def test_runner_versions():
     build = subprocess.check_output(
-        ["kubectl", "kustomize", RUNNERS / "scale-sets/app"], text=True
+        # Match Flux, which permits sibling files from the same source artifact.
+        ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone",
+         RUNNERS / "scale-sets/app"], text=True
     )
     # The reference HelmRelease and OCIRepository must never leave the build.
     resource_set, = yaml.safe_load_all(build)

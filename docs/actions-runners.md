@@ -188,7 +188,7 @@ Keep the version sources or replace them before migrating the hand-managed sets.
 
 ```sh
 app=kubernetes/apps/actions-runners/scale-sets/app
-kubectl kustomize "$app" |
+kubectl kustomize --load-restrictor LoadRestrictionsNone "$app" |
   yq '.spec.inputs = [.spec.inputs[0]] | .spec.inputs[0].disabled = false | .spec.inputs[0].docker = true' |
   flux-operator build rset -f - | kubectl apply --dry-run=server -f -
 ```
