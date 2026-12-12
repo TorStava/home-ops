@@ -8,6 +8,7 @@ spec:
     requests.cpu: "4"
     limits.cpu: "10"
     requests.memory: 8Gi
-    limits.memory: 20Gi
+    # Two org jobs each need 16Gi for the runner and 3Gi for the daemon.
+    limits.memory: 38Gi
     requests.ephemeral-storage: 16Gi
     limits.ephemeral-storage: 40Gi

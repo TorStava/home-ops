@@ -85,13 +85,27 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
     if not isinstance(inputs, list) or not inputs:
         return errors + [f"{RUNNER_SETS}: keep one disabled input when no slots are active"]
     seen = set()
-    listeners = 3  # Two hand-managed ordinary sets and one Docker set until migration.
+    listeners = 1  # The original repository Docker set remains hand-managed.
+    fixed = {
+        1: {"url": "${RUNNERS_REPO_1_URL}", "maxRunners": 4},
+        2: {"url": "${RUNNERS_REPO_2_URL}", "maxRunners": 4},
+        "org": {"url": "${RUNNERS_BR_ORG_URL}"},
+    }
     for index, item in enumerate(inputs):
         where = f"{RUNNER_SETS}: inputs[{index}]"
-        if not isinstance(item, dict) or set(item) - {"id", "docker", "maxRunners", "disabled"}:
+        if not isinstance(item, dict) or type(item.get("id")) not in (int, str):
+            errors.append(f"{where}: expected a runner id")
+            continue
+        slot = item["id"]
+        if slot in fixed:
+            if item != {"id": slot, **fixed[slot]} or slot in seen:
+                errors.append(f"{where}: duplicate or changed fixed runner input {slot}")
+            seen.add(slot)
+            listeners += 1
+            continue
+        if set(item) - {"id", "docker", "maxRunners", "disabled"}:
             errors.append(f"{where}: expected id and optional docker, maxRunners, disabled")
             continue
-        slot = item.get("id")
         if type(slot) is not int or f"RUNNERS_REPO_{slot}_URL" not in reserved or slot in seen:
             errors.append(f"{where}: use a unique numeric id reserved for valuesFrom in {KEYS}")
             continue

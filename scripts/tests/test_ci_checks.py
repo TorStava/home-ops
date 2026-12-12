@@ -338,7 +338,13 @@ def test_reserved_runner_url_cannot_also_be_listed_as_live(tmp_path):
     ("[{id: 3, docker: true, maxRunners: 0}]", 0),
     ("[{id: 3, disabled: true}]", 0),
     ("[{id: 3}, {id: 3}]", 1),
-    ("[{id: 2}]", 1),  # hand-managed
+    ("[{id: 2}]", 1),  # migration requires its original URL and maximum
+    ("[{id: 1, url: '${RUNNERS_REPO_1_URL}', maxRunners: 4}]", 0),
+    ("[{id: 2, url: '${RUNNERS_REPO_1_URL}', maxRunners: 4}]", 1),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}'}]", 0),
+    ("[{id: org, url: '${RUNNERS_REPO_1_URL}'}]", 1),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 3}]", 1),
+    ("[{id: 3, url: '${RUNNERS_BR_ORG_URL}'}]", 1),
     ("[{id: 4}]", 1),  # no reserved key
     ("[{id: 3, docker: 'false'}]", 1),
     ("[{id: 3, maxRunners: -1}]", 1),
@@ -356,13 +362,14 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
 
 
 @pytest.mark.parametrize("last, expected", [
-    ("{id: 11}", 0),                         # 3 existing + 16 generated + 1
-    ("{id: 11, docker: true}", 1),           # the second listener exceeds quota budget
-    ("{id: 11, docker: true, disabled: true}", 0),
+    ("{id: 12}", 0),                         # 1 existing Docker + 18 generated + 1
+    ("{id: 12, docker: true}", 1),
+    ("{id: 12, docker: true, disabled: true}", 0),
+    ("{id: org, url: '${RUNNERS_BR_ORG_URL}'}", 0),  # Docker only
 ])
 def test_runner_listener_budget(tmp_path, last, expected):
-    slots = range(3, 12)
-    entries = [f"{{id: {n}, docker: true}}" for n in range(3, 11)] + [last]
+    slots = range(3, 13)
+    entries = [f"{{id: {n}, docker: true}}" for n in range(3, 12)] + [last]
     write(tmp_path, "kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml",
           f"spec:\n  inputs: [{', '.join(entries)}]\n")
     names = [f"RUNNERS_REPO_{n}_URL" for n in slots]
