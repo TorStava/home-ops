@@ -53,10 +53,6 @@ spec:
         - matchPattern: "*.${RUNNERS_WORDPRESS_DOMAIN}"
         - matchName: ${RUNNERS_GOOGLE_FONTS_DOMAIN}
         - matchName: ${RUNNERS_GOOGLE_FONTS_CDN_DOMAIN}
-        - matchName: ${RUNNERS_ALPINE_DOMAIN}
-        - matchPattern: "*.${RUNNERS_ALPINE_DOMAIN}"
-        - matchName: ${RUNNERS_DEBIAN_DOMAIN}
-        - matchPattern: "*.${RUNNERS_DEBIAN_DOMAIN}"
         - matchName: ${RUNNERS_PLAYWRIGHT_DOMAIN}
         - matchPattern: "*.${RUNNERS_PLAYWRIGHT_DOMAIN}"
         - matchName: ${RUNNERS_PLAYWRIGHT_CDN_DOMAIN}
@@ -72,7 +68,19 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
-    # The base image uses signed package indexes over HTTP; restrict port 80 to these hosts.
+    # Some container images fetch signed package indexes over HTTP.
+    - toFQDNs:
+        - matchName: ${RUNNERS_ALPINE_DOMAIN}
+        - matchPattern: "*.${RUNNERS_ALPINE_DOMAIN}"
+        - matchName: ${RUNNERS_DEBIAN_DOMAIN}
+        - matchPattern: "*.${RUNNERS_DEBIAN_DOMAIN}"
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+    # The runner base image also uses signed package indexes over HTTP.
     - toFQDNs:
         - matchName: ${RUNNERS_APT_ARCHIVE_DOMAIN}
         - matchName: ${RUNNERS_APT_SECURITY_DOMAIN}

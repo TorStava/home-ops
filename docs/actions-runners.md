@@ -174,7 +174,7 @@ review the quotas in a follow-up PR.
 A namespace-wide NetworkPolicy denies ingress and egress by default. The
 [Docker runner policy](../kubernetes/apps/actions-runners-docker/platform/app/network.yaml)
 allows the same DNS and HTTPS destinations as ordinary runners, plus the registry
-CDN and these Docker-only destinations on TCP port 443.
+CDN and these Docker-only destinations on TCP port 443. Port 80 is limited to package repositories.
 
 | Variable | Allowed destinations |
 | --- | --- |
@@ -182,11 +182,11 @@ CDN and these Docker-only destinations on TCP port 443.
 | `RUNNERS_WORDPRESS_DOMAIN` | WordPress and `*.${RUNNERS_WORDPRESS_DOMAIN}` for API, source and package downloads |
 | `RUNNERS_GOOGLE_FONTS_DOMAIN` | Google Fonts stylesheet host only |
 | `RUNNERS_GOOGLE_FONTS_CDN_DOMAIN` | Google Fonts file host only |
-| `RUNNERS_ALPINE_DOMAIN`, `RUNNERS_DEBIAN_DOMAIN`, `RUNNERS_PLAYWRIGHT_DOMAIN`, `RUNNERS_PLAYWRIGHT_CDN_DOMAIN` | Alpine, Debian and Playwright domains and their direct subdomains for package and browser downloads. Only the exact Playwright CDN host is allowed. |
+| `RUNNERS_PLAYWRIGHT_DOMAIN`, `RUNNERS_PLAYWRIGHT_CDN_DOMAIN` | Playwright and its direct subdomains for browser downloads. Only the exact Playwright CDN host is allowed. |
+| `RUNNERS_ALPINE_DOMAIN`, `RUNNERS_DEBIAN_DOMAIN` | Alpine and Debian mirrors and their direct subdomains also allow port 80 because APK and APT can fetch signed package indexes over HTTP and verify their signatures. |
 
-Only the package archive and security repositories allow both HTTP and HTTPS.
-APT verifies signed package indexes. Add new destinations to the policy, key
-list and both CI fixtures. Confirm the keys are live before merge.
+The runner base image's archive and security repositories also allow HTTP and HTTPS.
+Add new destinations to the policy, key list and both CI fixtures. Confirm the keys are live before merge.
 
 The Docker daemon uses a pinned rootless Docker image with a shared pod-local socket and work directory;
 there is no host socket or hostPath. The runner gets no service-account token. ARC needs the App
