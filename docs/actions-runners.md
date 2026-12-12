@@ -44,11 +44,10 @@ system packages with sudo.
 2. Open a PR. The workflow builds and checks the image as the runner user.
    A Dockerfile change on `main` publishes the tested build to GHCR. The
    `df-` tag is the SHA-256 of the Dockerfile, so a squash merge keeps the tag.
-3. After publication, copy the tag from the build summary into the runner
-   container of the [Docker HelmRelease](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
-   in a rollout PR. Kustomize copies it to every `runnerImage`, including
-   slots 1 and 2. Leave the Docker daemon image alone. To roll back, restore
-   the previous runner reference.
+3. After publication, copy the tag from the build summary into the `&runnerImage`
+   anchor in the [Docker HelmRelease](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
+   in a rollout PR. The runner and its init container share that pin. Kustomize
+   also copies it to every ordinary set. To roll back, restore the previous pin.
 
 For first use, set `RUNNERS_GHCR_OWNER` to the lowercase package owner in
 `cluster-secrets` before merge. Keep the package private. Both runner platforms
@@ -161,10 +160,10 @@ with 10% headroom rounded up. Each pair below gives requests / limits for the ru
 
 | Scope | CPU | Memory | Ephemeral storage |
 | --- | --- | --- | --- |
-| Repository pod | 0.6 / 5 | 2Gi / 10Gi | 6Gi / 19Gi |
-| Organization pod | 0.6 / 5 | 4Gi / 19Gi | 6Gi / 19Gi |
-| All 20 jobs | 12 / 100 | 44Gi / 218Gi | 120Gi / 380Gi |
-| Namespace quota | 13.2 / 110 | 49Gi / 240Gi | 132Gi / 418Gi |
+| Repository pod | 0.6 / 5 | 2Gi / 13Gi | 6Gi / 19Gi |
+| Organization pod | 0.6 / 5 | 4Gi / 22Gi | 6Gi / 19Gi |
+| All 20 jobs | 12 / 100 | 44Gi / 278Gi | 120Gi / 380Gi |
+| Namespace quota | 13.2 / 110 | 49Gi / 306Gi | 132Gi / 418Gi |
 
 Each daemon also needs one TUN slot. The [device plugin](../kubernetes/apps/kube-system/generic-device-plugin/app/helmrelease.yaml)
 advertises 23 shared slots, allowing 22 Docker pods alongside one other consumer.
@@ -187,8 +186,32 @@ Only the package archive and security repositories allow both HTTP and HTTPS.
 APT verifies signed package indexes. Add new destinations to the policy, key
 list and both CI fixtures. Confirm the keys are live before merge.
 
-The Docker daemon uses a pinned rootless Docker image with a shared pod-local socket and work directory;
-there is no host socket or hostPath. The runner gets no service-account token. ARC needs the App
+The [rootless daemon image](../images/actions-runner-dind/Dockerfile) adds
+`passt` to the pinned Docker base. Large MCR layers reset mid-pull with
+`slirp4netns`, so RootlessKit uses `pasta` with MTU 65520. The Docker
+entrypoint hardcodes `builtin` and ignores `DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER`.
+Its trailing `DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS` selects the compatible
+`implicit` driver for published service ports. The daemon and its child
+containers share a 6Gi limit after a build exhausted 3Gi.
+
+The [image workflow](../.github/workflows/build-actions-runner.yaml) publishes
+daemon builds to the same private package under `dind-df-<Dockerfile SHA-256>`.
+For upgrades, wait for publication on `main`, then update the `dind` tag in
+the standalone release. Smoke-test a cold Playwright pull and a published
+service port from the runner. To revert to the stock image, restore the
+stock pin and remove all three RootlessKit overrides together.
+
+For a workflow with `container:`, the daemon resolves bind sources in its
+own filesystem. Both containers mount `/home/runner/_work` (including the
+default `_tool` cache) and `/home/runner/externals` at identical paths.
+`copy-externals` seeds the latter from the runner image before both mount
+it read-only. If checkout fails before its first step, check the init
+container logs and verify that `/__e/node24/bin/node` runs in the job
+container. Until verified, use explicit `docker run` with the working
+directory mounted from `_work`.
+
+The Docker socket and volumes are pod-local. There is no host socket or
+hostPath. The runner gets no service-account token. ARC needs the App
 credential Secret in the namespace and creates a short-lived registration Secret per runner; no
 other Secrets are supplied to the job containers. The existing controller and its listener run in
 `actions-runners`. The nested mapping covers IDs 0–65534, including the unprivileged account used by package tools.
@@ -219,7 +242,7 @@ are Ready before routing work. Do not give jobs the App credentials.
 
 The 8Gi LimitRange applies only to ordinary pods. The Docker namespace has no
 LimitRange. Each organization job requests 3Gi for the runner and 1Gi for the
-daemon. Limits are 16Gi and 3Gi respectively. MySQL and other workflow
+daemon. Limits are 16Gi and 6Gi respectively. MySQL and other workflow
 `services` share the daemon budget. For a job running directly on the runner,
 publish the service port and use the assigned host port. Smoke-test readiness,
 a query and cleanup, then measure both containers during two concurrent jobs.
@@ -289,8 +312,10 @@ registers against). Confirm each required key reached the live Secret before ena
 
 Use the Flux Operator CLI matching the deployed version. Flux Local checks the
 Kustomization and ResourceSet manifest. Expand an enabled example separately to
-check the generated chart sources and releases. Kustomize copies the chart spec and both
-images from the existing Docker manifests into each input. Renovate tracks the chart and daemon there.
+check the generated chart sources and releases. Kustomize copies the chart, runner
+image and Docker pod spec from the standalone set into each input. The organization
+set overrides only runner memory in that pod spec. Renovate tracks the chart in
+the standalone set and the daemon base in its Dockerfile.
 The local reference resources are excluded from the output. CI checks the generated chart tag
 against the controller and the runner image against the Docker source. Renovate groups both
 ARC charts in one PR. Keep them together because a minor mismatch can delete live sets.
