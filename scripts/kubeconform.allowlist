@@ -34,3 +34,5 @@ StatefulSet pihole /spec/template/spec/containers/0/securityContext props=fsGrou
 # Security context exceptions (inventory notes only, no schema errors suppressed).
 # downloads/bazarr/subgen: capabilities.drop — startup creates the PUID/PGID account, chowns paths, and switches user with gosu.
 # downloads/qbittorrent: capabilities.drop — the Gluetun VPN sidecar keeps NET_ADMIN and its startup capabilities for tunnel and firewall setup.
+# downloads/tdarr: capabilities.drop — s6 starts as root to chown mounts and switch to the configured UID and GID.
+# downloads/tdarr/node: capabilities.drop — s6 starts as root to chown mounts and switch to the configured UID and GID.
