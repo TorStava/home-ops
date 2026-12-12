@@ -5,36 +5,59 @@ metadata:
   name: actions-runner-sets
   namespace: flux-system
 spec:
-  # One line per repository. Replace the disabled fixture when slot 3 is ready.
+  # Existing releases stay in their original namespace with inline URLs.
+  # New repositories need just a slot. The org input creates only a Docker set.
   inputs:
-    - { id: 3, disabled: true }
-  # Flux substitutes before this template runs. Resolve the URL later with
-  # valuesFrom in the Secret's namespace, installing into the runner namespace.
+    - { id: 1, url: "${RUNNERS_REPO_1_URL}", maxRunners: 4 }
+    - { id: 2, url: "${RUNNERS_REPO_2_URL}", maxRunners: 4 }
+    - { id: 3 }
+    - { id: 4 }
+    - { id: 5 }
+    # Slots 6 and 7 duplicate the first two URLs. Keep their original labels.
+    - { id: 8 }
+    - { id: 9 }
+    - { id: 10 }
+    - { id: 11 }
+    - { id: 12 }
+    - { id: 13 }
+    - { id: 14 }
+    - { id: 15 }
+    - { id: 16 }
+    - { id: 17 }
+    - { id: org, url: "${RUNNERS_BR_ORG_URL}" }
   resourcesTemplate: |
     <<- if not (get inputs "disabled") >>
     <<- $id := inputs.id | toString >>
+    <<- $org := eq $id "org" >>
+    <<- $legacy := or (eq $id "1") (eq $id "2") >>
+    <<- $namespace := ternary "actions-runners" "flux-system" $legacy >>
     <<- $suffixes := list "" >>
-    <<- if eq (dig "docker" false inputs) true >>
+    <<- if $org >>
+    <<- $suffixes = list "-docker" >>
+    <<- else if eq (dig "docker" false inputs) true >>
     <<- $suffixes = append $suffixes "-docker" >>
     <<- end >>
     <<- range $suffix := $suffixes >>
     <<- $name := printf "k3s-runner-%s%s" $id $suffix >>
+    <<- if eq $id "1" >><< $name = "k3s-runner" >><< end >>
     ---
     apiVersion: source.toolkit.fluxcd.io/v1
     kind: OCIRepository
     metadata:
       name: gha-runner-scale-set-repo-<< $id >><< $suffix >>
-      namespace: flux-system
+      namespace: << $namespace >>
     spec: << inputs.chart | toJson >>
     ---
     apiVersion: helm.toolkit.fluxcd.io/v2
     kind: HelmRelease
     metadata:
       name: << $name >>
-      namespace: flux-system
+      namespace: << $namespace >>
     spec:
+    <<- if not $legacy >>
       releaseName: << $name >>
       targetNamespace: actions-runners<< $suffix >>
+    <<- end >>
       interval: 1h
       chartRef:
         kind: OCIRepository
@@ -48,15 +71,25 @@ spec:
         cleanupOnFail: true
         remediation:
           retries: 3
+    <<- if not (hasKey inputs "url") >>
       valuesFrom:
         - kind: Secret
           name: cluster-secrets
           valuesKey: RUNNERS_REPO_<< $id >>_URL
           targetPath: githubConfigUrl
           literal: true
+    <<- end >>
       values:
+    <<- if hasKey inputs "url" >>
+        githubConfigUrl: << inputs.url | quote >>
+    <<- end >>
+    <<- if $org >>
+        githubConfigSecret: gha-runner-app-br
+        runnerScaleSetName: << inputs.url | base | lower | quote >>
+    <<- else >>
         githubConfigSecret: gha-runner-app
         runnerScaleSetName: << $name >>
+    <<- end >>
         controllerServiceAccount:
           namespace: actions-runners
           name: gha-runner-scale-set-controller
@@ -127,8 +160,8 @@ spec:
                   - {name: docker-socket, mountPath: /runner-docker}
                   - {name: work, mountPath: /home/runner/_work}
                 resources:
-                  requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi}
-                  limits: {cpu: "3", memory: 7Gi, ephemeral-storage: 9Gi}
+                  requests: {cpu: "1", memory: << ternary "3Gi" "2Gi" $org >>, ephemeral-storage: 2Gi}
+                  limits: {cpu: "3", memory: << ternary "16Gi" "7Gi" $org >>, ephemeral-storage: 9Gi}
               - name: dind
                 image: << inputs.dockerImage >>
                 command: ["sh", "-c"]

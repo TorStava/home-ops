@@ -6,11 +6,15 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 
 | Workflow `runs-on` | Maximum runners per set |
 | --- | --- |
-| `k3s-runner` and `k3s-runner-2` (existing sets) | 4 each |
-| `k3s-runner-docker` (existing Docker set) | 2 |
-| `k3s-runner-<id>` and optionally `k3s-runner-<id>-docker` | 2 each by default |
+| `k3s-runner` and `k3s-runner-2` (slots 1 and 2) | 4 each |
+| `k3s-runner-docker` (slot 2, independently managed) | 2 |
+| `k3s-runner-<id>` (slots 3–5 and 8–17) | 2 each by default |
+| Organization slug in lowercase (Docker only) | 2 |
 
-The first two repositories keep their existing releases until a separate migration.
+Slots 6 and 7 are deliberately unused. Their URL keys duplicate slots 1 and 2
+respectively. Keep both marked entries and CI placeholders, and use the original
+workflow labels for those repositories.
+
 Only raise a maximum when host load is GREEN. Quotas can reduce concurrency below these maxima.
 
 ## Layout
@@ -19,54 +23,73 @@ Only raise a maximum when host load is GREEN. Quotas can reduce concurrency belo
 | --- | --- |
 | `kubernetes/apps/actions-runners/platform/` | PriorityClass `runners-low`, ResourceQuota, LimitRange, network policies, the ExternalSecret `gha-runner-app` |
 | `kubernetes/apps/actions-runners/controller/` | the ARC controller HelmRelease |
-| `kubernetes/apps/actions-runners/scale-sets/` | ResourceSet for new repositories, including optional Docker sets |
-| `kubernetes/apps/actions-runners/repo-1/` | the scale set for the first repository |
-| `kubernetes/apps/actions-runners/repo-2/` | the scale set for the second repository |
-| `kubernetes/apps/actions-runners-docker/` | Docker platform and the existing Docker set |
+| `kubernetes/apps/actions-runners/scale-sets/` | ResourceSet for ordinary sets, optional Docker sets and the organization set |
+| `kubernetes/apps/actions-runners/repo-1/` | temporary ownership handoff for slot 1 |
+| `kubernetes/apps/actions-runners/repo-2/` | temporary ownership handoff for slot 2 |
+| `kubernetes/apps/actions-runners-docker/` | Docker platform, two separate App credentials and the slot 2 Docker set |
 
 ## Add a repository
 
-1. Choose an unused numeric slot from 3 through 20. Keep the mapping private. Tor installs the
+1. Choose an unused numeric slot. Slots 18–20 are reserved for expansion. Check listener capacity first. Keep the mapping private. Tor installs the
    runner GitHub App on the repository or grants it access to all repositories under that installation.
    Only enable trusted private workflows. Require approval for fork PRs.
 2. Tor adds the repository URL as `RUNNERS_REPO_<id>_URL` in the cluster secret store item.
-   Before enabling the input, confirm the key has synced. For slot 3, this prints only a boolean.
+   Before enabling the input, confirm the key has synced. For slot 18, this prints only a boolean.
 
    ```sh
-   kubectl -n flux-system get secret cluster-secrets -o json | jq -e '.data | has("RUNNERS_REPO_3_URL")'
+   kubectl -n flux-system get secret cluster-secrets -o json | jq -e '.data | has("RUNNERS_REPO_18_URL")'
    ```
 
 3. Add **one line** under `spec.inputs` in
    [resourceset.yaml](../kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml).
-   For slot 3, replace the disabled example. Never repeat a slot.
+   Keep slots 1 and 2 and the organization input intact. Never repeat a slot.
 
    ```yaml
-   - { id: 3 }
+   - { id: 18 }
    ```
 
-   To also run trusted Docker jobs, use e.g. `- { id: 3, docker: true, maxRunners: 1 }`
+   If two listener slots are free, request an additional Docker set with `- { id: 18, docker: true, maxRunners: 1 }`
    instead. Read [Docker scale set](#docker-scale-set) first. The maximum applies separately
    to each set. Zero drains new work. Each Docker set adds another listener.
 4. After reconciliation, [verify](#verify) the listener and run a small workflow with
-   `runs-on: k3s-runner-3`. Docker jobs use `runs-on: k3s-runner-3-docker`.
+   `runs-on: k3s-runner-18`. Docker jobs use `runs-on: k3s-runner-18-docker`.
    To retire a slot, move workflows off both labels, wait for jobs to finish, then remove
    the input and confirm its releases are gone before removing the store key.
-   When retiring the last slot, restore the disabled example. An empty list makes
-   the operator render once without an ID.
 
-Flux substitutes variables before the operator expands the ResourceSet. The generated
-OCIRepository and HelmRelease live in `flux-system`, where `valuesFrom` reads just the
+Flux substitutes variables before the operator expands the ResourceSet. For slots 3 and
+above the generated OCIRepository and HelmRelease live in `flux-system`, where `valuesFrom` reads just the
 corresponding `cluster-secrets` key into `githubConfigUrl`. A missing key fails that release.
 Helm installs the chart into the appropriate runner namespace, where the App Secret lives.
-The disabled input generates no objects. Do not use it to pause an existing set, since
+An input with `disabled: true` generates no objects. Do not use it to pause a set, since
 the operator prunes objects that disappear from its output.
 
 The [key list](../scripts/cluster-secrets.keys) reserves slots 3–20 for `valuesFrom`
 and [both CI fixtures](../.github/workflows/flux-local.yaml) have placeholders.
-CI caps the fleet at 20 listeners. Count three existing sets, one for each enabled slot
-and one more for each Docker option. A set with `maxRunners: 0` still has a listener.
+CI caps the fleet at 20 listeners. The rollout uses 17, one for each of 15 repository
+sets, one for the separate Docker set and one for the organization. Each additional
+Docker option needs another listener. A set with `maxRunners: 0` still has a listener.
 To extend the range, update all three lists and check listener capacity first.
 See [cluster secret keys](cluster-secret-keys.md).
+
+## Handing off slots 1 and 2
+
+The ResourceSet renders these two OCIRepositories and HelmReleases in `actions-runners`
+with their original names, chart references, inline URL variables, Helm storage and
+values. Keep the original release identities, including the unsuffixed slot 1 name.
+
+The old Flux Kustomizations switch to separate empty paths with `prune: false` and
+`deletionPolicy: Orphan`. Their previous paths disappear so an old revision with pruning
+enabled cannot build an empty directory and uninstall live releases. If a child observes
+the new source before the parent updates its path, it may briefly report a missing path.
+Let the parent reconcile. Never delete a HelmRelease to resolve this.
+
+Before rollout, record release UIDs and running job counts privately. After reconciliation,
+verify both old Kustomizations are Ready on the new revision with empty inventories,
+both releases retain their UIDs and have the ResourceSet ownership labels, and existing
+jobs finish normally. Only then remove the two handoff Kustomizations and their dependencies
+in a follow-up. To roll back, first suspend ResourceSet reconciliation and arrange an
+orphaning handoff back to the original manifests. Removing inputs from an active
+ResourceSet can uninstall releases.
 
 ## Limits and isolation
 
@@ -92,9 +115,10 @@ See [cluster secret keys](cluster-secret-keys.md).
 ### Docker scale set
 
 The existing set and generated Docker sets share `actions-runners-docker`.
-Each pod has limits of 5 CPU and 10Gi across the runner and daemon.
-The namespace allows four pods but limits of 10 CPU and 20Gi allow at most two
-Docker jobs in total. A namespace-wide
+The namespace allows four pods and caps CPU at 4 requested and 10 limited.
+Each Docker pod has a 5 CPU limit, so at most two run in total. Memory requests
+are capped at 8Gi and limits at 38Gi. The repository Docker pod retains its
+7Gi runner and 3Gi daemon limits. Only the organization runner gets 16Gi. A namespace-wide
 NetworkPolicy denies ingress and egress; the runner-specific Cilium policy allows DNS and the
 same HTTPS destinations as the ordinary runners. The Docker namespace also allows the registry CDN over HTTPS and the package archive and security
 repositories over HTTP and HTTPS, using the three additional `RUNNERS_*` variables below. HTTP is
@@ -120,6 +144,28 @@ RootlessKit with `operation not permitted`. A non-privileged daemon with an unma
 unconfined profiles and a TUN device succeeded under privileged namespace enforcement. The
 subordinate ID ranges fit within the 65,536 IDs mapped into the pod. Baseline rejects the
 unconfined profiles; a future node-local seccomp profile may allow a lower enforcement level.
+
+### Organization Docker jobs
+
+The `org` input derives the workflow label from the last path component of
+`RUNNERS_BR_ORG_URL`, lowercased. It creates only a Docker set. Install the
+organization App with Self-hosted runners read/write and Metadata read.
+Restrict the runner group to trusted private repositories before registration.
+The Docker platform syncs `gha-runner-app-br` from `RUNNERS_APP_BR_SECRET_ITEM`
+with the same three fields as the repository App. Verify both ExternalSecrets
+are Ready before routing work. Do not give jobs the App credentials.
+
+The 8Gi LimitRange applies only to ordinary pods. The Docker namespace has no
+LimitRange. Each organization job requests 3Gi for the runner and 1Gi for the
+daemon. Limits are 16Gi and 3Gi respectively. MySQL and other workflow
+`services` share the daemon budget. For a job running directly on the runner,
+publish the service port and use the assigned host port. Smoke-test readiness,
+a query and cleanup, then measure both containers during two concurrent jobs.
+
+The current image provides the runner and Docker client. A pinned, privately
+published runner image with PHP 8.x, the required extensions, Composer and
+Node 22 is a follow-up. Keep suites requiring these tools on their current
+runners until the image is built and tested. Jobs cannot install system packages.
 
 ### Post-merge and smoke test
 
@@ -160,7 +206,7 @@ scoped egress rules. Keep hostnames out of git.
 ## Credentials
 
 The scale sets authenticate as a GitHub App (Administration read/write, Metadata read) installed on the selected
-repositories or the entire account. The ExternalSecret `gha-runner-app` reads one store item, whose name is the `RUNNERS_APP_SECRET_ITEM`
+repositories or the entire account. The repository ExternalSecret `gha-runner-app` reads one store item, whose name is the `RUNNERS_APP_SECRET_ITEM`
 variable, with the fields `github_app_id`, `github_app_installation_id` and `github_app_private_key`. Runner pods never see
 these; only the controller and listener use them. Rotate the key yearly: generate a new one, update the field, and
 the secret refreshes within minutes (restart the listener pod if registration fails afterwards).
@@ -172,7 +218,7 @@ All live in the store's cluster secret item and are listed in `scripts/cluster-s
 `RUNNERS_NPM_DOMAIN`, `RUNNERS_PYPI_DOMAIN`, `RUNNERS_PYPI_FILES_DOMAIN`, `RUNNERS_PACKAGIST_DOMAIN`,
 `RUNNERS_DOCKER_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN`, `RUNNERS_DOCKER_LEGACY_CDN_DOMAIN`,
 `RUNNERS_APT_ARCHIVE_DOMAIN`, `RUNNERS_APT_SECURITY_DOMAIN`, `RUNNERS_SIGSTORE_DOMAIN`, `RUNNERS_QUAY_DOMAIN`, `RUNNERS_NODE_DOMAIN`, `RUNNERS_MISE_DOMAIN` (service root hostnames, no wildcard; the policy
-adds the subdomain patterns), `RUNNERS_APP_SECRET_ITEM`, and `RUNNERS_REPO_<n>_URL` (the repository URL a scale set
+adds the subdomain patterns), `RUNNERS_APP_SECRET_ITEM`, `RUNNERS_APP_BR_SECRET_ITEM`, `RUNNERS_BR_ORG_URL`, and `RUNNERS_REPO_<n>_URL` (the repository URL a scale set
 registers against). Confirm each required key reached the live Secret before enabling the set
 (see [cluster secret keys](cluster-secret-keys.md)).
 
@@ -183,15 +229,15 @@ Kustomization and ResourceSet manifest. Expand an enabled example separately to
 check the generated chart sources and releases. Kustomize copies the chart spec and both
 images from the existing Docker manifests into each input. Renovate tracks those manifests.
 The local reference resources are excluded from the output. CI checks the generated chart tag
-against the controller and the runner image against the first set. Renovate groups both
+against the controller and the runner image against the Docker source. Renovate groups both
 ARC charts in one PR. Keep them together because a minor mismatch can delete live sets.
-Keep the version sources or replace them before migrating the hand-managed sets.
+Keep the Docker version sources in place when removing the old handoff paths.
 
 ```sh
 app=kubernetes/apps/actions-runners/scale-sets/app
 kubectl kustomize --load-restrictor LoadRestrictionsNone "$app" |
-  yq '.spec.inputs = [.spec.inputs[0]] | .spec.inputs[0].disabled = false | .spec.inputs[0].docker = true' |
-  flux-operator build rset -f - | kubectl apply --dry-run=server -f -
+  yq '(.spec.inputs[] | select(.url) | .url) = "fixture/preview"' |
+  flux-operator build rset -f - | kubectl apply --server-side --dry-run=server --force-conflicts -f -
 ```
 
 ## Verify
@@ -199,7 +245,8 @@ kubectl kustomize --load-restrictor LoadRestrictionsNone "$app" |
 ```sh
 kubectl -n flux-system get resourceset actions-runner-sets
 kubectl -n flux-system get helmreleases -l resourceset.fluxcd.controlplane.io/name=actions-runner-sets
-kubectl -n actions-runners get autoscalingrunnersets,pods
+kubectl -n actions-runners get helmreleases,autoscalingrunnersets,pods
+kubectl -n actions-runners-docker get externalsecrets,resourcequota
 kubectl -n actions-runners-docker get autoscalingrunnersets,pods
 kubectl -n actions-runners get resourcequota actions-runners
 ```

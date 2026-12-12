@@ -1,6 +1,7 @@
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
-# One folder like this per repository: see docs/actions-runners.md.
+# Retain this Kustomization for one reconciliation. Orphan its previous inventory
+# so the ResourceSet can take ownership without uninstalling the live release.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -12,8 +13,9 @@ spec:
     - name: actions-runners-controller
   interval: 1h
   retryInterval: 2m
-  path: ./kubernetes/apps/actions-runners/repo-1/app
-  prune: true
+  path: ./kubernetes/apps/actions-runners/repo-1/handoff
+  prune: false
+  deletionPolicy: Orphan
   sourceRef:
     kind: GitRepository
     name: flux-system
