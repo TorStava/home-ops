@@ -19,6 +19,8 @@ The scheduled job runs Sundays at 04:00 UTC. The single member can briefly block
 
 2. Store the JSON in a dedicated Bitwarden Secrets Manager secret in the cluster project. Set `SECRET_ETCD_DEFRAG_ITEM` in the cluster substitution store to its lookup key and confirm the key reaches the live `cluster-secrets` Secret without displaying its value. Renew the credential before expiry and update it when the Talos CA or control-plane address changes.
 
+3. Before merge, confirm the dedicated defrag credential is listed in the private credentials register. At provisioning and on each renewal, record the actual expiry reported by `talosctl config info` and update the verification date in that register.
+
 ## Verify after merge
 
 Wait for the ExternalSecret to be ready. Check that neither the defrag nor backup CronJob has an active job, and pick a window outside both schedules. `Forbid` applies only to jobs started by the defrag CronJob controller.
