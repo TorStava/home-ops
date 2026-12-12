@@ -98,11 +98,12 @@ ResourceSet can uninstall releases.
 - No Docker socket and no Docker-in-Docker. Use the separate Docker label for trusted jobs that
   need a daemon. `sudo` and `apt-get` do not work either (no privilege escalation).
 - `runners-low` has a negative value and does not preempt: runners wait behind normal workloads and may be evicted first.
-- ResourceQuota covers 32 pods, CPU requests 8 / limits 16, memory requests 16Gi / limits 32Gi, ephemeral storage requests 20Gi /
-  limits 40Gi. A runner pod requests 1 CPU, 2Gi memory and 2Gi ephemeral storage, with limits 3 CPU, 7Gi and 9Gi. The
-  controller and **all** listeners count against this quota. With 20 listeners at 500m each and the controller
-  at 500m, 5.5 CPUs of limits remain. Only one 3-CPU ordinary runner fits then. Extra jobs wait for
-  capacity while ARC retries pod creation. Docker job pods have a separate quota.
+- ResourceQuota allows 64 pods. Requests can total 24 CPU, 48Gi memory and 80Gi ephemeral storage.
+  Limits can total 112 CPU, 160Gi memory and 320Gi ephemeral storage. Each ordinary runner requests
+  1 CPU, 2Gi memory and 2Gi ephemeral storage, with limits of 3 CPU, 7Gi and 9Gi respectively.
+  The controller and 17 listeners (including Docker listeners) account for 4.75Gi of memory limits.
+  That leaves room for up to 22 ordinary runners. Extra jobs wait while ARC retries pod creation.
+  Docker job pods have a separate quota.
 - Egress of runner pods (label `app.kubernetes.io/component: runner`) is denied except DNS and HTTPS to the names in
   `platform/app/network.yaml`: GitHub, GitHub's content, the Actions service host (a separate variable: Cilium's `*` does not cross dots, so the content rule does not cover it) and Actions blob storage, GHCR, npm, PyPI, Packagist, Docker Hub, Quay, Node, mise and Sigstore for artifact attestations.
   The names come from `RUNNERS_*` Flux variables in `cluster-secrets`. Cilium learns addresses from DNS, so this is a
