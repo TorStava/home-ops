@@ -171,11 +171,21 @@ advertises 23 shared slots, allowing 22 Docker pods alongside one other consumer
 Check node availability before increasing concurrency. If node CPU exceeds 50%,
 review the quotas in a follow-up PR.
 
-A namespace-wide NetworkPolicy denies ingress and egress. The runner-specific Cilium policy allows DNS and the
-same HTTPS destinations as the ordinary runners. The Docker namespace also allows the registry CDN over HTTPS and the package archive and security
-repositories over HTTP and HTTPS, using the three additional `RUNNERS_*` variables below. HTTP is
-limited to those two hosts; APT verifies signed package indexes. Add variables to the policy, key
-list and both CI fixtures if tests need additional endpoints.
+A namespace-wide NetworkPolicy denies ingress and egress by default. The
+[Docker runner policy](../kubernetes/apps/actions-runners-docker/platform/app/network.yaml)
+allows the same DNS and HTTPS destinations as ordinary runners, plus the registry
+CDN and these Docker-only destinations on TCP port 443.
+
+| Variable | Allowed destinations |
+| --- | --- |
+| `RUNNERS_MCR_DOMAIN` | Microsoft Container Registry for Playwright images and its blob hosts under `*.data.${RUNNERS_MCR_DOMAIN}` |
+| `RUNNERS_WORDPRESS_DOMAIN` | WordPress and `*.${RUNNERS_WORDPRESS_DOMAIN}` for API, source and package downloads |
+| `RUNNERS_GOOGLE_FONTS_DOMAIN` | Google Fonts stylesheet host only |
+| `RUNNERS_GOOGLE_FONTS_CDN_DOMAIN` | Google Fonts file host only |
+
+Only the package archive and security repositories allow both HTTP and HTTPS.
+APT verifies signed package indexes. Add new destinations to the policy, key
+list and both CI fixtures. Confirm the keys are live before merge.
 
 The Docker daemon uses a pinned rootless Docker image with a shared pod-local socket and work directory;
 there is no host socket or hostPath. The runner gets no service-account token. ARC needs the App
@@ -269,6 +279,7 @@ All live in the store's cluster secret item and are listed in `scripts/cluster-s
 `RUNNERS_GITHUB_DOMAIN`, `RUNNERS_GITHUB_CONTENT_DOMAIN`, `RUNNERS_ACTIONS_SERVICE_DOMAIN`, `RUNNERS_ACTIONS_BLOB_DOMAIN`, `RUNNERS_GHCR_DOMAIN`,
 `RUNNERS_NPM_DOMAIN`, `RUNNERS_PYPI_DOMAIN`, `RUNNERS_PYPI_FILES_DOMAIN`, `RUNNERS_PACKAGIST_DOMAIN`,
 `RUNNERS_DOCKER_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN`, `RUNNERS_DOCKER_LEGACY_CDN_DOMAIN`,
+`RUNNERS_MCR_DOMAIN`, `RUNNERS_WORDPRESS_DOMAIN`, `RUNNERS_GOOGLE_FONTS_DOMAIN`, `RUNNERS_GOOGLE_FONTS_CDN_DOMAIN`,
 `RUNNERS_APT_ARCHIVE_DOMAIN`, `RUNNERS_APT_SECURITY_DOMAIN`, `RUNNERS_SIGSTORE_DOMAIN`, `RUNNERS_QUAY_DOMAIN`, `RUNNERS_NODE_DOMAIN`, `RUNNERS_MISE_DOMAIN` (service root hostnames, no wildcard; the policy
 adds the subdomain patterns), `RUNNERS_APP_SECRET_ITEM`, `RUNNERS_APP_BR_SECRET_ITEM`, `RUNNERS_BR_ORG_URL`, and `RUNNERS_REPO_<n>_URL` (the repository URL a scale set
 registers against). Confirm each required key reached the live Secret before enabling the set
