@@ -10,16 +10,18 @@ fixture in .github/workflows/flux-local.yaml supplies, and compares the names wi
 committed list scripts/cluster-secrets.keys (names only, never values).
 
 Ignored: `$${VAR}` (escaped), `${VAR:-default}` style references (they cannot fail), any
-name set in `postBuild.substitute` by every Kustomization that builds the file (a file shared with a Kustomization that lacks the name still needs the key), and files that a configMapGenerator
-marks with `kustomize.toolkit.fluxcd.io/substitute: disabled` (Flux leaves them literal).
+name set in `postBuild.substitute` by every Kustomization that substitutes the reference,
+base64-encoded Secret generator inputs, and resources with substitution disabled.
 
 Runs without a cluster. Exit status 1 with one line per unknown key, 0 when all pass.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -150,110 +152,240 @@ def files():
             yield file
 
 
-def reachable_dirs(base: Path, components=None) -> set[Path]:
-    """Directories and individual files built (see `built`); files are listed as themselves."""
-    return built(base, components)
+KUSTOMIZATION_NAMES = {"kustomization.yaml", "kustomization.yml", "Kustomization"}
+SUBSTITUTE = "kustomize.toolkit.fluxcd.io/substitute"
 
 
-def built(base: Path, components=None) -> set[Path]:
-    """Directories a Kustomization at `base` builds: base plus every directory its
-    kustomization.yaml files pull in through `resources` and `components`, transitively."""
-    seen: set[Path] = set()
-    todo = [base]
-    for entry in components or []:
-        todo.append((base / str(entry)).resolve())
-    while todo:
-        directory = todo.pop()
-        if directory in seen or not directory.is_dir():
+# An overlay can replace an annotation without replacing a label, or vice versa.
+Settings = dict[str, str]
+
+
+def settings(metadata) -> Settings:
+    result = {}
+    if isinstance(metadata, dict):
+        for key in ("annotations", "labels"):
+            values = metadata.get(key)
+            if isinstance(values, dict) and SUBSTITUTE in values:
+                result[key] = values[SUBSTITUTE]
+    return result
+
+
+def transformations(doc: dict) -> Settings:
+    result = settings({"annotations": doc.get("commonAnnotations"), "labels": doc.get("commonLabels")})
+    for label in doc.get("labels") or []:
+        if isinstance(label, dict):
+            result.update(settings({"labels": label.get("pairs")}))
+    return result
+
+
+@dataclass
+class Kustomization:
+    paths: set[Path] = field(default_factory=set)
+    patches: set[Path] = field(default_factory=set)
+    overrides: Settings = field(default_factory=dict)
+    # None denotes a Secret, whose data is base64-encoded before substitution.
+    generators: list[tuple[set[Path], Settings | None]] = field(default_factory=list)
+
+
+@dataclass
+class BuildInputs:
+    # The same base can be reached through overlays with different settings.
+    paths: dict[Path, list[Settings]] = field(default_factory=dict)
+    config_files: set[Path] = field(default_factory=set)
+    literal_files: set[Path] = field(default_factory=set)
+
+
+def documents(source: Path | str):
+    """Read YAML documents from a manifest file or inline generator definition."""
+    try:
+        text = source.read_text() if isinstance(source, Path) else source
+        yield from yaml.load_all(text, Loader=Loader)
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
+        return
+
+
+def generator_documents(directory: Path, entry: str, inputs: dict[Path, Kustomization]):
+    """Kustomize accepts inline plugins, plugin files and directories of resources."""
+    if "\n" in entry or entry.lstrip().startswith("{"):
+        yield from documents(entry)
+        return
+    path = (directory / entry).resolve()
+    if path in inputs:
+        for resource in built(path, None, inputs).paths:
+            if resource.is_file():
+                yield from documents(resource)
+    elif path.is_file():
+        yield from documents(path)
+
+
+def generators(directory: Path, doc: dict, inputs: dict[Path, Kustomization]):
+    """Yield generators with their metadata before overlay transformations."""
+    for key in ("configMapGenerator", "secretGenerator"):
+        for gen in doc.get(key) or []:
+            if not isinstance(gen, dict):
+                continue
+            if gen.get("env"):
+                gen = {**gen, "envs": [*(gen.get("envs") or []), gen["env"]]}
+            options = settings(doc.get("generatorOptions")) | settings(gen.get("options"))
+            yield gen, options if key == "configMapGenerator" else None
+
+    # Built-in plugins use only their own options, even with generatorOptions set.
+    for entry in doc.get("generators") or []:
+        for gen in generator_documents(directory, str(entry), inputs):
+            if not isinstance(gen, dict) or gen.get("apiVersion") != "builtin":
+                continue
+            if gen.get("kind") in ("ConfigMapGenerator", "SecretGenerator"):
+                yield gen, settings(gen.get("options")) if gen["kind"] == "ConfigMapGenerator" else None
+
+
+def kustomize_inputs() -> dict[Path, Kustomization]:
+    """Resolve resources first since generators can refer to other Kustomizations."""
+    inputs = {}
+    declarations = {}
+    for file in files():
+        if file.name not in KUSTOMIZATION_NAMES:
             continue
-        seen.add(directory)
-        for name in ("kustomization.yaml", "kustomization.yml"):
-            kfile = directory / name
-            if not kfile.is_file():
-                continue
-            try:
-                doc = yaml.load(kfile.read_text(), Loader=Loader)
-            except (yaml.YAMLError, UnicodeDecodeError):
-                continue
-            if not isinstance(doc, dict):
-                continue
-            for key in ("resources", "components"):
-                for entry in doc.get(key) or []:
-                    target = (directory / str(entry)).resolve()
-                    if target.is_dir():
-                        todo.append(target)
-                    elif target.is_file():
-                        seen.add(target)
-    return seen
+        directory = file.parent.resolve()
+        declared = inputs.setdefault(directory, Kustomization())
+        doc = next(documents(file), None)
+        if not isinstance(doc, dict):
+            continue
+        declarations[directory] = doc
+        declared.overrides = transformations(doc)
+        for patch in doc.get("patches") or []:
+            if isinstance(patch, dict) and patch.get("path"):
+                declared.patches.add((directory / str(patch["path"])).resolve())
+        for key in ("resources", "bases", "components"):
+            declared.paths.update((directory / str(entry)).resolve() for entry in doc.get(key) or [])
+
+    for directory, doc in declarations.items():
+        declared = inputs[directory]
+        for gen, options in generators(directory, doc, inputs):
+            paths = {(directory / str(entry).split("=", 1)[-1]).resolve() for entry in gen.get("files") or []}
+            paths.update((directory / str(entry)).resolve() for entry in gen.get("envs") or [])
+            declared.generators.append((paths, options))
+    return inputs
 
 
-def consumers() -> list[tuple[set[Path], set[str]]]:
-    """(directories built, names set locally) for each Flux Kustomization.
+def implicit_resources(base: Path, inputs: dict[Path, Kustomization]):
+    """Flux discovers YAML resources under a base with no Kustomize file."""
+    for root, dirs, names in os.walk(base):
+        directory = Path(root)
+        kustomizations = [name for name in dirs if directory / name in inputs]
+        dirs[:] = [name for name in dirs if name not in kustomizations]
+        yield from (directory / name for name in kustomizations)
+        yield from (directory / name for name in names if Path(name).suffix in (".yaml", ".yml"))
 
-    A name is local to a consumer only for the files it builds (its spec.path and what that
-    pulls in). A file built by several Kustomizations needs the cluster-wide key unless every
-    one of them sets the name itself.
-    """
+
+def built(base: Path, components, inputs: dict[Path, Kustomization]) -> BuildInputs:
+    """Follow resources and components transitively for one Flux Kustomization."""
+    build = BuildInputs()
+    todo = [(base, {})]
+    base_settings = inputs[base].overrides if base in inputs else {}
+    todo.extend(((base / str(entry)).resolve(), base_settings) for entry in components or [])
+    if base not in inputs:
+        todo.extend((path.resolve(), {}) for path in implicit_resources(base, inputs))
+    while todo:
+        path, outer = todo.pop()
+        declared = inputs.get(path)
+        # Kustomize transforms inner resources first. The outermost value wins.
+        overrides = declared.overrides | outer if declared else outer
+        if overrides in build.paths.get(path, []) or not path.exists():
+            continue
+        build.paths.setdefault(path, []).append(overrides)
+        if declared:
+            todo.extend((child, overrides) for child in declared.paths)
+            for patch in declared.patches:
+                build.paths.setdefault(patch, []).append(overrides)
+            for paths, options in declared.generators:
+                if options is None or "disabled" in (options | overrides).values():
+                    build.literal_files.update(paths)
+                else:
+                    build.config_files.update(paths)
+    return build
+
+
+def consumers(inputs: dict[Path, Kustomization]) -> list[tuple[BuildInputs, set[str]]]:
+    """Inputs and names set locally for each Flux Kustomization."""
     scopes = []
     for file in files():
         if file.suffix not in (".yaml", ".yml"):
             continue
-        try:
-            docs = list(yaml.load_all(file.read_text(), Loader=Loader))
-        except (yaml.YAMLError, UnicodeDecodeError):
-            continue
-        for doc in docs:
+        for doc in documents(file):
             for path, components, mapping in walk(doc):
                 base = Path(str(path)).resolve()
-                scopes.append((reachable_dirs(base, components), {str(k) for k in mapping}))
+                scopes.append((built(base, components, inputs), {str(k) for k in mapping}))
     return scopes
 
 
-SKIP_ANNOTATION = "kustomize.toolkit.fluxcd.io/substitute"
+def expand_lists(doc):
+    """Kustomize expands Lists before Flux sees the individual resources."""
+    if isinstance(doc, dict) and doc.get("kind") == "List" and isinstance(doc.get("items"), list):
+        for item in doc["items"]:
+            yield from expand_lists(item)
+    else:
+        yield doc
 
 
-def disabled(annotations) -> bool:
-    return isinstance(annotations, dict) and annotations.get(SKIP_ANNOTATION) == "disabled"
+def resource_references(text: str, raw: set[str], overrides: Settings) -> set[str]:
+    """Apply the consumer's transformations to each resource independently."""
+    if "disabled" in overrides.values():
+        return set()
+    if SUBSTITUTE not in text and "List" not in text:
+        return raw
+    try:
+        names = set()
+        # Keep scalar text, including values with custom YAML tags.
+        for doc in yaml.load_all(text, Loader=yaml.BaseLoader):
+            for item in expand_lists(doc):
+                metadata = settings(item.get("metadata")) if isinstance(item, dict) else {}
+                if "disabled" not in (metadata | overrides).values():
+                    names.update(REFERENCE.findall(str(item)))
+        return names
+    except yaml.YAMLError:
+        # Non-manifest inputs (scripts, templates, etc.) still need a text scan.
+        return raw
 
 
-def unsubstituted_files() -> set[Path]:
-    """Generator files that Flux does not substitute, from each kustomization.yaml."""
-    skipped = set()
-    for file in files():
-        if file.name != "kustomization.yaml":
-            continue
-        try:
-            doc = yaml.load(file.read_text(), Loader=Loader)
-        except (yaml.YAMLError, UnicodeDecodeError):
-            continue
-        if not isinstance(doc, dict):
-            continue
-        shared = disabled((doc.get("generatorOptions") or {}).get("annotations"))
-        for gen in (doc.get("configMapGenerator") or []) + (doc.get("secretGenerator") or []):
-            if not isinstance(gen, dict):
-                continue
-            own = gen.get("options") or {}
-            if shared or disabled(own.get("annotations")):
-                for entry in gen.get("files") or []:
-                    path = str(entry).split("=", 1)[-1]
-                    skipped.add((file.parent / path).resolve())
-    return skipped
+def file_uses(scopes) -> dict[Path, list[tuple[Settings | None, set[str]]]]:
+    """Index each use by path. None means the entire file is ConfigMap data."""
+    uses = {}
+    for build, local in scopes:
+        for path in build.literal_files:
+            # Keep an empty entry so the enclosing directory can't re-enable it.
+            uses.setdefault(path, [])
+        for path in build.config_files:
+            uses.setdefault(path, []).append((None, local))
+        for path, overlays in build.paths.items():
+            uses.setdefault(path, []).extend((overrides, local) for overrides in overlays)
+    return uses
 
 
-def references(checked) -> dict[str, list[str]]:
-    """Map each checked variable name to the files that reference it."""
+def references(inputs, scopes) -> dict[str, list[str]]:
+    """Map names missing from at least one substituting consumer to their files."""
     found: dict[str, list[str]] = {}
-    skipped = unsubstituted_files()
+    # Include standalone builds without treating their bases as independent consumers.
+    scoped = file_uses(scopes)
+    children = {path for item in inputs.values() for path in item.paths}
+    roots = inputs.keys() - children - scoped.keys()
+    standalone = file_uses((built(root, None, inputs), set()) for root in roots)
+    uses = standalone | scoped
     for file in files():
-        if file.resolve() in skipped:
-            continue
         try:
             text = file.read_text()
         except (UnicodeDecodeError, OSError):
             continue
-        for name in sorted(set(REFERENCE.findall(text))):
-            if checked(name, file):
-                found.setdefault(name, []).append(str(file))
+        raw = set(REFERENCE.findall(text))
+        if not raw:
+            continue
+        here = file.resolve()
+        missing = set()
+        # Fall back to the enclosing scope only for files without explicit uses.
+        for overrides, local in uses.get(here, uses.get(here.parent, [({}, set())])):
+            names = raw if overrides is None else resource_references(text, raw, overrides)
+            missing.update(names - local)
+        for name in missing:
+            found.setdefault(name, []).append(str(file))
     return found
 
 
@@ -274,17 +406,13 @@ def main() -> int:
         print("\n".join(problems))
         return 1
     fixture = set().union(*fixtures)
-    scopes = consumers()
-
-    def checked(name: str, file: Path) -> bool:
-        if name in PATCHED_AWAY or not (name.startswith("SECRET_") or name in fixture):
-            return False
-        here = file.resolve()
-        mine = [names for dirs, names in scopes if here in dirs or here.parent in dirs]
-        return not mine or any(name not in names for names in mine)
+    inputs = kustomize_inputs()
+    scopes = consumers(inputs)
 
     problems = []
-    for name, where in sorted(references(checked).items()):
+    for name, where in sorted(references(inputs, scopes).items()):
+        if name in PATCHED_AWAY or not (name.startswith("SECRET_") or name in fixture):
+            continue
         if name not in allowed:
             shown = ", ".join(where[:3]) + (f" (+{len(where) - 3} more)" if len(where) > 3 else "")
             problems.append(f"unknown cluster-secrets key {name}: used in {shown}")

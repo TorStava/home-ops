@@ -17,12 +17,24 @@ flux-local fixture supplies, and compares the names with `scripts/cluster-secret
 names (never values) of the keys in the live Secret. An unknown name fails the check, with the
 files that use it.
 
-It ignores:
+The following references do not require a key in the live Secret.
 
-- `$${VAR}`, the escaped form that Flux leaves as a literal `${VAR}`;
-- `${VAR:-default}`, `${VAR:=default}` and `${VAR-default}`, which cannot fail when unset;
-- names set per Kustomization in `postBuild.substitute`;
-- files a `configMapGenerator` marks with `kustomize.toolkit.fluxcd.io/substitute: disabled`.
+- `$${VAR}`, the escaped form that Flux leaves as a literal `${VAR}`.
+- `${VAR:-default}`, `${VAR:=default}` and `${VAR-default}`, which cannot fail when unset.
+- Names supplied by `postBuild.substitute` in every Kustomization that substitutes the reference.
+- Resources with the annotation or label `kustomize.toolkit.fluxcd.io/substitute: disabled`.
+  The check evaluates each YAML document, each item in a Kubernetes `List` and each generated
+  ConfigMap separately. The `List` wrapper's metadata does not apply to its items.
+- Secret generator inputs, which Kustomize base64-encodes before Flux runs substitution.
+
+The check follows each use of a shared file, including `patches.path`, built-in generators
+listed under `generators` and the legacy `bases` and `env` fields. For example, a file used
+by a Secret generator can also patch a ConfigMap. The patch consumer still needs the keys
+in the patch when substitution is enabled.
+
+Each overlay can change substitution through `commonAnnotations`, `labels` or `commonLabels`.
+An overlay that changes a disabled annotation to `enabled` still leaves substitution off if
+the resource also has a disabled label.
 
 Variables from a `substituteFrom` ConfigMap are only checked if they start with `SECRET_` or
 appear in the fixture, so give them other names.
