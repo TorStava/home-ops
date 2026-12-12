@@ -17,7 +17,7 @@ git. Examples here use `example.com`.
 - `kubernetes/apps/tools/_template/`: the files a new tool starts from.
 - `docs/design.md`: how the public screens look and what they must meet.
 
-A tool is a static, unprivileged nginx image built and pushed to ghcr by the tool's own repo, serving port 8080 with
+A tool is a static, unprivileged nginx image built and pushed to a **private** ghcr package by the tool's own repo, serving port 8080 with
 `GET /healthz` answering 200 and writing nothing outside `/tmp`. Its route attaches only to the zone's listeners,
 for a hostname in the zone, to a Service in `tools`. Admission refuses anything else.
 
@@ -38,9 +38,36 @@ is strict, and its CI fixture always supplies the key). So the zone is built to 
   cluster stay). `tools-<tool>` depends on `tools-platform`, so it waits. `scripts/tests/test_tools_zone_guard.py`
   checks the guards and that no shared path uses the bare variable. A new `${SECRET_*}` name needs a line in `scripts/cluster-secrets.keys` in the same PR.
 
+## Private images and the pull secret
+
+Tool images stay in private ghcr packages; the cluster never pulls anonymously. The platform
+(`kubernetes/apps/tools/platform/app/externalsecret-ghcr-pull.yaml`) makes one Secret, `ghcr-pull`
+(`kubernetes.io/dockerconfigjson`), in the `tools` namespace for every tool. It reads a secret-store item with two
+fields, `username` and `token`, and two cluster variables name what to read:
+
+- `TOOLS_GHCR_PULL_ITEM`: the store item's name.
+- `TOOLS_GHCR_REGISTRY`: the registry host.
+
+Both come from `cluster-secrets` and are listed in `scripts/cluster-secrets.keys`. Their values, like the item name,
+never go in git. A tool's HelmRelease lists the secret under `defaultPodOptions.imagePullSecrets`; the template does.
+The chart (`ghcr.io/bjw-s-labs/helm/app-template`) is public, so the OCIRepository needs no secret.
+
+Making the token: a GitHub personal access token (classic) for an account that can read the package, scope
+`read:packages` and nothing else, with an expiry. Put it in the item's `token` field and the account name in
+`username`. Never use a token with write, delete or repo scopes.
+
+Renewing: before the expiry, make a new token with the same scope and replace the item's `token`. The ExternalSecret
+re-reads every hour (`kubectl -n tools annotate externalsecret ghcr-pull force-sync=$(date +%s) --overwrite` to hurry
+it); running pods keep working, and the next pod start or upgrade uses the new token. An expired token breaks only new
+pulls: a restart or rollout then ends in `ImagePullBackOff`.
+
+Network: image pulls are made by the node's container runtime, not by the pod, so the namespace's default-deny egress
+policy does not affect them and the registry needs no rule there.
+
 ## Add a tool
 
-1. In the tool's repo: publish the image, pinned by tag and digest.
+1. In the tool's repo: publish the image to a private ghcr package, pinned by tag and digest. Give the account in
+   the pull item read access to the package (package settings, "Manage Actions access"/access list).
 2. Copy the files in `kubernetes/apps/tools/_template/` to `kubernetes/apps/tools/<tool>/` as the table in that
    folder's README says, replace `__TOOL__` and `__OWNER_REPO__`, and drop the `.tmpl` extension.
 3. List `./<tool>/ks.yaml` under `resources` in `kubernetes/apps/tools/kustomization.yaml`.
@@ -50,7 +77,9 @@ is strict, and its CI fixture always supplies the key). So the zone is built to 
    route).
 6. Validate: `python3 scripts/check-external-routes.py`, `python3 scripts/render-tools-site.py --check` and
    flux-local as the repo `CLAUDE.md` describes.
-7. Open the PR. After merge, check `https://<tool>.example.com/` answers 200 and the tool shows on the landing
+7. Open the PR. The first tool needs the store item and the two cluster variables live in `cluster-secrets` before
+   merge (list that in the PR body); later tools reuse them. After merge, check the pod pulled the image (no
+   `ImagePullBackOff`) and check `https://<tool>.example.com/` answers 200 and the tool shows on the landing
    page. No DNS, certificate or tunnel edit is needed: the wildcard covers it.
 
 ## Remove a tool

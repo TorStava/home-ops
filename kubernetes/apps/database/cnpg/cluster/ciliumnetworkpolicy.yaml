@@ -1,0 +1,78 @@
+---
+# SQL clients and their migration jobs in self-hosted and security, pgAdmin,
+# and this cluster's replicas use TCP 5432. The CNPG operator uses TCP 8000
+# for instance management and can reach SQL on 5432. Peers also use TCP 8000
+# for instance status. Prometheus in observability scrapes TCP 9187.
+# Egress allows the Kubernetes API, CoreDNS on UDP/TCP 53, peer SQL and status,
+# and HTTPS to the external object store for backups, WAL archiving and restores.
+# Cilium allows local host traffic, including hostNetwork pods and requests
+# via services/proxy or pods/portforward.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: postgres-cluster
+spec:
+  endpointSelector:
+    matchLabels:
+      cnpg.io/cluster: postgres-cluster
+  ingress:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: In
+              values: [self-hosted, security]
+        - matchLabels:
+            app.kubernetes.io/instance: pgadmin
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: cloudnative-pg
+            app.kubernetes.io/instance: cnpg
+        - matchLabels:
+            cnpg.io/cluster: postgres-cluster
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "8000"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9187"
+              protocol: TCP
+  egress:
+    - toEntities:
+        - kube-apiserver
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: postgres-cluster
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "8000"
+              protocol: TCP
+    - toEntities:
+        - world
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

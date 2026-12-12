@@ -51,8 +51,10 @@ spec:
               capabilities: { drop: ["ALL"] }
     defaultPodOptions:
       automountServiceAccountToken: false
-      # Public GHCR image: no pull secret. A private one would need an ExternalSecret, which the tools namespace
-      # does not have (docs/tools-hosting.md).
+      # The image is a private ghcr package: the cluster pulls it with the read-only `ghcr-pull` secret that
+      # kubernetes/apps/tools/platform/app/externalsecret-ghcr-pull.yaml makes (docs/tools-hosting.md).
+      imagePullSecrets:
+        - name: ghcr-pull
       securityContext:
         runAsNonRoot: true
         runAsUser: 101 # nginx-unprivileged

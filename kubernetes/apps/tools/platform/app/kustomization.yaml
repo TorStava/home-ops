@@ -9,3 +9,4 @@ resources:
   - ./networkpolicy.yaml
   - ./ciliumnetworkpolicy.yaml
   - ./admission.yaml
+  - ./externalsecret-ghcr-pull.yaml
