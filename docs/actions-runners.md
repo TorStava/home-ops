@@ -183,7 +183,8 @@ Kustomization and ResourceSet manifest. Expand an enabled example separately to
 check the generated chart sources and releases. Kustomize copies the chart spec and both
 images from the existing Docker manifests into each input. Renovate tracks those manifests.
 The local reference resources are excluded from the output. CI checks the generated chart tag
-against the controller and the runner image against the first set. Update these together.
+against the controller and the runner image against the first set. Renovate groups both
+ARC charts in one PR. Keep them together because a minor mismatch can delete live sets.
 Keep the version sources or replace them before migrating the hand-managed sets.
 
 ```sh
