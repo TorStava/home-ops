@@ -336,6 +336,10 @@ def test_reserved_runner_url_cannot_also_be_listed_as_live(tmp_path):
     ("[]", 1),
     ("[{id: 3}]", 0),
     ("[{id: 3, docker: true, maxRunners: 0}]", 0),
+    ("[{id: 3, docker: true, maxRunners: 4, dockerMaxRunners: 6}]", 0),
+    ("[{id: 3, dockerMaxRunners: 6}]", 1),
+    ("[{id: 3, docker: true, dockerMaxRunners: -1}]", 1),
+    ("[{id: 3, docker: true, dockerMaxRunners: false}]", 1),
     ("[{id: 3, disabled: true}]", 0),
     ("[{id: 3}, {id: 3}]", 1),
     ("[{id: 2}]", 1),  # migration requires its original URL and maximum

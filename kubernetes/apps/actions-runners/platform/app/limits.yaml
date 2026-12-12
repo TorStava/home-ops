@@ -6,13 +6,15 @@ metadata:
   name: actions-runners
 spec:
   hard:
-    pods: "64"
-    requests.cpu: "24"
-    limits.cpu: "112"
-    requests.memory: 48Gi
-    limits.memory: 160Gi
-    requests.ephemeral-storage: 80Gi
-    limits.ephemeral-storage: 320Gi
+    # 60 jobs, 25 listeners and one controller plus 10% rounded up.
+    # The 26 non-job pods take 256Mi / 1Gi each from the LimitRange below.
+    pods: "95"
+    requests.cpu: 33297m
+    limits.cpu: "201"
+    requests.memory: 67Gi
+    limits.memory: 465Gi
+    requests.ephemeral-storage: 140Gi
+    limits.ephemeral-storage: 623Gi
 ---
 apiVersion: v1
 kind: LimitRange

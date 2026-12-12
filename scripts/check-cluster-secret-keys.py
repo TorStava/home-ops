@@ -103,8 +103,8 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
             seen.add(slot)
             listeners += 1
             continue
-        if set(item) - {"id", "docker", "maxRunners", "disabled"}:
-            errors.append(f"{where}: expected id and optional docker, maxRunners, disabled")
+        if set(item) - {"id", "docker", "maxRunners", "dockerMaxRunners", "disabled"}:
+            errors.append(f"{where}: expected id and optional docker, maxRunners, dockerMaxRunners, disabled")
             continue
         if type(slot) is not int or f"RUNNERS_REPO_{slot}_URL" not in reserved or slot in seen:
             errors.append(f"{where}: use a unique numeric id reserved for valuesFrom in {KEYS}")
@@ -114,9 +114,11 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
             errors.append(f"{where}: docker and disabled must be booleans")
         elif not item.get("disabled"):
             listeners += 2 if item.get("docker") else 1
-        maximum = item.get("maxRunners", 2)
-        if type(maximum) is not int or maximum < 0:
-            errors.append(f"{where}: maxRunners must be a non-negative integer")
+        if "dockerMaxRunners" in item and item.get("docker") is not True:
+            errors.append(f"{where}: dockerMaxRunners requires docker: true")
+        for key in ("maxRunners", "dockerMaxRunners"):
+            if key in item and (type(item[key]) is not int or item[key] < 0):
+                errors.append(f"{where}: {key} must be a non-negative integer")
     if listeners > 25:
         errors.append(f"{RUNNER_SETS}: {listeners} listeners exceed the budget of 25 "
                       "under the actions-runners ResourceQuota")

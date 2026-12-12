@@ -29,7 +29,7 @@ spec:
       namespace: actions-runners
       name: gha-runner-scale-set-controller
     minRunners: 0
-    maxRunners: 2
+    maxRunners: 4
     listenerTemplate:
       spec:
         priorityClassName: runners-low
