@@ -27,6 +27,7 @@ import yaml
 ROOT = Path("kubernetes")
 KEYS = Path("scripts/cluster-secrets.keys")
 WORKFLOW = Path(".github/workflows/flux-local.yaml")
+RUNNER_SETS = ROOT / "apps/actions-runners/scale-sets/app/resourceset.yaml"
 
 # `${NAME}` not preceded by `$` (an escaped `$${NAME}` stays literal after envsubst), and
 # not followed by a default operator (`:-`, `-`, `:=`, `=`), which cannot fail when unset.
@@ -52,26 +53,60 @@ class Loader(yaml.SafeLoader):
 Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
 
 
-def read_keys(path: Path) -> set[str]:
-    keys = set()
+def read_keys(path: Path) -> tuple[set[str], set[str]]:
+    keys, reserved = set(), set()
     for line in path.read_text().splitlines():
-        line = line.split("#", 1)[0].strip()
-        if line:
-            keys.add(line)
-    return keys
+        name, _, note = line.partition("#")
+        # Reserved runner URLs are read by individual HelmReleases. They
+        # are not guaranteed to exist for strict Kustomization substitution.
+        if name.strip():
+            target = reserved if note.strip() == "valuesFrom only" else keys
+            target.add(name.strip())
+    return keys, reserved
 
 
-def fixture_keys(path: Path) -> set[str]:
-    """Names in the first `stringData:` block of the CI fixture (values are not read)."""
-    text = path.read_text()
-    start = text.find("stringData:")
-    if start == -1:
-        return set()
-    block = text[start + len("stringData:"):]
-    end = block.find("\n          EOF")
-    if end != -1:
-        block = block[:end]
-    return set(FIXTURE_KEY.findall(block))
+def fixture_keys(path: Path) -> list[set[str]]:
+    """Names in each CI fixture, without reading the values."""
+    return [
+        set(FIXTURE_KEY.findall(re.split(r"\n\s*EOF\b", block, maxsplit=1)[0]))
+        for block in path.read_text().split("stringData:")[1:]
+    ]
+
+
+def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[str]:
+    """Flux Local sees the ResourceSet, not the generated valuesFrom references."""
+    errors = []
+    for key in sorted(reserved):
+        if len(fixtures) != 2 or not all(key in fixture for fixture in fixtures):
+            errors.append(f"{WORKFLOW}: {key} must appear in both fixtures")
+    if not RUNNER_SETS.exists():
+        return errors
+    inputs = yaml.safe_load(RUNNER_SETS.read_text())["spec"].get("inputs")
+    if not isinstance(inputs, list) or not inputs:
+        return errors + [f"{RUNNER_SETS}: keep one disabled input when no slots are active"]
+    seen = set()
+    listeners = 3  # Two hand-managed ordinary sets and one Docker set until migration.
+    for index, item in enumerate(inputs):
+        where = f"{RUNNER_SETS}: inputs[{index}]"
+        if not isinstance(item, dict) or set(item) - {"id", "docker", "maxRunners", "disabled"}:
+            errors.append(f"{where}: expected id and optional docker, maxRunners, disabled")
+            continue
+        slot = item.get("id")
+        if type(slot) is not int or f"RUNNERS_REPO_{slot}_URL" not in reserved or slot in seen:
+            errors.append(f"{where}: use a unique numeric id reserved for valuesFrom in {KEYS}")
+            continue
+        seen.add(slot)
+        if any(type(item.get(flag, False)) is not bool for flag in ("docker", "disabled")):
+            errors.append(f"{where}: docker and disabled must be booleans")
+        elif not item.get("disabled"):
+            listeners += 2 if item.get("docker") else 1
+        maximum = item.get("maxRunners", 2)
+        if type(maximum) is not int or maximum < 0:
+            errors.append(f"{where}: maxRunners must be a non-negative integer")
+    if listeners > 20:
+        errors.append(f"{RUNNER_SETS}: {listeners} listeners exceed the budget of 20 "
+                      "under the actions-runners ResourceQuota")
+    return errors
 
 
 def walk(node):
@@ -207,12 +242,22 @@ def references(checked) -> dict[str, list[str]]:
 
 
 def main() -> int:
-    allowed = read_keys(KEYS)
-    bad = sorted(n for n in allowed if not NAME.match(n))
+    allowed, reserved = read_keys(KEYS)
+    bad = sorted(n for n in allowed | reserved if not NAME.match(n))
     if bad:
         print(f"{KEYS}: not a variable name: {', '.join(bad)}")
         return 1
-    fixture = fixture_keys(WORKFLOW)
+    overlap = allowed & reserved
+    if overlap:
+        print(f"{KEYS}: duplicate live and valuesFrom-only keys. "
+              f"Keep only the marked entry for {', '.join(sorted(overlap))}.")
+        return 1
+    fixtures = fixture_keys(WORKFLOW)
+    problems = check_runner_inputs(reserved, fixtures)
+    if problems:
+        print("\n".join(problems))
+        return 1
+    fixture = set().union(*fixtures)
     scopes = consumers()
 
     def checked(name: str, file: Path) -> bool:

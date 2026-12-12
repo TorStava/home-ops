@@ -6,3 +6,4 @@ resources:
   - ./controller/ks.yaml
   - ./repo-1/ks.yaml
   - ./repo-2/ks.yaml
+  - ./scale-sets/ks.yaml

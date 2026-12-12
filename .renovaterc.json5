@@ -144,6 +144,15 @@
       minimumGroupSize: 2,
     },
     {
+      description: "Update both ARC charts together because the controller deletes sets on a minor version mismatch",
+      groupName: "actions-runner-controller",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["/actions-runner-controller-charts\\/gha-runner-scale-set(-controller)?$/"],
+      group: {
+        commitMessageTopic: "{{{groupName}}} group",
+      },
+    },
+    {
       description: "Tdarr server and node refuse to talk across versions, so ship them in one PR",
       groupName: "tdarr",
       matchDatasources: ["docker"],

@@ -1,0 +1,22 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: actions-runners-scale-sets
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: actions-runners-platform
+    - name: actions-runners-docker-platform
+    - name: actions-runners-controller
+    - name: flux-operator
+  interval: 1h
+  retryInterval: 2m
+  path: ./kubernetes/apps/actions-runners/scale-sets/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  targetNamespace: flux-system
+  timeout: 5m
+  wait: false
