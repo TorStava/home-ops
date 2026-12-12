@@ -10,16 +10,18 @@ fixture in .github/workflows/flux-local.yaml supplies, and compares the names wi
 committed list scripts/cluster-secrets.keys (names only, never values).
 
 Ignored: `$${VAR}` (escaped), `${VAR:-default}` style references (they cannot fail), any
-name set in `postBuild.substitute` by every Kustomization that builds the file (a file shared with a Kustomization that lacks the name still needs the key), and files that a configMapGenerator
-marks with `kustomize.toolkit.fluxcd.io/substitute: disabled` (Flux leaves them literal).
+name set in `postBuild.substitute` by every Kustomization that substitutes the file, and
+uses of generator inputs marked with `kustomize.toolkit.fluxcd.io/substitute: disabled`.
 
 Runs without a cluster. Exit status 1 with one line per unknown key, 0 when all pass.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -148,50 +150,82 @@ def files():
             yield file
 
 
-def reachable_dirs(base: Path, components=None) -> set[Path]:
-    """Directories and individual files built (see `built`); files are listed as themselves."""
-    return built(base, components)
+KUSTOMIZATION_NAMES = {"kustomization.yaml", "kustomization.yml", "Kustomization"}
+SKIP_ANNOTATION = "kustomize.toolkit.fluxcd.io/substitute"
 
 
-def built(base: Path, components=None) -> set[Path]:
-    """Directories a Kustomization at `base` builds: base plus every directory its
-    kustomization.yaml files pull in through `resources` and `components`, transitively."""
-    seen: set[Path] = set()
-    todo = [base]
-    for entry in components or []:
-        todo.append((base / str(entry)).resolve())
-    while todo:
-        directory = todo.pop()
-        if directory in seen or not directory.is_dir():
+@dataclass
+class BuildInputs:
+    # Paths include directories, ordinary resources and inputs to enabled generators.
+    paths: set[Path] = field(default_factory=set)
+    literal_files: set[Path] = field(default_factory=set)
+
+
+def annotations(options):
+    value = options.get("annotations") if isinstance(options, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def kustomize_inputs() -> dict[Path, BuildInputs]:
+    """Record both ways a build can use a file, by the directory declaring each use."""
+    inputs = {}
+    for file in files():
+        if file.name not in KUSTOMIZATION_NAMES:
             continue
-        seen.add(directory)
-        for name in ("kustomization.yaml", "kustomization.yml"):
-            kfile = directory / name
-            if not kfile.is_file():
+        directory = file.parent.resolve()
+        declared = inputs.setdefault(directory, BuildInputs())
+        try:
+            doc = yaml.load(file.read_text(), Loader=Loader)
+        except (yaml.YAMLError, UnicodeDecodeError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        for key in ("resources", "components"):
+            declared.paths.update((directory / str(entry)).resolve() for entry in doc.get(key) or [])
+
+        shared = annotations(doc.get("generatorOptions"))
+        for gen in (doc.get("configMapGenerator") or []) + (doc.get("secretGenerator") or []):
+            if not isinstance(gen, dict):
                 continue
-            try:
-                doc = yaml.load(kfile.read_text(), Loader=Loader)
-            except (yaml.YAMLError, UnicodeDecodeError):
-                continue
-            if not isinstance(doc, dict):
-                continue
-            for key in ("resources", "components"):
-                for entry in doc.get(key) or []:
-                    target = (directory / str(entry)).resolve()
-                    if target.is_dir():
-                        todo.append(target)
-                    elif target.is_file():
-                        seen.add(target)
-    return seen
+            own = annotations(gen.get("options"))
+            annotation = own.get(SKIP_ANNOTATION, shared.get(SKIP_ANNOTATION))
+            paths = declared.literal_files if annotation == "disabled" else declared.paths
+            for entry in gen.get("files") or []:
+                paths.add((directory / str(entry).split("=", 1)[-1]).resolve())
+            paths.update((directory / str(entry)).resolve() for entry in gen.get("envs") or [])
+    return inputs
 
 
-def consumers() -> list[tuple[set[Path], set[str]]]:
-    """(directories built, names set locally) for each Flux Kustomization.
+def implicit_resources(base: Path, inputs: dict[Path, BuildInputs]):
+    """Flux discovers YAML resources under a base with no Kustomize file."""
+    for root, dirs, names in os.walk(base):
+        directory = Path(root)
+        kustomizations = [name for name in dirs if directory / name in inputs]
+        dirs[:] = [name for name in dirs if name not in kustomizations]
+        yield from (directory / name for name in kustomizations)
+        yield from (directory / name for name in names if Path(name).suffix in (".yaml", ".yml"))
 
-    A name is local to a consumer only for the files it builds (its spec.path and what that
-    pulls in). A file built by several Kustomizations needs the cluster-wide key unless every
-    one of them sets the name itself.
-    """
+
+def built(base: Path, components, inputs: dict[Path, BuildInputs]) -> BuildInputs:
+    """Follow resources and components transitively for one Flux Kustomization."""
+    build = BuildInputs()
+    todo = [base]
+    todo.extend(base / str(entry) for entry in components or [])
+    if base not in inputs:
+        todo.extend(implicit_resources(base, inputs))
+    while todo:
+        path = todo.pop().resolve()
+        if path in build.paths or not path.exists():
+            continue
+        build.paths.add(path)
+        if path in inputs:
+            todo.extend(inputs[path].paths)
+            build.literal_files.update(inputs[path].literal_files)
+    return build
+
+
+def consumers(inputs: dict[Path, BuildInputs]) -> list[tuple[BuildInputs, set[str]]]:
+    """Inputs and names set locally for each Flux Kustomization."""
     scopes = []
     for file in files():
         if file.suffix not in (".yaml", ".yml"):
@@ -203,48 +237,14 @@ def consumers() -> list[tuple[set[Path], set[str]]]:
         for doc in docs:
             for path, components, mapping in walk(doc):
                 base = Path(str(path)).resolve()
-                scopes.append((reachable_dirs(base, components), {str(k) for k in mapping}))
+                scopes.append((built(base, components, inputs), {str(k) for k in mapping}))
     return scopes
-
-
-SKIP_ANNOTATION = "kustomize.toolkit.fluxcd.io/substitute"
-
-
-def disabled(annotations) -> bool:
-    return isinstance(annotations, dict) and annotations.get(SKIP_ANNOTATION) == "disabled"
-
-
-def unsubstituted_files() -> set[Path]:
-    """Generator files that Flux does not substitute, from each kustomization.yaml."""
-    skipped = set()
-    for file in files():
-        if file.name != "kustomization.yaml":
-            continue
-        try:
-            doc = yaml.load(file.read_text(), Loader=Loader)
-        except (yaml.YAMLError, UnicodeDecodeError):
-            continue
-        if not isinstance(doc, dict):
-            continue
-        shared = disabled((doc.get("generatorOptions") or {}).get("annotations"))
-        for gen in (doc.get("configMapGenerator") or []) + (doc.get("secretGenerator") or []):
-            if not isinstance(gen, dict):
-                continue
-            own = gen.get("options") or {}
-            if shared or disabled(own.get("annotations")):
-                for entry in gen.get("files") or []:
-                    path = str(entry).split("=", 1)[-1]
-                    skipped.add((file.parent / path).resolve())
-    return skipped
 
 
 def references(checked) -> dict[str, list[str]]:
     """Map each checked variable name to the files that reference it."""
     found: dict[str, list[str]] = {}
-    skipped = unsubstituted_files()
     for file in files():
-        if file.resolve() in skipped:
-            continue
         try:
             text = file.read_text()
         except (UnicodeDecodeError, OSError):
@@ -272,14 +272,25 @@ def main() -> int:
         print("\n".join(problems))
         return 1
     fixture = set().union(*fixtures)
-    scopes = consumers()
+    inputs = kustomize_inputs()
+    scopes = consumers(inputs)
+    literal_files = set().union(*(item.literal_files for item in inputs.values()))
+    declared_paths = set().union(*(item.paths for item in inputs.values()))
 
     def checked(name: str, file: Path) -> bool:
         if name in PATCHED_AWAY or not (name.startswith("SECRET_") or name in fixture):
             return False
         here = file.resolve()
-        mine = [names for dirs, names in scopes if here in dirs or here.parent in dirs]
-        return not mine or any(name not in names for names in mine)
+        # A generator input needs a tracked use. Sharing a directory with other
+        # resources does not make the input an ordinary resource.
+        mine = [names for build, names in scopes
+                if here in build.paths or (here not in literal_files and here.parent in build.paths)]
+        if mine:
+            return any(name not in names for names in mine)
+        if any(here in build.literal_files for build, _ in scopes):
+            return False
+        # Also scan files outside the Flux build graph, unless their only declared use is literal.
+        return here not in literal_files or here in declared_paths
 
     problems = []
     for name, where in sorted(references(checked).items()):

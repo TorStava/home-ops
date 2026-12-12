@@ -462,7 +462,8 @@ def test_secret_keys_shared_resource_ok_when_every_consumer_sets_it(tmp_path):
     assert result.returncode == 0, result.stdout
 
 
-def test_secret_keys_substitution_disabled_generator_file(tmp_path):
+@pytest.mark.parametrize("flux_consumer", [False, True], ids=["standalone", "flux-consumer"])
+def test_secret_keys_substitution_disabled_generator_file(tmp_path, flux_consumer):
     kustomization = """generatorOptions:
   annotations:
     kustomize.toolkit.fluxcd.io/substitute: disabled
@@ -471,8 +472,39 @@ configMapGenerator:
     files:
       - config.yaml=./resources/config.yaml
 """
-    result = secret_keys(
-        tmp_path,
-        {"app/kustomization.yaml": kustomization, "app/resources/config.yaml": "p: ${SECRET_NOPE}\n"},
-    )
+    manifests = {"app/kustomization.yaml": kustomization, "app/resources/config.yaml": "p: ${SECRET_NOPE}\n"}
+    if flux_consumer:
+        manifests["ks.yaml"] = "kind: Kustomization\nspec:\n  path: ./kubernetes/app\n"
+    result = secret_keys(tmp_path, manifests)
     assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("enabled_use", [
+    "resources:\n  - ../shared/nested/config.yaml\n",
+    "configMapGenerator:\n  - name: cfg\n    files:\n      - config.yaml=../shared/nested/config.yaml\n",
+    None,
+], ids=["resource", "generator", "implicit-resource"])
+@pytest.mark.parametrize("local_value", [False, True], ids=["missing-key", "local-key"])
+def test_secret_keys_shared_disabled_generator_input(tmp_path, enabled_use, local_value):
+    post_build = "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n" if local_value else ""
+    enabled_path = "shared" if enabled_use is None else "enabled"
+    manifests = {
+        "ks.yaml": (
+            "kind: Kustomization\nspec:\n  path: ./kubernetes/disabled\n"
+            f"---\nkind: Kustomization\nspec:\n  path: ./kubernetes/{enabled_path}\n{post_build}"
+        ),
+        "disabled/kustomization.yaml": (
+            "configMapGenerator:\n  - name: cfg\n    files:\n      - ../shared/nested/config.yaml\n"
+            "    options:\n      annotations:\n        kustomize.toolkit.fluxcd.io/substitute: disabled\n"
+        ),
+        "shared/nested/config.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cfg\n"
+                                     "data:\n  value: ${SECRET_NEW}\n",
+    }
+    if enabled_use is not None:
+        manifests["enabled/kustomization.yml"] = enabled_use
+    result = secret_keys(tmp_path, manifests)
+    if local_value:
+        assert result.returncode == 0, result.stdout
+    else:
+        assert result.returncode == 1, result.stdout
+        assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout

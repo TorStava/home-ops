@@ -21,8 +21,12 @@ It ignores:
 
 - `$${VAR}`, the escaped form that Flux leaves as a literal `${VAR}`;
 - `${VAR:-default}`, `${VAR:=default}` and `${VAR-default}`, which cannot fail when unset;
-- names set per Kustomization in `postBuild.substitute`;
-- files a `configMapGenerator` marks with `kustomize.toolkit.fluxcd.io/substitute: disabled`.
+- names supplied by `postBuild.substitute` in every Kustomization that substitutes the file;
+- uses of generator inputs marked with `kustomize.toolkit.fluxcd.io/substitute: disabled`.
+
+When a file is shared, the check still covers each use as an ordinary resource or through
+a generator with substitution enabled. A Kustomization that uses the file only through a
+disabled generator does not need to supply its variables.
 
 Variables from a `substituteFrom` ConfigMap are only checked if they start with `SECRET_` or
 appear in the fixture, so give them other names.
