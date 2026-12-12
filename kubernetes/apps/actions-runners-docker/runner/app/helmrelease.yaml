@@ -46,11 +46,11 @@ spec:
                 type: RuntimeDefault
             resources:
               requests:
-                cpu: 50m
-                memory: 64Mi
+                cpu: 10m
+                memory: 32Mi
               limits:
-                cpu: 500m
-                memory: 256Mi
+                cpu: 100m
+                memory: 64Mi
     template:
       metadata:
         labels:
@@ -94,7 +94,7 @@ spec:
               - {name: docker-socket, mountPath: /runner-docker}
               - {name: work, mountPath: /home/runner/_work}
             resources:
-              requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi}
+              requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 2Gi}
               limits: {cpu: "3", memory: 7Gi, ephemeral-storage: 9Gi}
           - name: dind
             image: docker:29.10.2-dind-rootless@sha256:050be9f76fef6484506bdafa3ff56fe4632d37dbc0c6ae961cf85be06a89da1a
@@ -120,7 +120,7 @@ spec:
               - {name: docker-socket, mountPath: /runner-docker}
               - {name: work, mountPath: /home/runner/_work}
             resources:
-              requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 4Gi}
+              requests: {cpu: 100m, memory: 1Gi, ephemeral-storage: 4Gi}
               limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
         volumes:
           - name: docker-socket
