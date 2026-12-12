@@ -71,6 +71,7 @@ Today these workloads have a policy, in the files named:
 | `observability` | redfish-exporter | NetworkPolicy | `kubernetes/apps/observability/redfish-exporter/app/networkpolicy.yaml` |
 | `downloads` | Jellyseerr (canary, #1259) | CiliumNetworkPolicy | `kubernetes/apps/downloads/jellyseerr/app/ciliumnetworkpolicy.yaml` (ingress and egress default deny) |
 | `downloads` | Unpackerr | CiliumNetworkPolicy | `kubernetes/apps/downloads/unpackerr/app/ciliumnetworkpolicy.yaml` (gateway ingress on TCP 5656, egress to cluster DNS and the five configured Arr apps on TCP 80) |
+| `downloads` | Recyclarr | CiliumNetworkPolicy | `kubernetes/apps/downloads/recyclarr/app/ciliumnetworkpolicy.yaml` (Prometheus metrics ingress, egress to cluster DNS, four Arr APIs and the built-in TRaSH Guides provider) |
 | `self-hosted` | fleet-status | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/fleet-status/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Grocy | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/grocy/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Healthchecks | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/healthchecks/app/ciliumnetworkpolicy.yaml` |
