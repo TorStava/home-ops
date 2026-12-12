@@ -22,3 +22,17 @@ renders Kustomizations and Helm releases and checks chart values, but does not
 validate custom-resource field types; the Kubeconform workflow
 ([kubeconform.md](kubeconform.md)) does, and the server-side validation in
 `CLAUDE.md` checks what the schemas cannot.
+
+## Verify an image version pin
+
+When replacing `latest@sha256:…` with a version, run
+`crane digest "$IMAGE:$VERSION"` against the upstream registry and compare the
+result with the digest in the HelmRelease. Compare the full manifest digest,
+which can identify a multi-platform index. For Drawio, `32.8.3` resolves to
+the same digest as the existing pin. If no version tag matches, keep the
+digest and record the reason next to the tag.
+
+Run `npx --package renovate renovate-config-validator --strict` to validate
+the Renovate configuration. The `tdarr` rule groups the server and node
+images so their versions advance together. The other images are updated
+independently, and both Gluetun references use the same image dependency.
