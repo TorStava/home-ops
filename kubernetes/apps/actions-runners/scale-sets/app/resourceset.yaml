@@ -12,7 +12,7 @@ spec:
     - { id: 2, url: "${RUNNERS_REPO_2_URL}", maxRunners: 4 }
     - { id: 3, docker: true, maxRunners: 4 }
     - { id: 4, docker: true, maxRunners: 4 }
-    - { id: 5, docker: true, maxRunners: 4, dockerMaxRunners: 6 }
+    - { id: 5, docker: true, maxRunners: 4, dockerMaxRunners: 6, dindCpuLimit: "6", dindMemoryLimit: 12Gi }
     # Slots 6 and 7 duplicate the first two URLs. Keep their original labels.
     - { id: 8, docker: true, maxRunners: 4 }
     - { id: 9, docker: true, maxRunners: 4 }
@@ -124,12 +124,14 @@ spec:
               app.kubernetes.io/component: runner
     <<- if $suffix >>
     <<- $pod := inputs.dockerSpec >>
-    <<- if $org >>
     <<- range $container := $pod.containers >>
-    <<- if eq $container.name "runner" >>
+    <<- if and $org (eq $container.name "runner") >>
     <<- $_ := set $container.resources.requests "memory" "3Gi" >>
     <<- $_ := set $container.resources.limits "memory" "16Gi" >>
-    <<- end >>
+    <<- else if eq $container.name "dind" >>
+    <<- $limits := $container.resources.limits >>
+    <<- $_ := set $limits "cpu" (dig "dindCpuLimit" $limits.cpu inputs) >>
+    <<- $_ := set $limits "memory" (dig "dindMemoryLimit" $limits.memory inputs) >>
     <<- end >>
     <<- end >>
           spec: << $pod | toJson >>

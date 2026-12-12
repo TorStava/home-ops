@@ -173,10 +173,19 @@ with 10% headroom rounded up. Each pair below gives requests / limits for the ru
 
 | Scope | CPU | Memory | Ephemeral storage |
 | --- | --- | --- | --- |
-| Repository pod | 0.6 / 5 | 2Gi / 13Gi | 6Gi / 19Gi |
+| Repository pod except slot 5 (32 jobs) | 0.6 / 5 | 2Gi / 13Gi | 6Gi / 19Gi |
+| Slot 5 pod (6 jobs) | 0.6 / 9 | 2Gi / 19Gi | 6Gi / 19Gi |
 | Organization pod | 0.6 / 5 | 4Gi / 22Gi | 6Gi / 19Gi |
-| All 40 jobs | 24 / 200 | 84Gi / 538Gi | 240Gi / 760Gi |
-| Namespace quota | 26.4 / 220 | 93Gi / 592Gi | 264Gi / 836Gi |
+| All 40 jobs | 24 / 224 | 84Gi / 574Gi | 240Gi / 760Gi |
+| Namespace quota | 26.4 / 247 | 93Gi / 632Gi | 264Gi / 836Gi |
+
+The daemon and its child containers share limits of 2 CPU and 6Gi by default.
+Only `k3s-runner-5-docker` uses `dindCpuLimit: "6"` and `dindMemoryLimit: 12Gi`
+to reduce throttling during database and web tests. Either override can be set
+on a `docker: true` input using quoted whole CPUs or whole Gi of memory.
+Removing an override restores the [standalone release](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
+default. Daemon requests stay at 100m CPU and 1Gi. Recalculate the quota with
+10% headroom whenever a limit changes.
 
 Each daemon also needs one TUN slot. The [device plugin](../kubernetes/apps/kube-system/generic-device-plugin/app/helmrelease.yaml)
 advertises 45 shared slots, allowing 44 Docker pods alongside one other consumer.
@@ -206,8 +215,7 @@ The [rootless daemon image](../images/actions-runner-dind/Dockerfile) adds
 `slirp4netns`, so RootlessKit uses `pasta` with MTU 65520. The Docker
 entrypoint hardcodes `builtin` and ignores `DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER`.
 Its trailing `DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS` selects the compatible
-`implicit` driver for published service ports. The daemon and its child
-containers share a 6Gi limit after a build exhausted 3Gi.
+`implicit` driver for published service ports.
 
 The [image workflow](../.github/workflows/build-actions-runner.yaml) publishes
 daemon builds to the same private package under `dind-df-<Dockerfile SHA-256>`.
