@@ -28,6 +28,11 @@ spec:
           reloader.stakater.com/auto: "true"
         initContainers:
           init-db:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 19
@@ -82,6 +87,8 @@ spec:
             securityContext: *securityContext
     defaultPodOptions:
       securityContext:
+        seccompProfile:
+          type: RuntimeDefault
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
