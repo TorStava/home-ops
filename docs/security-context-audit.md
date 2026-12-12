@@ -112,7 +112,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/bazarr/subgen` | unset | yes | no | rw | RuntimeDefault; startup creates the PUID/PGID account, chowns paths, and switches user with gosu. |
 | `downloads/flaresolverr` | unset | yes | ALL | rw | RuntimeDefault and drop ALL. |
 | `downloads/jellyseerr` | unset | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
-| `downloads/lidarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
+| `downloads/lidarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/maintainerr` | nonroot 568 | no | ALL | rw | media: Plex/Arr state; rootfs writable |
 | `downloads/plex-courses` | nonroot 568 | no | ALL | ro | media: NFS media mount |
 | `downloads/prowlarr` | nonroot 568 | no | ALL | ro | media: Arr stack, indexer state |
