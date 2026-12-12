@@ -9,8 +9,6 @@ spec:
     - name: actions-runners-platform
     - name: actions-runners-docker-platform
     - name: actions-runners-controller
-    - name: actions-runners-repo-1
-    - name: actions-runners-repo-2
     - name: flux-operator
   interval: 1h
   retryInterval: 2m

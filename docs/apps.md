@@ -8,9 +8,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | --- | --- | --- | --- | --- | --- | --- |
 | controller | actions-runners | — | — | no | no | flux-system/actions-runners-platform |
 | platform | actions-runners | — | — | no | no | external-secrets/bitwarden |
-| repo-1 | actions-runners | — | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-platform |
-| repo-2 | actions-runners | — | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-platform |
-| scale-sets | actions-runners | — | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-docker-platform, flux-system/actions-runners-platform, flux-system/actions-runners-repo-1, flux-system/actions-runners-repo-2, flux-system/flux-operator |
+| scale-sets | actions-runners | — | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-docker-platform, flux-system/actions-runners-platform, flux-system/flux-operator |
 | platform | actions-runners-docker | — | — | no | no | external-secrets/bitwarden |
 | runner | actions-runners-docker | actions-runner, docker | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-docker-platform |
 | platform | builders | — | — | no | no | — |
