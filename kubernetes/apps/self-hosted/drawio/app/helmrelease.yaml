@@ -13,6 +13,10 @@ spec:
     mode: enabled
 
   values:
+    defaultPodOptions:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
     controllers:
       drawio:
         replicas: 1
@@ -24,6 +28,9 @@ spec:
               # No published version tag matches this pinned digest.
               tag: latest@sha256:5a022a7a46622e2affee26a7c3128b91dd380cd8b1b5934a94e3195f590a18ba
             securityContext:
+              capabilities:
+                drop:
+                  - ALL
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: false
             resources:
