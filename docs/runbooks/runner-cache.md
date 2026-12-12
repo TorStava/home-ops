@@ -2,7 +2,7 @@
 
 Docker runner pods and builder Jobs can read public images through the
 [runner cache](../../kubernetes/apps/runner-cache/zot/app). The separate
-[node cache](../registry-cache.md) is unchanged. See [Daemon wiring](#daemon-wiring) for Hub pulls and fallback.
+[node cache](../registry-cache.md) is unchanged. See [Daemon wiring](#daemon-wiring) for Hub and MCR pulls and fallback.
 
 ## Before merge
 
@@ -87,8 +87,9 @@ Never log in to it. Keep TLS verification on for every external registry.
 
 Preserve all repository path components. Replace `:<tag>` with
 `@sha256:<digest>` for a pin. The Hub daemon mirror uses the root on port
-5000. All unprefixed GHCR, MCR and Quay pulls, private packages, other registries,
-and node image pulls bypass this Service. Keep private GHCR pulls on the original
+5000. Docker runners also mirror original MCR references through port 5001.
+Unprefixed GHCR and Quay pulls, other registries and node image pulls
+bypass this Service. Keep private GHCR pulls on the original
 host with their existing client credentials. Never add those to the cache.
 Use the direct Hub registry API host for authenticated Hub pulls when mirroring is enabled.
 
@@ -118,15 +119,33 @@ writes `~/.config/docker/daemon.json` before starting Docker. The standalone set
 and generated Docker sets share this command. Hub pulls use
 `http://runner-cache.runner-cache.svc.cluster.local:5000` as their mirror.
 Only the two cache Service endpoints are added to `insecure-registries`.
-Port 5001 accepts explicit prefixed references. Jobs keep their original
-references and digest pins. Never send credentials to the cache.
+Port 5001 also accepts explicit prefixed references. Never send credentials to the cache.
+
+For public MCR pulls the same user writes
+`~/.config/docker/certs.d/${RUNNERS_MCR_DOMAIN}/hosts.toml` before starting
+dockerd with `--feature containerd-snapshotter=true`. Flux substitutes the
+origin in both the directory name and the file.
+
+```toml
+server = "https://${RUNNERS_MCR_DOMAIN}"
+
+[host."http://runner-cache.runner-cache.svc.cluster.local:5001/v2/mcr"]
+  capabilities = ["pull", "resolve"]
+  override_path = true
+```
+
+The containerd image store uses the mirror path as the API root and falls
+back to the HTTPS origin when the mirror is unavailable. Jobs keep their
+original tags and digest pins. The classic store and the system-wide
+`/etc/docker/certs.d` directory did not rewrite pulls in the rootless probe.
 
 ### Verify a fresh daemon
 
-Use a fresh Docker daemon for each pull. For a pre-merge check, run
+Use a fresh Docker daemon for each pull. Export `RUNNERS_MCR_DOMAIN` as the
+bare public MCR hostname in both terminals. For a pre-merge check, run
 `bash docs/runbooks/runner-cache-probe.sh hub` from the repo root. The
-[manual probe](runner-cache-probe.sh) starts the branch’s unmodified
-`dind` command with the live sidecar image. In a second terminal set `POD`
+[manual probe](runner-cache-probe.sh) substitutes that hostname into the
+branch’s `dind` command and uses the live sidecar image. In a second terminal set `POD`
 as printed. The pod has a ten-minute deadline. Press Enter in the first terminal to delete it when done.
 Run the Docker commands on the runner, or use `docker -H unix:///runner-docker/docker.sock`
 inside its sidecar. Check the mirror and both insecure entries with `docker info`.
@@ -142,13 +161,14 @@ kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runne
    ```bash
    probe() { kubectl -n actions-runners-docker exec "$POD" -c dind -- "$@"; }
    client() { probe docker -H unix:///runner-docker/docker.sock "$@"; }
-   tx() { kubectl -n runner-cache exec deploy/runner-cache -c public-pulls -- cat /sys/class/net/eth0/statistics/tx_bytes; }
+   bytes() { kubectl -n runner-cache exec deploy/runner-cache -c public-pulls -- cat /sys/class/net/eth0/statistics/rx_bytes /sys/class/net/eth0/statistics/tx_bytes; }
    manifest() { probe wget -qO- "http://runner-cache.runner-cache.svc.cluster.local:5000/v2/library/alpine/manifests/$1"; }
    kubectl -n runner-cache get pods -l app.kubernetes.io/name=runner-cache -o 'custom-columns=UID:.metadata.uid,READY:.status.containerStatuses[*].ready'
-   client info --format '{{.Images}}'
+   client info --format '{{.Images}} {{json .DriverStatus}}'
    ```
 
-2. Measure `tx` over 20 idle seconds, then immediately before and after
+2. Check for `io.containerd.snapshotter.v1`. Record `bytes` (RX then TX)
+   over 20 idle seconds, then immediately before and after
    `client pull alpine:3.21`. Record elapsed time and both counter deltas.
    Outside the measurement window, get the pin and the expected compressed
    layer bytes for this platform.
@@ -169,17 +189,47 @@ kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runne
    inconclusive even with a matching digest. Readiness checks and failed
    mirror attempts generate traffic, and Docker can fall back to Hub.
    Discard results if the pod changes, loses readiness or other pulls overlap.
-3. Repeat the [public and private GHCR checks](#first-pull-after-merge) below.
+3. Repeat the measurements with a small, previously uncached public MCR
+   platform tag in `MCR_IMAGE` (`repository:tag`, without the registry).
+   Check the file as well as the transfer. Docker info lists the Hub mirror only.
+
+   ```bash
+   probe cat "/home/rootless/.config/docker/certs.d/$RUNNERS_MCR_DOMAIN/hosts.toml"
+   ref="$RUNNERS_MCR_DOMAIN/$MCR_IMAGE"
+   bytes
+   client pull "$ref"
+   bytes
+   PIN=$(client image inspect "$ref" --format '{{index .RepoDigests 0}}')
+   kubectl -n runner-cache logs deploy/runner-cache -c zot --since=2m |
+     jq -R 'fromjson? | select(.level=="error" or .level=="warn") | .level'
+   ```
+
+   Expect a cold transfer in both directions. Zot logs warnings and errors
+   only. Check the cached platform manifest outside the measurement window.
+
+   ```bash
+   base=http://runner-cache.runner-cache.svc.cluster.local:5001/v2/mcr
+   probe wget -qO- "$base/${MCR_IMAGE%:*}/manifests/${PIN#*@}" |
+     jq -e '[.layers[].size] | add | select(. > 0)'
+   ```
+
+   Pull `"$PIN"` on another empty daemon and compare digests and TX as
+   above. A warm hit needs little RX.
+4. Repeat the [public and private GHCR checks](#first-pull-after-merge) below.
    Verify authenticated private pulls only at the origin in an authorized job.
-4. To test fallback, arrange a maintenance window. This briefly stops the
+5. To test fallback, arrange a maintenance window. This briefly stops the
    shared cache. In a Bash shell with a fresh probe pod name in `POD`, check
-   that BusyBox is absent first. Allow for mirror timeouts. Confirm zero
-   endpoints through the pull and verify one Ready replica on exit.
+   that the test image is absent first. Set `OUTAGE_IMAGE` to a different,
+   uncached small MCR `repository:tag`. For a Hub check set `ref=busybox:1.37`
+   instead. Allow for mirror timeouts on multiple requests. One small MCR
+   pull took 123 seconds during an outage. Confirm zero Ready endpoints
+   through the pull and verify one Ready replica on exit.
 
    ```bash
    (
      set -euo pipefail
      : "${POD:?fresh probe pod}"
+     ref="${RUNNERS_MCR_DOMAIN:?}/${OUTAGE_IMAGE:?}"
      cache() { kubectl -n runner-cache "$@"; }
      client() { kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runner-docker/docker.sock "$@"; }
      offline() {
@@ -193,7 +243,7 @@ kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runne
        cache get deploy/runner-cache -o json | jq -e '.status.readyReplicas == 1'
      }
      client info >/dev/null
-     ids=$(client image ls -q busybox:1.37)
+     ids=$(client image ls -q "$ref")
      test -z "$ids"
      cache get deploy/runner-cache -o json | jq -e '.spec.replicas == 1 and .status.readyReplicas == 1'
      trap restore EXIT
@@ -201,7 +251,7 @@ kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runne
      cache scale deploy/runner-cache --current-replicas=1 --replicas=0
      cache wait --for=delete pod -l app.kubernetes.io/name=runner-cache --timeout=90s
      offline
-     timeout 240 kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runner-docker/docker.sock pull busybox:1.37
+     timeout 240 kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runner-docker/docker.sock pull "$ref"
      offline
    )
    ```
@@ -229,10 +279,14 @@ check for leftover `daemon-probe-` pods and delete yours by name.
 
 ### Roll back the daemon
 
-Remove the `daemon.json` creation from the sidecar command in Git and let
-Flux reconcile. Each new pod gets a clean home directory. Let active jobs
-finish and confirm the next runner has no mirror in `docker info`. Leave the
-Service, policies and storage in place.
+To roll back MCR alone, revert the MCR change in Git, including its test
+and probe changes. This removes the lines from `mcr_dir=` through the closing
+`TOML` and the `--feature containerd-snapshotter=true` flag. Keep
+`daemon.json` for Hub. Let Flux reconcile both sets and active jobs finish.
+Each new pod gets a clean home directory. Confirm the next daemon has no MCR
+file, pulls directly and still lists Hub in `docker info`. To disable Hub
+and explicit HTTP pulls too, remove the `daemon.json` creation in Git.
+Leave the Service, policies and storage in place.
 
 ## First pull after merge
 

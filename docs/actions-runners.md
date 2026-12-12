@@ -233,8 +233,8 @@ subordinate ID ranges fit within the 65,536 IDs mapped into the pod. Baseline re
 unconfined profiles; a future node-local seccomp profile may allow a lower enforcement level.
 
 The rootless daemon uses the [runner cache](runbooks/runner-cache.md#daemon-wiring)
-on TCP 5000 as a Hub mirror. Port 5001 accepts explicit prefixed public pulls.
-Keep private pulls direct.
+on TCP 5000 for Hub and TCP 5001 for public MCR pulls. Both fall back to
+their origins. Keep private pulls direct.
 
 ### Organization Docker jobs
 
@@ -331,7 +331,8 @@ ARC charts in one PR. Keep them together because a minor mismatch can delete liv
 app=kubernetes/apps/actions-runners/scale-sets/app
 kubectl kustomize --load-restrictor LoadRestrictionsNone "$app" |
   RUNNERS_GHCR_DOMAIN=registry.example.com RUNNERS_GHCR_OWNER=example-owner \
-    envsubst '$RUNNERS_GHCR_DOMAIN $RUNNERS_GHCR_OWNER' |
+    RUNNERS_MCR_DOMAIN=mcr.example.com \
+    envsubst '$RUNNERS_GHCR_DOMAIN $RUNNERS_GHCR_OWNER $RUNNERS_MCR_DOMAIN' |
   yq '(.spec.inputs[] | select(.url) | .url) = "fixture/preview"' |
   flux-operator build rset -f - | kubectl apply --server-side --dry-run=server --force-conflicts -f -
 ```

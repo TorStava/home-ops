@@ -132,7 +132,16 @@ spec:
                   "registry-mirrors": ["http://runner-cache.runner-cache.svc.cluster.local:5000"]
                 }
                 EOF
-                exec dockerd-entrypoint.sh dockerd --group=0 --host=unix:///runner-docker/docker.sock
+                mcr_dir="$HOME/.config/docker/certs.d/${RUNNERS_MCR_DOMAIN}"
+                mkdir -p "$mcr_dir"
+                cat > "$mcr_dir/hosts.toml" <<TOML
+                server = "https://${RUNNERS_MCR_DOMAIN}"
+
+                [host."http://runner-cache.runner-cache.svc.cluster.local:5001/v2/mcr"]
+                  capabilities = ["pull", "resolve"]
+                  override_path = true
+                TOML
+                exec dockerd-entrypoint.sh dockerd --feature containerd-snapshotter=true --group=0 --host=unix:///runner-docker/docker.sock
                 '
             env:
               - {name: XDG_RUNTIME_DIR, value: /runner-docker}
