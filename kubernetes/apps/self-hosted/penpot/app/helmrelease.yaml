@@ -76,7 +76,7 @@ spec:
           exporter:
             image:
               repository: penpotapp/exporter
-              tag: 2.19.5@sha256:30eb19b6d86daa9f36fbfcbf3284835ae9da9cbe03ca2eab472bd1b8a6054e95
+              tag: 2.20.0@sha256:0f9594701fbdf085a1c143baf3660ff0c17db864201b4c2a7657651a29a5fe75
             env:
               PENPOT_PUBLIC_URI: https://penpot.${SECRET_DOMAIN}
               PENPOT_REDIS_URI:
