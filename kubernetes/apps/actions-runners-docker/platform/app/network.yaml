@@ -47,6 +47,12 @@ spec:
         - matchPattern: "*.${RUNNERS_DOCKER_DOMAIN}"
         - matchName: ${RUNNERS_DOCKER_CDN_DOMAIN}
         - matchName: ${RUNNERS_DOCKER_LEGACY_CDN_DOMAIN}
+        - matchName: ${RUNNERS_MCR_DOMAIN}
+        - matchPattern: "*.data.${RUNNERS_MCR_DOMAIN}"
+        - matchName: ${RUNNERS_WORDPRESS_DOMAIN}
+        - matchPattern: "*.${RUNNERS_WORDPRESS_DOMAIN}"
+        - matchName: ${RUNNERS_GOOGLE_FONTS_DOMAIN}
+        - matchName: ${RUNNERS_GOOGLE_FONTS_CDN_DOMAIN}
         - matchName: ${RUNNERS_NODE_DOMAIN}
         - matchPattern: "*.${RUNNERS_NODE_DOMAIN}"
         - matchName: ${RUNNERS_MISE_DOMAIN}
