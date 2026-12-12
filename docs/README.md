@@ -40,6 +40,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Maintainerr upgrades](maintainerr.md): where its state lives and what to check before an upgrade.
 - [Music Assistant namespace migration](music-assistant.md): the staged move to its own namespace.
 - [Cluster node exporter](node-exporter.md): the standalone HelmRelease and the access it needs.
+- [qBittorrent VPN](qbittorrent-vpn.md) covers DNS, the VPN health target and rollout checks.
 - [Registry pull-through cache](registry-cache.md) covers rollout, verification and rollback.
 - [Seerr migration and rollback](seerr.md): the one-way Jellyseerr migration and how to roll back.
 - [securityContext audit](security-context-audit.md): per-app pod and container context, what blocks hardening, and the apps hardened so far.
