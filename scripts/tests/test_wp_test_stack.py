@@ -21,7 +21,7 @@ shift 2  # -n namespace
 case "$*" in
   "get configmap new-stack") exit 1 ;;
   "get configmap -l "*|"get configmap existing-stack") exit 0 ;;
-  "exec -i "*) tar -tf - > copied ;;
+  "exec -i "*) tar -tf - >> copied ;;
   *) echo "$1" >> unexpected; exit 1 ;;
 esac
 """)
@@ -36,16 +36,19 @@ def run(*args):
     return subprocess.run([STACK, *args], capture_output=True, text=True, timeout=120)
 
 
-@pytest.mark.parametrize("command", ["up", "cp"])
+@pytest.fixture(params=["up", "cp"])
+def plugin_command(request, plugin):
+    if request.param == "up":
+        return ("up", "new", "--plugin", plugin, "--slug", "plug")
+    return ("cp", "existing", plugin, "plug")
+
+
 @pytest.mark.parametrize("status", [1, 0])
-def test_failed_or_incomplete_install_stops_before_create_or_copy(plugin, command, status):
+def test_failed_or_incomplete_install_stops_before_create_or_copy(plugin_command, status):
     docker = Path("docker")
     docker.write_text(f'#!/bin/sh\necho "$@" > invocation\nexit {status}\n')
     docker.chmod(0o755)
-    if command == "up":
-        result = run("up", "new", "--plugin", plugin, "--slug", "plug")
-    else:
-        result = run("cp", "existing", plugin, "plug")
+    result = run(*plugin_command)
     assert result.returncode != 0
     assert "composer install" in result.stderr.lower()
     if status == 0:
@@ -54,6 +57,61 @@ def test_failed_or_incomplete_install_stops_before_create_or_copy(plugin, comman
     assert {"composer:2", "install", "--no-dev", "-o"} <= set(args)
     assert not Path("unexpected").exists()
     assert not Path("copied").exists()
+
+
+def test_retry_after_failed_post_autoload_dump(plugin, plugin_command):
+    docker = Path("docker")
+    docker.write_text(f"""#!/bin/sh
+echo install >> attempts
+mkdir -p "{plugin}/vendor"
+touch "{plugin}/vendor/autoload.php"
+exit 1
+""")
+    docker.chmod(0o755)
+    for _ in range(2):
+        result = run(*plugin_command)
+        assert result.returncode != 0
+        assert "composer install failed" in result.stderr
+    assert Path("attempts").read_text().splitlines() == ["install", "install"]
+    assert not (plugin / "vendor/autoload.php").exists()
+    assert not Path("unexpected").exists()
+    assert not Path("copied").exists()
+
+
+def test_overlapping_copies_wait_for_post_autoload_dump(plugin):
+    # Signal actual lock contention so the build can finish without a timing guess.
+    real_flock = shutil.which("flock")
+    flock = Path("flock")
+    flock.write_text(f"""#!/bin/sh
+"{real_flock}" -n "$@" && exit 0
+touch waiting
+exec "{real_flock}" "$@"
+""")
+    flock.chmod(0o755)
+    docker = Path("docker")
+    docker.write_text(f"""#!/bin/sh
+set -e
+mkdir "{plugin}/vendor"
+touch "{plugin}/vendor/autoload.php"
+echo building
+for i in $(seq 500); do
+    if [ -f waiting ]; then
+        touch "{plugin}/generated.php"
+        exit 0
+    fi
+    [ ! -f copied ] || exit 1
+    sleep 0.02
+done
+exit 1
+""")
+    docker.chmod(0o755)
+    args = ("cp", "existing", plugin, "plug")
+    with subprocess.Popen([STACK, *args], stdout=subprocess.PIPE, text=True) as first:
+        assert any(line.strip() == "building" for line in first.stdout)
+        second = run(*args)
+        assert second.returncode == 0, second.stderr
+        assert first.wait(timeout=15) == 0
+    assert Path("copied").read_text().splitlines().count("./generated.php") == 2
 
 
 @pytest.mark.parametrize("prebuilt", [True, False])

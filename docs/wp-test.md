@@ -68,10 +68,14 @@ run with `wp eval-file`, or a `.sh`, path relative to the plugin, under 10 MB, f
 on the host. It mounts the plugin directory writable and runs as your user. Use a trusted checkout because
 Composer can run project scripts. The generated `vendor/` and any new `composer.lock` stay in the checkout.
 
-If Docker is unavailable, installation fails or the autoloader is still missing, `up` stops before creating
-the stack and `cp` leaves the installed plugin untouched. You can also build the dependencies yourself first.
-Both commands reuse an existing autoloader, so refresh `vendor/` yourself when dependencies change.
-Plain plugins and `--plugin-image` need no local Docker build.
+For plugins with `composer.json`, both commands use `flock` on the plugin directory before checking the
+autoloader. Overlapping calls on the same checkout wait for Composer to finish running project scripts.
+If the install fails, the command removes any autoloader it generated so the next attempt runs Composer again.
+
+If locking or installation fails, or the autoloader is still missing, `up` stops before creating the stack
+and `cp` leaves the installed plugin untouched. Both commands reuse an existing autoloader, so you can build
+the dependencies yourself and should refresh `vendor/` when dependencies change.
+Plain plugins and `--plugin-image` need neither `flock` nor Docker.
 
 ### Seed contract
 
@@ -216,8 +220,8 @@ merges, because the builder applies nothing to the cluster; the result is report
 
 ## Tests
 
-`python3 -m pytest -q scripts/tests/test_wp_test_stack.py` checks plugin copies and build failures with a stub
-`kubectl`. The test that builds and copies a plugin with `composer:2` needs Docker.
+`python3 -m pytest -q scripts/tests/test_wp_test_stack.py` checks plugin copies, retries after failed installs
+and overlapping calls with a stub `kubectl`. The test that builds and copies a plugin with `composer:2` needs Docker.
 
 `scripts/test-wp-test-stack` is an integration test against a throwaway cluster (it needs Docker, the wp-test platform's
 namespace and RBAC, an HTTPRoute CRD and a stack-manager kubeconfig; set `WP_TEST_DOMAIN` to any domain and, for the
