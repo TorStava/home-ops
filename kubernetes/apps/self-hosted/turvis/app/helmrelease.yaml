@@ -18,7 +18,7 @@ spec:
       retries: 3
   values:
     controllers:
-      # The web app (turvis apps/web, Next.js standalone). Its entrypoint builds DATABASE_URL (turvis_app)
+      # The web app (turvis apps/web, Next.js standalone). Its entrypoint builds DATABASE_URL (web login)
       # and MIGRATION_DATABASE_URL (the owner) from the POSTGRES_* parts and APP_DB_PASSWORD, applies the
       # migrations, and only then starts the server, so a pod is ready only on the current schema.
       web:
@@ -31,15 +31,14 @@ spec:
           app:
             image:
               repository: ghcr.io/torstava/turvis-web
-              tag: sha-25b05ce@sha256:2ab65b6fd6fb57a89df1e3dc62968f0540d793bdb2a111927eab1cb44e70e4ff
+              tag: sha-25b05ce2@sha256:2ab65b6fd6fb57a89df1e3dc62968f0540d793bdb2a111927eab1cb44e70e4ff
             env: &env
               # Kubernetes sets HOSTNAME to the pod's name, and Next.js listens on HOSTNAME.
               HOSTNAME: 0.0.0.0
               POSTGRES_HOST: postgres-turvis-rw.self-hosted.svc.cluster.local
               POSTGRES_PORT: "5432"
               POSTGRES_DB: &db turvis
-              # The schema owner (CNPG's secret): the migrations run as turvis, which has CREATEROLE and
-              # makes turvis_app on the first start. The scheduler does not get these two.
+              # The schema owner has CREATEROLE for both logins. Only web gets the owner credentials.
               POSTGRES_USER:
                 valueFrom:
                   secretKeyRef:
@@ -50,10 +49,16 @@ spec:
                   secretKeyRef:
                     name: postgres-turvis-app
                     key: password
-              APP_DB_PASSWORD: &appDbPassword
+              APP_DB_PASSWORD:
                 valueFrom:
                   secretKeyRef:
                     name: turvis-app-db
+                    key: password
+              # The migration runner sets this password before starting the web server.
+              SCHEDULER_DB_PASSWORD: &schedulerDbPassword
+                valueFrom:
+                  secretKeyRef:
+                    name: turvis-scheduler-db
                     key: password
               APP_URL: &appUrl https://app.${SECRET_DOMAIN_TURVIS}
               # https only: the app refuses a plain-http issuer unless OIDC_ALLOW_HTTP_PRIVATE is set,
@@ -148,21 +153,21 @@ spec:
               capabilities: { drop: ["ALL"] }
 
       # The scheduler (turvis ADR 0011): the payment reminder, the e-post queue sweep, the bilde sweep and each
-      # company's Keycloak organization (#235), every SCHEDULER_INTERVAL_MINUTES (5), as turvis_app. Exactly
+      # company's Keycloak organization (#235), every SCHEDULER_INTERVAL_MINUTES (5), using its own login. Exactly
       # one: Recreate, never two during a rollout. It gets no owner password and of the OIDC settings only
-      # the turvis-platform ones. No probe: it has no port.
+      # the turvis-platform ones. Its health endpoint listens on loopback only.
       scheduler:
         strategy: Recreate
         annotations:
           reloader.stakater.com/auto: "true"
         initContainers:
-          # turvis_app and the schema are made by the web pod's migration. Wait until the web app answers
+          # Web migrations create the scheduler login and the schema. Wait until the web app answers
           # /api/health (it listens only after migrating), as compose's depends_on: service_healthy does.
           # Without this, the very first start would fail every job until web has migrated.
           wait-for-web:
             image: &schedulerImage
               repository: ghcr.io/torstava/turvis-scheduler
-              tag: sha-25b05ce@sha256:94678123434ec6c53a40ec934cc6a9d6adba1cfdb8ab580d615d4952ffd92f80
+              tag: sha-25b05ce2@sha256:94678123434ec6c53a40ec934cc6a9d6adba1cfdb8ab580d615d4952ffd92f80
             command:
               - node
               - -e
@@ -189,7 +194,9 @@ spec:
               POSTGRES_HOST: postgres-turvis-rw.self-hosted.svc.cluster.local
               POSTGRES_PORT: "5432"
               POSTGRES_DB: *db
-              APP_DB_PASSWORD: *appDbPassword
+              SCHEDULER_DB_PASSWORD: *schedulerDbPassword
+              # Without APP_DATABASE_URL, drawing-auto-run skips publishing and failure notices.
+              # Use “Kjør og publiser” manually until the publishing connection is configured and tested.
               # Links in the e-post it sends: the web app's address.
               APP_URL: *appUrl
               SMTP_URL: *smtpUrl

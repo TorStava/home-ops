@@ -34,4 +34,5 @@ paths:
 - Trivy Operator v0.37.0 needs permissions for informers and lazy cached-client reads by the metrics collector even when scanners are disabled; check both namespaces, scrape findings metrics, and run past the cache-sync timeout.
 - Flux substitutes before ResourceSet expansion. For a key derived from an input, use HelmRelease `valuesFrom` in the Secret's namespace with a separate `targetNamespace`. Expand enabled inputs with `flux-operator build rset` because Flux Local checks only the parent.
 - Each Docker runner needs a shared TUN slot from the generic device plugin. Check other TUN consumers and the ordinary namespace's listener budget when increasing Docker capacity.
+- For Actions `container:` jobs, Docker resolves bind sources inside the daemon sidecar. Seed the shared `externals` volume from the exact runner image before mounting it or checkout loses its bundled Node runtime.
 - To hand live releases to a ResourceSet, preserve object identities and switch old Kustomizations to new empty paths with pruning off and orphan deletion. Leaving empty builds at the old paths risks pruning before the parent updates the child specs.

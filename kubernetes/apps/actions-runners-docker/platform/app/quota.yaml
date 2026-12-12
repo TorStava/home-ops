@@ -5,11 +5,11 @@ metadata:
 spec:
   hard:
     # 18 repository jobs and 2 organization jobs plus 10% rounded up.
-    # Each organization job requests 4Gi and limits memory to 19Gi.
+    # Memory limits: 18 × 13Gi + 2 × 22Gi = 278Gi before headroom.
     pods: "22"
     requests.cpu: 13200m
     limits.cpu: "110"
     requests.memory: 49Gi
-    limits.memory: 240Gi
+    limits.memory: 306Gi
     requests.ephemeral-storage: 132Gi
     limits.ephemeral-storage: 418Gi

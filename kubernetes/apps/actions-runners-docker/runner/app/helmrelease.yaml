@@ -69,10 +69,27 @@ spec:
         hostUsers: false
         securityContext:
           fsGroup: 1000
+        # A blank mount over externals would hide the runner's bundled Node runtimes.
+        initContainers:
+          - name: copy-externals
+            image: &runnerImage ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:df-a0aaf6346cc2b00d476845f3dd49c8c953b44e355a3004d681086e6458d62a0f
+            command: ["cp", "-R", "/home/runner/externals/.", "/shared-externals/"]
+            securityContext: &runnerSecurity
+              runAsUser: 1001
+              runAsGroup: 1001
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: [ALL]
+              seccompProfile:
+                type: RuntimeDefault
+            volumeMounts:
+              - {name: externals, mountPath: /shared-externals}
+            resources:
+              requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 512Mi}
+              limits: {cpu: "1", memory: 512Mi, ephemeral-storage: 1Gi}
         containers:
           - name: runner
-            # Kustomize copies this pin into every ResourceSet input.
-            image: ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:df-a0aaf6346cc2b00d476845f3dd49c8c953b44e355a3004d681086e6458d62a0f
+            image: *runnerImage
             command: ["/bin/bash", "-c"]
             args:
               - |
@@ -85,22 +102,16 @@ spec:
             env:
               - name: DOCKER_HOST
                 value: unix:///runner-docker/docker.sock
-            securityContext:
-              runAsUser: 1001
-              runAsGroup: 1001
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop: [ALL]
-              seccompProfile:
-                type: RuntimeDefault
-            volumeMounts:
+            securityContext: *runnerSecurity
+            volumeMounts: &jobMounts
               - {name: docker-socket, mountPath: /runner-docker}
               - {name: work, mountPath: /home/runner/_work}
+              - {name: externals, mountPath: /home/runner/externals, readOnly: true}
             resources:
               requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 2Gi}
               limits: {cpu: "3", memory: 7Gi, ephemeral-storage: 9Gi}
           - name: dind
-            image: docker:29.10.2-dind-rootless@sha256:050be9f76fef6484506bdafa3ff56fe4632d37dbc0c6ae961cf85be06a89da1a
+            image: ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:dind-df-e9eb713e0bc1fdd2ae5f52078e7db23a167fc8c6bce7da3460fecd946727d8d5
             command: ["sh", "-c"]
             args:
               - |
@@ -112,6 +123,10 @@ spec:
                 exec su rootless -s /bin/sh -c 'dockerd-entrypoint.sh dockerd --group=0 --host=unix:///runner-docker/docker.sock'
             env:
               - {name: XDG_RUNTIME_DIR, value: /runner-docker}
+              - {name: DOCKERD_ROOTLESS_ROOTLESSKIT_NET, value: pasta}
+              - {name: DOCKERD_ROOTLESS_ROOTLESSKIT_MTU, value: "65520"}
+              # The image hardcodes builtin before FLAGS and ignores PORT_DRIVER.
+              - {name: DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS, value: "--port-driver=implicit"}
             securityContext:
               runAsUser: 0
               procMount: Unmasked
@@ -119,14 +134,14 @@ spec:
                 type: Unconfined
               appArmorProfile:
                 type: Unconfined
-            volumeMounts:
-              - {name: docker-socket, mountPath: /runner-docker}
-              - {name: work, mountPath: /home/runner/_work}
+            volumeMounts: *jobMounts
             resources:
               requests: {cpu: 100m, memory: 1Gi, ephemeral-storage: 4Gi}
-              limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
+              limits: {cpu: "2", memory: 6Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
         volumes:
           - name: docker-socket
             emptyDir: {}
           - name: work
+            emptyDir: {}
+          - name: externals
             emptyDir: {}

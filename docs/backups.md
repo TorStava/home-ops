@@ -23,6 +23,11 @@ How each kind is covered:
 
 Control-plane state is covered by the [Talos etcd snapshot](runbooks/restore-etcd.md), with daily encrypted uploads to R2 and 14-day expiration.
 
+After restoring `postgres-turvis` or regenerating `turvis-scheduler-db`, restart web first. Its migration
+runner sets the scheduler login password from the Secret's `password` key. Once web is healthy,
+restart the scheduler and verify a successful job pass. Migration 0118 revoked job permissions from
+the web login, so rolling back the scheduler image alone cannot restore those jobs.
+
 ## Coverage
 
 | Volume | Namespace | Kind | Covered by |
