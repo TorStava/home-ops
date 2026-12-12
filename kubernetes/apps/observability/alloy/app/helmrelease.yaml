@@ -28,7 +28,7 @@ spec:
           app:
             image:
               repository: docker.io/grafana/alloy
-              tag: v1.22.0
+              tag: v1.22.1
             command:
               - /bin/alloy
             args:
