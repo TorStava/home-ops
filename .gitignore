@@ -32,6 +32,7 @@ secret.yaml
 /docs/*
 !/docs/adr/
 !/docs/changedetection.md
+!/docs/downloads-hosts.md
 !/docs/runbooks/
 !/docs/ci-lint.md
 !/docs/cluster-secret-keys.md

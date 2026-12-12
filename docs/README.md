@@ -18,6 +18,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [changedetection.io](changedetection.md): Playwright proxy, credential handling and first-run checks.
 - [Cluster upgrades](cluster-upgrades.md) covers Talos and Kubernetes preflight, execution and recovery.
+- [Downloads host allow-lists](downloads-hosts.md) covers route verification and Prowlarr indexer cleanup.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
@@ -65,3 +66,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0007](adr/0007-self-hosted-utilities.md): Wallos for subscription renewals and Grocy for pantry stock.
 - [ADR 0008](adr/0008-manual-talos-kubernetes-upgrades.md) keeps Talos and Kubernetes upgrades operator-triggered.
 - [ADR 0009](adr/0009-gateway-client-address.md) records the trusted-hop decision for Cloudflare, LAN and direct ingress.
+- [ADR 0010](adr/0010-downloads-host-allow-lists.md) records how the downloads apps receive their host allow-lists.
