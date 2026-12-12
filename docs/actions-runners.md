@@ -63,6 +63,8 @@ the operator prunes objects that disappear from its output.
 
 The [key list](../scripts/cluster-secrets.keys) reserves slots 3–20 for `valuesFrom`
 and [both CI fixtures](../.github/workflows/flux-local.yaml) have placeholders.
+CI caps the fleet at 20 listeners. Count three existing sets, one for each enabled slot
+and one more for each Docker option. A set with `maxRunners: 0` still has a listener.
 To extend the range, update all three lists and check listener capacity first.
 See [cluster secret keys](cluster-secret-keys.md).
 
@@ -178,15 +180,17 @@ registers against). Confirm each required key reached the live Secret before ena
 
 Use the Flux Operator CLI matching the deployed version. Flux Local checks the
 Kustomization and ResourceSet manifest. Expand an enabled example separately to
-check the generated chart sources and releases. The registry below comes from the
-existing public chart source. The URL stays a Secret key reference.
+check the generated chart sources and releases. Kustomize copies the chart spec and both
+images from the existing Docker manifests into each input. Renovate tracks those manifests.
+The local reference resources are excluded from the output. CI checks the generated chart tag
+against the controller and the runner image against the first set. Update these together.
+Keep the version sources or replace them before migrating the hand-managed sets.
 
 ```sh
-file=kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml
-export RUNNERS_GHCR_DOMAIN=$(yq '.spec.url | split("/")[2]' kubernetes/apps/actions-runners/repo-2/app/ocirepository.yaml)
-yq '.spec.inputs = [{"id":3},{"id":4,"docker":true,"maxRunners":1}]' "$file" |
-  flux envsubst --strict | flux-operator build rset -f - |
-  kubectl apply --dry-run=server -f -
+app=kubernetes/apps/actions-runners/scale-sets/app
+kubectl kustomize "$app" |
+  yq '.spec.inputs = [.spec.inputs[0]] | .spec.inputs[0].disabled = false | .spec.inputs[0].docker = true' |
+  flux-operator build rset -f - | kubectl apply --dry-run=server -f -
 ```
 
 ## Verify

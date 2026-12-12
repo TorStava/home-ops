@@ -2,3 +2,39 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ./resourceset.yaml
+  # Use the chart and images Renovate already tracks. Only the ResourceSet
+  # leaves this build. Keep these version sources during the later migration.
+  - ../../../actions-runners-docker/runner/app
+patches:
+  - target:
+      kind: OCIRepository|HelmRelease
+    patch: |
+      - op: add
+        path: /metadata/annotations
+        value:
+          config.kubernetes.io/local-config: "true"
+replacements:
+  - source:
+      kind: OCIRepository
+      fieldPath: spec
+    targets:
+      - select:
+          kind: ResourceSet
+        fieldPaths: [spec.inputs.*.chart]
+        options: {create: true}
+  - source:
+      kind: HelmRelease
+      fieldPath: spec.values.template.spec.containers.[name=runner].image
+    targets:
+      - select:
+          kind: ResourceSet
+        fieldPaths: [spec.inputs.*.runnerImage]
+        options: {create: true}
+  - source:
+      kind: HelmRelease
+      fieldPath: spec.values.template.spec.containers.[name=dind].image
+    targets:
+      - select:
+          kind: ResourceSet
+        fieldPaths: [spec.inputs.*.dockerImage]
+        options: {create: true}

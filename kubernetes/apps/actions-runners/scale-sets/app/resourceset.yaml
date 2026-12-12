@@ -25,14 +25,7 @@ spec:
     metadata:
       name: gha-runner-scale-set-repo-<< $id >><< $suffix >>
       namespace: flux-system
-    spec:
-      interval: 5m
-      layerSelector:
-        mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
-        operation: copy
-      ref:
-        tag: 0.15.1
-      url: oci://${RUNNERS_GHCR_DOMAIN}/actions/actions-runner-controller-charts/gha-runner-scale-set
+    spec: << inputs.chart | toJson >>
     ---
     apiVersion: helm.toolkit.fluxcd.io/v2
     kind: HelmRelease
@@ -109,7 +102,7 @@ spec:
               fsGroup: 1000
             containers:
               - name: runner
-                image: ${RUNNERS_GHCR_DOMAIN}/actions/actions-runner:2.339.0
+                image: << inputs.runnerImage >>
                 command: ["/bin/bash", "-c"]
                 args:
                   - |
@@ -137,7 +130,7 @@ spec:
                   requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi}
                   limits: {cpu: "3", memory: 7Gi, ephemeral-storage: 9Gi}
               - name: dind
-                image: docker:29.10.2-dind-rootless@sha256:050be9f76fef6484506bdafa3ff56fe4632d37dbc0c6ae961cf85be06a89da1a
+                image: << inputs.dockerImage >>
                 command: ["sh", "-c"]
                 args:
                   - |
@@ -177,7 +170,7 @@ spec:
                 type: RuntimeDefault
             containers:
               - name: runner
-                image: ${RUNNERS_GHCR_DOMAIN}/actions/actions-runner:2.339.0
+                image: << inputs.runnerImage >>
                 command: ["/home/runner/run.sh"]
                 securityContext:
                   allowPrivilegeEscalation: false

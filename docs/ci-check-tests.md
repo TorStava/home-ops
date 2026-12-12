@@ -1,7 +1,6 @@
 # CI check script tests
 
-From the repository root, with pytest and PyYAML installed in your Python
-environment, run:
+From the repository root, with kubectl available and pytest and PyYAML installed, run:
 
 ```sh
 python3 -m pytest -q scripts/tests
@@ -10,7 +9,8 @@ python3 -m pytest -q scripts/tests
 The tests invoke the Authentik blueprint and external route validators and the tools site renderer against
 temporary manifests. They need no cluster or credentials. The CI Check Script
 Tests workflow runs them for pull requests that change files under `scripts/`
-or change the workflow itself.
+or change the runner manifests or workflow itself. The runner test uses `kubectl kustomize`
+to compare generated chart and image versions with the controller and existing runner.
 
 To check the actual checkout after changing manifests, run:
 

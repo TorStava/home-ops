@@ -85,6 +85,7 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
     if not isinstance(inputs, list) or not inputs:
         return errors + [f"{RUNNER_SETS}: keep one disabled input when no slots are active"]
     seen = set()
+    listeners = 3  # Two hand-managed ordinary sets and one Docker set until migration.
     for index, item in enumerate(inputs):
         where = f"{RUNNER_SETS}: inputs[{index}]"
         if not isinstance(item, dict) or set(item) - {"id", "docker", "maxRunners", "disabled"}:
@@ -97,9 +98,14 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
         seen.add(slot)
         if any(type(item.get(flag, False)) is not bool for flag in ("docker", "disabled")):
             errors.append(f"{where}: docker and disabled must be booleans")
+        elif not item.get("disabled"):
+            listeners += 2 if item.get("docker") else 1
         maximum = item.get("maxRunners", 2)
         if type(maximum) is not int or maximum < 0:
             errors.append(f"{where}: maxRunners must be a non-negative integer")
+    if listeners > 20:
+        errors.append(f"{RUNNER_SETS}: {listeners} listeners exceed the budget of 20 "
+                      "under the actions-runners ResourceQuota")
     return errors
 
 

@@ -345,6 +345,26 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
     assert result.returncode == expected, result.stdout
 
 
+@pytest.mark.parametrize("last, expected", [
+    ("{id: 11}", 0),                         # 3 existing + 16 generated + 1
+    ("{id: 11, docker: true}", 1),           # the second listener exceeds quota budget
+    ("{id: 11, docker: true, disabled: true}", 0),
+])
+def test_runner_listener_budget(tmp_path, last, expected):
+    slots = range(3, 12)
+    entries = [f"{{id: {n}, docker: true}}" for n in range(3, 11)] + [last]
+    write(tmp_path, "kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml",
+          f"spec:\n  inputs: [{', '.join(entries)}]\n")
+    names = [f"RUNNERS_REPO_{n}_URL" for n in slots]
+    fixture = "stringData:\n" + "".join(f"  {key}: fixture\n" for key in names) + "EOF\n"
+    write(tmp_path, ".github/workflows/flux-local.yaml", fixture * 2)
+    write(tmp_path, "scripts/cluster-secrets.keys", "".join(f"{key}  # valuesFrom only\n" for key in names))
+    result = run_check(tmp_path, "check-cluster-secret-keys.py")
+    assert result.returncode == expected, result.stdout
+    if expected:
+        assert "21 listeners" in result.stdout and "ResourceQuota" in result.stdout
+
+
 def test_secret_keys_unknown_fixture_variable(tmp_path):
     result = secret_keys(tmp_path, {"a.yaml": "x: ${SCALER_NAME}\n"})
     assert result.returncode == 1
