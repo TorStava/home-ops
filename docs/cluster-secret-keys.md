@@ -38,6 +38,15 @@ appear in the fixture, so give them other names.
    `.github/workflows/flux-local.yaml`.
 4. Put the store step in the PR body. Do not merge until the key is live in the Secret.
 
+## Reserved runner URLs
+
+Lines marked `# valuesFrom only` reserve [runner slots](actions-runners.md#add-a-repository).
+These names are excluded from the strict substitution check’s list of live keys.
+Keep the reservations when refreshing the list. Verify each URL key in the live Secret
+before enabling its input. The generated HelmRelease reads it directly using `valuesFrom`.
+CI checks that each reserved key appears in both fixtures and each input uses a unique
+reserved slot with valid options. Leave the marker in place when the slot becomes active.
+
 ## Refreshing the list
 
 ```sh

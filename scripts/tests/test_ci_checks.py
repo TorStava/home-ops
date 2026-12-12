@@ -307,6 +307,44 @@ def test_secret_keys_unknown_secret_names_key_and_fix(tmp_path):
     assert "secret store first" in result.stdout
 
 
+def test_reserved_values_from_key_cannot_satisfy_strict_substitution(tmp_path):
+    write(tmp_path, ".github/workflows/flux-local.yaml", WORKFLOW_FIXTURE * 2)
+    write(tmp_path, "scripts/cluster-secrets.keys", "NAS_IP  # valuesFrom only\n")
+    write(tmp_path, "kubernetes/a.yaml", "x: ${NAS_IP}\n")
+    result = run_check(tmp_path, "check-cluster-secret-keys.py")
+    assert result.returncode == 1
+    assert "unknown cluster-secrets key NAS_IP" in result.stdout
+
+
+def test_reserved_runner_url_requires_both_fixtures(tmp_path):
+    result = secret_keys(tmp_path, {}, keys="RUNNERS_REPO_3_URL  # valuesFrom only\n")
+    assert result.returncode == 1
+    assert "RUNNERS_REPO_3_URL must appear in both fixtures" in result.stdout
+
+
+@pytest.mark.parametrize("inputs, expected", [
+    ("[]", 1),
+    ("[{id: 3}]", 0),
+    ("[{id: 3, docker: true, maxRunners: 0}]", 0),
+    ("[{id: 3, disabled: true}]", 0),
+    ("[{id: 3}, {id: 3}]", 1),
+    ("[{id: 2}]", 1),  # hand-managed
+    ("[{id: 4}]", 1),  # no reserved key
+    ("[{id: 3, docker: 'false'}]", 1),
+    ("[{id: 3, maxRunners: -1}]", 1),
+    ("[{id: 3, maxRunner: 1}]", 1),
+])
+def test_runner_url_inputs(tmp_path, inputs, expected):
+    write(tmp_path, "kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml",
+          f"spec:\n  inputs: {inputs}\n")
+    fixture = WORKFLOW_FIXTURE.replace("NAS_IP", "RUNNERS_REPO_3_URL")
+    write(tmp_path, ".github/workflows/flux-local.yaml", fixture * 2)
+    write(tmp_path, "scripts/cluster-secrets.keys",
+          "RUNNERS_REPO_2_URL\nRUNNERS_REPO_3_URL  # valuesFrom only\n")
+    result = run_check(tmp_path, "check-cluster-secret-keys.py")
+    assert result.returncode == expected, result.stdout
+
+
 def test_secret_keys_unknown_fixture_variable(tmp_path):
     result = secret_keys(tmp_path, {"a.yaml": "x: ${SCALER_NAME}\n"})
     assert result.returncode == 1

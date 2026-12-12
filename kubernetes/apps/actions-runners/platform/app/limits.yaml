@@ -1,13 +1,13 @@
-# Pod quota allows two scale sets of 4 plus the controller and two listeners.
-# CPU, memory and ephemeral-storage limits allow 4 runners total; a fifth waits for quota.
-# Runner pod: requests 1 CPU / 2Gi memory / 2Gi ephemeral, limits 3 CPU / 7Gi / 9Gi.
+# Room for the controller, about 20 listeners (including Docker) and job pods.
+# At 20 listeners, their CPU limits and the controller consume 10.5 of 16 CPUs.
+# Quota still gates job concurrency. Each ordinary runner has a 3 CPU limit.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
   name: actions-runners
 spec:
   hard:
-    pods: "12"
+    pods: "32"
     requests.cpu: "8"
     limits.cpu: "16"
     requests.memory: 16Gi
