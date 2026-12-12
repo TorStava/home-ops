@@ -45,6 +45,9 @@ spec:
           frontend:
             securityContext:
               allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             dependsOn:
               - backend
               - exporter

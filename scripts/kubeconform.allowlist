@@ -46,5 +46,4 @@ StatefulSet pihole /spec/template/spec/containers/0/securityContext props=fsGrou
 # self-hosted/localai: keep capabilities and privilege escalation policy for the AIO image's startup and backend initialization.
 # self-hosted/mermaid: keep capabilities for the root nginx master's worker setup.
 # self-hosted/paperless: keep the s6 root startup and the OCR language install's apt privileges; the database init, Gotenberg and Tika are hardened.
-# self-hosted/penpot: keep the frontend nginx master's startup capabilities.
 # self-hosted/wallos: keep the root startup script's ownership, nginx and cron capabilities.
