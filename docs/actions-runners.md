@@ -100,10 +100,12 @@ ResourceSet can uninstall releases.
 - `runners-low` has a negative value and does not preempt: runners wait behind normal workloads and may be evicted first.
 - ResourceQuota allows 64 pods. Requests can total 24 CPU, 48Gi memory and 80Gi ephemeral storage.
   Limits can total 112 CPU, 160Gi memory and 320Gi ephemeral storage. Each ordinary runner requests
-  1 CPU, 2Gi memory and 2Gi ephemeral storage, with limits of 3 CPU, 7Gi and 9Gi respectively.
-  The controller and 17 listeners (including Docker listeners) account for 4.75Gi of memory limits.
-  That leaves room for up to 22 ordinary runners. Extra jobs wait while ARC retries pod creation.
-  Docker job pods have a separate quota.
+  500m CPU, 1Gi memory and 2Gi ephemeral storage, with limits of 3 CPU, 7Gi and 9Gi respectively.
+  Up to 22 ordinary runners fit alongside the controller and 17 listeners. A 23rd would bring runner
+  memory limits alone to 161Gi. Extra jobs wait while ARC retries pod creation.
+- The controller requests 20m CPU and 128Mi memory, with limits of 200m and 512Mi. Each listener
+  requests 10m CPU and 32Mi memory, with limits of 100m and 64Mi. Docker listeners count against
+  this quota. Docker job pods have a separate quota.
 - Egress of runner pods (label `app.kubernetes.io/component: runner`) is denied except DNS and HTTPS to the names in
   `platform/app/network.yaml`: GitHub, GitHub's content, the Actions service host (a separate variable: Cilium's `*` does not cross dots, so the content rule does not cover it) and Actions blob storage, GHCR, npm, PyPI, Packagist, Docker Hub, Quay, Node, mise and Sigstore for artifact attestations.
   The names come from `RUNNERS_*` Flux variables in `cluster-secrets`. Cilium learns addresses from DNS, so this is a
@@ -117,9 +119,11 @@ ResourceSet can uninstall releases.
 
 The existing set and generated Docker sets share `actions-runners-docker`.
 The namespace allows four pods and caps CPU at 4 requested and 10 limited.
-Each Docker pod has a 5 CPU limit, so at most two run in total. Memory requests
-are capped at 8Gi and limits at 38Gi. The repository Docker pod retains its
-7Gi runner and 3Gi daemon limits. Only the organization runner gets 16Gi. A namespace-wide
+Each Docker pod requests 500m CPU for the runner and 100m for the daemon.
+Their limits of 3 and 2 CPU allow at most two Docker jobs in total. Memory requests
+are capped at 8Gi and limits at 38Gi. In a repository Docker pod, the runner and
+daemon each request 1Gi, with limits of 7Gi and 3Gi respectively. Only the organization
+runner gets a 16Gi limit. A namespace-wide
 NetworkPolicy denies ingress and egress; the runner-specific Cilium policy allows DNS and the
 same HTTPS destinations as the ordinary runners. The Docker namespace also allows the registry CDN over HTTPS and the package archive and security
 repositories over HTTP and HTTPS, using the three additional `RUNNERS_*` variables below. HTTP is
