@@ -72,7 +72,7 @@ spec:
         containers:
           - name: runner
             # Kustomize copies this pin into every ResourceSet input.
-            image: ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:df-5759958e1d254444be448057fa60e2f430b7ee488cfa95fe8a41de41433ec865
+            image: ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:df-a0aaf6346cc2b00d476845f3dd49c8c953b44e355a3004d681086e6458d62a0f
             command: ["/bin/bash", "-c"]
             args:
               - |
