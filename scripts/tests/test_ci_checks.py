@@ -597,12 +597,17 @@ def test_secret_keys_resource_opt_out_per_document(tmp_path, use):
     assert "SECRET_NEW" not in result.stdout
 
 
+@pytest.mark.parametrize("field", ["patches", "patchesStrategicMerge", "patchesJson6902"])
 @pytest.mark.parametrize("local_value", [False, True], ids=["missing-key", "local-key"])
-def test_secret_keys_secret_input_used_as_patch(tmp_path, local_value):
-    manifests = shared_generator_input(
-        "resources: [target.yaml]\npatches:\n  - path: ../shared/nested/config.yaml\n",
-        local_value=local_value,
-    )
+def test_secret_keys_shared_patch(tmp_path, local_value, field):
+    path = "../shared/nested/config.yaml"
+    patch = {"path": path}
+    content = SHARED_CONFIG
+    if field == "patchesJson6902":
+        patch["target"] = {"version": "v1", "kind": "ConfigMap", "name": "cfg"}
+        content = "- op: replace\n  path: /data/value\n  value: ${SECRET_NEW}\n"
+    overlay = {"resources": ["target.yaml"], field: [path if field == "patchesStrategicMerge" else patch]}
+    manifests = shared_generator_input(yaml.safe_dump(overlay), content, local_value)
     manifests["disabled/kustomization.yaml"] = SHARED_GENERATOR.replace("configMapGenerator", "secretGenerator")
     manifests["second/target.yaml"] = SHARED_CONFIG.replace("${SECRET_NEW}", "original")
     result = secret_keys(tmp_path, manifests)
@@ -653,6 +658,57 @@ def test_secret_keys_overlay_enabling_label_keeps_disabled_annotation(tmp_path):
     )
     result = secret_keys(tmp_path, manifests)
     assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("change", ["patch", "flux-patch", "implicit-flux-patch", "component", "merge"])
+@pytest.mark.parametrize("setting", ["enabled", "disabled"])
+def test_secret_keys_transformed_generator(tmp_path, change, setting):
+    key = "kustomize.toolkit.fluxcd.io/substitute"
+    original = "disabled" if setting == "enabled" else "enabled"
+    base = yaml.safe_load(SHARED_GENERATOR.replace("../shared/", "../../shared/"))
+    base["configMapGenerator"][0]["options"] = {"labels": {key: original}}
+    overlay = {"resources": ["base"]}
+    manifests = {
+        "ks.yaml": (
+            "kind: Kustomization\nspec:\n  path: ./kubernetes/overlay/base\n"
+            "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n"
+            "---\nkind: Kustomization\nspec:\n  path: ./kubernetes/overlay\n"
+        ),
+        "shared/nested/config.yaml": SHARED_CONFIG,
+    }
+    if change.endswith("patch"):
+        base["configMapGenerator"].append({
+            "name": "other", "files": ["other.txt"], "options": {"labels": {key: "disabled"}},
+        })
+        manifests["overlay/base/other.txt"] = "${SECRET_OTHER}"
+        patch = yaml.safe_dump({
+            "apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "cfg", "labels": {key: setting}},
+        })
+        if change == "patch":
+            manifests["overlay/patch.yaml"] = patch
+            overlay["patches"] = [{"path": "patch.yaml"}]
+        else:
+            manifests["ks.yaml"] += "  patches:\n    - patch: |\n" + indent(patch, "        ")
+    elif change == "component":
+        overlay["components"] = ["../first", "../second"]
+        for name, value in [("first", original), ("second", setting)]:
+            manifests[f"{name}/kustomization.yaml"] = yaml.safe_dump({
+                "apiVersion": "kustomize.config.k8s.io/v1alpha1", "kind": "Component",
+                "labels": [{"pairs": {key: value}}],
+            })
+    else:
+        overlay["configMapGenerator"] = [{
+            "name": "cfg", "behavior": "merge", "literals": ["extra=value"],
+            "options": {"labels": {key: setting}},
+        }]
+    manifests["overlay/base/kustomization.yaml"] = yaml.safe_dump(base)
+    if change != "implicit-flux-patch":
+        manifests["overlay/kustomization.yaml"] = yaml.safe_dump(overlay)
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == (1 if setting == "enabled" else 0), result.stdout
+    if setting == "enabled":
+        assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout
+        assert "SECRET_OTHER" not in result.stdout
 
 
 @pytest.mark.parametrize("disabled_wrapper, item, expected", [

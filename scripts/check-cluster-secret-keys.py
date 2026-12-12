@@ -20,7 +20,10 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -128,7 +131,7 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
 
 
 def walk(node):
-    """Yield (spec.path, spec.components, substitute names) for every Flux Kustomization.
+    """Yield the spec and substitute names for every Flux Kustomization.
 
     Kustomizations without postBuild.substitute are yielded too (empty names): they still
     consume the manifests they build, and for those every cluster-wide name must be a key.
@@ -138,7 +141,7 @@ def walk(node):
         if node.get("kind") == "Kustomization" and isinstance(spec, dict) and spec.get("path"):
             post = spec.get("postBuild")
             sub = post.get("substitute") if isinstance(post, dict) else None
-            yield spec["path"], spec.get("components"), (sub if isinstance(sub, dict) else {})
+            yield spec, (sub if isinstance(sub, dict) else {})
         for value in node.values():
             yield from walk(value)
     elif isinstance(node, list):
@@ -183,6 +186,7 @@ class Kustomization:
     paths: set[Path] = field(default_factory=set)
     patches: set[Path] = field(default_factory=set)
     overrides: Settings = field(default_factory=dict)
+    transforms_generators: bool = False
     # None denotes a Secret, whose data is base64-encoded before substitution.
     generators: list[tuple[set[Path], Settings | None]] = field(default_factory=list)
 
@@ -193,6 +197,7 @@ class BuildInputs:
     paths: dict[Path, list[Settings]] = field(default_factory=dict)
     config_files: set[Path] = field(default_factory=set)
     literal_files: set[Path] = field(default_factory=set)
+    rendered_keys: set[str] | None = None
 
 
 def documents(source: Path | str):
@@ -252,15 +257,23 @@ def kustomize_inputs() -> dict[Path, Kustomization]:
             continue
         declarations[directory] = doc
         declared.overrides = transformations(doc)
-        for patch in doc.get("patches") or []:
-            if isinstance(patch, dict) and patch.get("path"):
-                declared.patches.add((directory / str(patch["path"])).resolve())
+        declared.transforms_generators = doc.get("kind") == "Component" and bool(declared.overrides)
+        for field in ("patches", "patchesJson6902", "patchesStrategicMerge"):
+            for patch in doc.get(field) or []:
+                path = patch.get("path") if isinstance(patch, dict) else patch
+                if path and "\n" not in str(path) and not str(path).lstrip().startswith("{"):
+                    source = (directory / str(path)).resolve()
+                    declared.patches.add(source)
+                    if source.is_file():
+                        patch = source.read_text()
+                declared.transforms_generators |= "substitute" in str(patch)
         for key in ("resources", "bases", "components"):
             declared.paths.update((directory / str(entry)).resolve() for entry in doc.get(key) or [])
 
     for directory, doc in declarations.items():
         declared = inputs[directory]
         for gen, options in generators(directory, doc, inputs):
+            declared.transforms_generators |= gen.get("behavior") in ("merge", "replace")
             paths = {(directory / str(entry).split("=", 1)[-1]).resolve() for entry in gen.get("files") or []}
             paths.update((directory / str(entry)).resolve() for entry in gen.get("envs") or [])
             declared.generators.append((paths, options))
@@ -277,9 +290,45 @@ def implicit_resources(base: Path, inputs: dict[Path, Kustomization]):
         yield from (directory / name for name in names if Path(name).suffix in (".yaml", ".yml"))
 
 
-def built(base: Path, components, inputs: dict[Path, Kustomization]) -> BuildInputs:
+def rendered_config_keys(base: Path, components, patches, inputs) -> set[str]:
+    """Let Kustomize resolve patch targets, component order and generator merges."""
+    relative = base.relative_to(ROOT.resolve())
+    with tempfile.TemporaryDirectory() as tmp:
+        if components or patches or base not in inputs:
+            # Flux appends its components and patches to the consumer's own build.
+            # Preserve relative paths without writing into the checkout.
+            root = shutil.copytree(ROOT, Path(tmp) / ROOT, symlinks=True)
+            if base in inputs:
+                name = next(name for name in KUSTOMIZATION_NAMES if (base / name).is_file())
+                doc = yaml.safe_load((base / name).read_text())
+            else:
+                name = "kustomization.yaml"
+                doc = {"resources": [str(p.relative_to(base)) for p in implicit_resources(base, inputs)]}
+            for key, entries in (("components", components), ("patches", patches)):
+                if entries:
+                    doc[key] = (doc.get(key) or []) + entries
+            base = root / relative
+            file = base / name
+            file.unlink(missing_ok=True)
+            file.write_text(yaml.safe_dump(doc))
+        result = subprocess.run(
+            ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(base)],
+            capture_output=True, text=True,
+        )
+        if result.returncode:
+            sys.exit(f"Could not render {ROOT / relative} to check ConfigMap substitution. Check the Kustomization.")
+    names = set()
+    for item in yaml.load_all(result.stdout, Loader=yaml.BaseLoader):
+        if item and item.get("kind") == "ConfigMap" and "disabled" not in settings(item.get("metadata")).values():
+            names.update(REFERENCE.findall(str(item.get("data", {}))))
+    return names
+
+
+def built(base: Path, components, inputs: dict[Path, Kustomization], patches=None) -> BuildInputs:
     """Follow resources and components transitively for one Flux Kustomization."""
     build = BuildInputs()
+    config_inputs = set()
+    render = "substitute" in str(patches)
     todo = [(base, {})]
     base_settings = inputs[base].overrides if base in inputs else {}
     todo.extend(((base / str(entry)).resolve(), base_settings) for entry in components or [])
@@ -294,14 +343,20 @@ def built(base: Path, components, inputs: dict[Path, Kustomization]) -> BuildInp
             continue
         build.paths.setdefault(path, []).append(overrides)
         if declared:
+            render |= declared.transforms_generators
             todo.extend((child, overrides) for child in declared.paths)
             for patch in declared.patches:
                 build.paths.setdefault(patch, []).append(overrides)
             for paths, options in declared.generators:
+                if options is not None:
+                    config_inputs.update(paths)
                 if options is None or "disabled" in (options | overrides).values():
                     build.literal_files.update(paths)
                 else:
                     build.config_files.update(paths)
+    if render and config_inputs:
+        build.rendered_keys = rendered_config_keys(base, components, patches, inputs)
+        build.config_files = config_inputs
     return build
 
 
@@ -312,9 +367,10 @@ def consumers(inputs: dict[Path, Kustomization]) -> list[tuple[BuildInputs, set[
         if file.suffix not in (".yaml", ".yml"):
             continue
         for doc in documents(file):
-            for path, components, mapping in walk(doc):
-                base = Path(str(path)).resolve()
-                scopes.append((built(base, components, inputs), {str(k) for k in mapping}))
+            for spec, mapping in walk(doc):
+                base = Path(str(spec["path"])).resolve()
+                build = built(base, spec.get("components"), inputs, spec.get("patches"))
+                scopes.append((build, {str(k) for k in mapping}))
     return scopes
 
 
@@ -347,15 +403,15 @@ def resource_references(text: str, raw: set[str], overrides: Settings) -> set[st
         return raw
 
 
-def file_uses(scopes) -> dict[Path, list[tuple[Settings | None, set[str]]]]:
-    """Index each use by path. None means the entire file is ConfigMap data."""
+def file_uses(scopes) -> dict[Path, list[tuple[Settings | set[str] | None, set[str]]]]:
+    """Index resource settings or the keys retained in enabled ConfigMaps (None for all)."""
     uses = {}
     for build, local in scopes:
         for path in build.literal_files:
             # Keep an empty entry so the enclosing directory can't re-enable it.
             uses.setdefault(path, [])
         for path in build.config_files:
-            uses.setdefault(path, []).append((None, local))
+            uses.setdefault(path, []).append((build.rendered_keys, local))
         for path, overlays in build.paths.items():
             uses.setdefault(path, []).extend((overrides, local) for overrides in overlays)
     return uses
@@ -382,7 +438,10 @@ def references(inputs, scopes) -> dict[str, list[str]]:
         missing = set()
         # Fall back to the enclosing scope only for files without explicit uses.
         for overrides, local in uses.get(here, uses.get(here.parent, [({}, set())])):
-            names = raw if overrides is None else resource_references(text, raw, overrides)
+            if isinstance(overrides, set):
+                names = raw & overrides
+            else:
+                names = raw if overrides is None else resource_references(text, raw, overrides)
             missing.update(names - local)
         for name in missing:
             found.setdefault(name, []).append(str(file))

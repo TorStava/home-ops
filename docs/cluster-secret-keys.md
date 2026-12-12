@@ -28,13 +28,20 @@ The following references do not require a key in the live Secret.
 - Secret generator inputs, which Kustomize base64-encodes before Flux runs substitution.
 
 The check follows each use of a shared file, including `patches.path`, built-in generators
-listed under `generators` and the legacy `bases` and `env` fields. For example, a file used
+listed under `generators` and the legacy `bases`, `env`, `patchesStrategicMerge` and
+`patchesJson6902.path` fields. For example, a file used
 by a Secret generator can also patch a ConfigMap. The patch consumer still needs the keys
 in the patch when substitution is enabled.
 
 Each overlay can change substitution through `commonAnnotations`, `labels` or `commonLabels`.
 An overlay that changes a disabled annotation to `enabled` still leaves substitution off if
 the resource also has a disabled label.
+
+When a patch or component changes the substitution setting on a generated ConfigMap, or
+a generator merges or replaces data, the check uses `kubectl kustomize` to see which keys
+remain in enabled ConfigMaps. It applies Flux `spec.patches` and `spec.components` in a
+temporary copy. For example, a merge that enables substitution also enables it for any
+files retained from the base generator.
 
 Variables from a `substituteFrom` ConfigMap are only checked if they start with `SECRET_` or
 appear in the fixture, so give them other names.
@@ -71,6 +78,8 @@ entry because a strict reference could break when the slot retires. Remove any o
 unmarked keys that are no longer live.
 
 ## Run it
+
+Install `kubectl` for local rendering. No cluster connection is needed.
 
 ```sh
 pip install pyyaml
