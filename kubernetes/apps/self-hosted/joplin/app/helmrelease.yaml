@@ -23,6 +23,11 @@ spec:
           reloader.stakater.com/auto: "true"
         initContainers:
           init-db:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 19
@@ -87,6 +92,8 @@ spec:
               capabilities: { drop: ["ALL"] }
     defaultPodOptions:
       securityContext:
+        seccompProfile:
+          type: RuntimeDefault
         runAsNonRoot: true
         # joplin/server image bakes in a "joplin" user at uid/gid 1001 and chowns
         # /opt/pm2 (PM2_HOME) to it; any other uid gets EACCES writing pm2.log.
