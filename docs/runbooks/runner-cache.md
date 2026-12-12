@@ -135,16 +135,40 @@ inside its sidecar. Check the mirror and both insecure entries with `docker info
 kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runner-docker/docker.sock info
 ```
 
-1. Record cache receive bytes from an operator shell before and after
-   `docker pull alpine:3.21`. Check the same cache pod stayed Ready. An increase
-   on an otherwise idle cache confirms mirror traffic. A successful pull alone
-   can also mean fallback.
-   ```sh
-   kubectl -n runner-cache exec deploy/runner-cache -c public-pulls -- cat /sys/class/net/eth0/statistics/rx_bytes
+1. In the second terminal, define these helpers. Keep other clients idle.
+   Record the cache pod UID and check it stays Ready for the whole test.
+   Use a fresh probe with zero images for **each** pull.
+
+   ```bash
+   probe() { kubectl -n actions-runners-docker exec "$POD" -c dind -- "$@"; }
+   client() { probe docker -H unix:///runner-docker/docker.sock "$@"; }
+   tx() { kubectl -n runner-cache exec deploy/runner-cache -c public-pulls -- cat /sys/class/net/eth0/statistics/tx_bytes; }
+   manifest() { probe wget -qO- "http://runner-cache.runner-cache.svc.cluster.local:5000/v2/library/alpine/manifests/$1"; }
+   kubectl -n runner-cache get pods -l app.kubernetes.io/name=runner-cache -o 'custom-columns=UID:.metadata.uid,READY:.status.containerStatuses[*].ready'
+   client info --format '{{.Images}}'
    ```
-2. Save `docker image inspect alpine:3.21 --format '{{index .RepoDigests 0}}'`
-   as `PIN`. Repeat the measurement on a fresh daemon with `docker pull "$PIN"`
-   and check the returned digest equals the pin.
+
+2. Measure `tx` over 20 idle seconds, then immediately before and after
+   `client pull alpine:3.21`. Record elapsed time and both counter deltas.
+   Outside the measurement window, get the pin and the expected compressed
+   layer bytes for this platform.
+
+   ```bash
+   PIN=$(client image inspect alpine:3.21 --format '{{index .RepoDigests 0}}')
+   arch=$(client version -f '{{.Server.Arch}}')
+   platform=$(manifest "${PIN#*@}" | jq -er --arg arch "$arch" '
+     .manifests[] | select(.platform.os=="linux" and .platform.architecture==$arch).digest')
+   manifest "$platform" | jq -e '[.layers[].size] | add | select(. > 0)'
+   ```
+
+   Keep `PIN` in this terminal. Replace the probe, update `POD`, verify zero
+   images and repeat both measurements for `client pull "$PIN"`. Check the
+   reported digest matches the pin. For each pull, subtract the idle TX rate
+   times pull duration from the TX delta. Expect at least the compressed
+   layer bytes, plus modest protocol overhead. Treat small deltas as
+   inconclusive even with a matching digest. Readiness checks and failed
+   mirror attempts generate traffic, and Docker can fall back to Hub.
+   Discard results if the pod changes, loses readiness or other pulls overlap.
 3. Repeat the [public and private GHCR checks](#first-pull-after-merge) below.
    Verify authenticated private pulls only at the origin in an authorized job.
 4. To test fallback, arrange a maintenance window. This briefly stops the
