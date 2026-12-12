@@ -31,11 +31,12 @@ spec:
               # Exposes /dev/net/tun as the extended resource devic.es/tun, so a pod that
               # needs a tunnel device asks for `resources.limits: devic.es/tun: 1` instead of
               # running privileged. Each pod holds one of the slots while it runs.
+              # Allow one existing consumer plus the Docker namespace's 22 pods.
               - --device
               - |
                 name: tun
                 groups:
-                  - count: 5
+                  - count: 23
                     paths:
                       - path: /dev/net/tun
             probes:

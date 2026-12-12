@@ -10,17 +10,17 @@ spec:
   inputs:
     - { id: 1, url: "${RUNNERS_REPO_1_URL}", maxRunners: 4 }
     - { id: 2, url: "${RUNNERS_REPO_2_URL}", maxRunners: 4 }
-    - { id: 3 }
-    - { id: 4 }
-    - { id: 5 }
+    - { id: 3, docker: true }
+    - { id: 4, docker: true }
+    - { id: 5, docker: true }
     # Slots 6 and 7 duplicate the first two URLs. Keep their original labels.
-    - { id: 8 }
-    - { id: 9 }
+    - { id: 8, docker: true }
+    - { id: 9, docker: true }
     - { id: 10 }
     - { id: 11 }
-    - { id: 12 }
-    - { id: 13 }
-    - { id: 14 }
+    - { id: 12, docker: true }
+    - { id: 13, docker: true }
+    - { id: 14, docker: true }
     - { id: 15 }
     - { id: 16 }
     - { id: 17 }
@@ -111,11 +111,11 @@ spec:
                     type: RuntimeDefault
                 resources:
                   requests:
-                    cpu: 50m
-                    memory: 64Mi
+                    cpu: 10m
+                    memory: 32Mi
                   limits:
-                    cpu: 500m
-                    memory: 256Mi
+                    cpu: 100m
+                    memory: 64Mi
         template:
           metadata:
             labels:
@@ -160,7 +160,7 @@ spec:
                   - {name: docker-socket, mountPath: /runner-docker}
                   - {name: work, mountPath: /home/runner/_work}
                 resources:
-                  requests: {cpu: "1", memory: << ternary "3Gi" "2Gi" $org >>, ephemeral-storage: 2Gi}
+                  requests: {cpu: 500m, memory: << ternary "3Gi" "1Gi" $org >>, ephemeral-storage: 2Gi}
                   limits: {cpu: "3", memory: << ternary "16Gi" "7Gi" $org >>, ephemeral-storage: 9Gi}
               - name: dind
                 image: << inputs.dockerImage >>
@@ -186,7 +186,7 @@ spec:
                   - {name: docker-socket, mountPath: /runner-docker}
                   - {name: work, mountPath: /home/runner/_work}
                 resources:
-                  requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 4Gi}
+                  requests: {cpu: 100m, memory: 1Gi, ephemeral-storage: 4Gi}
                   limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
             volumes:
               - name: docker-socket
@@ -212,8 +212,8 @@ spec:
                     drop: [ALL]
                 resources:
                   requests:
-                    cpu: "1"
-                    memory: 2Gi
+                    cpu: 500m
+                    memory: 1Gi
                     ephemeral-storage: 2Gi
                   limits:
                     cpu: "3"

@@ -362,14 +362,14 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
 
 
 @pytest.mark.parametrize("last, expected", [
-    ("{id: 12}", 0),                         # 1 existing Docker + 18 generated + 1
-    ("{id: 12, docker: true}", 1),
-    ("{id: 12, docker: true, disabled: true}", 0),
+    ("{id: 15}", 0),                         # 1 existing Docker + 22 paired + 2 plain
+    ("{id: 15, docker: true}", 1),
+    ("{id: 15, docker: true, disabled: true}", 0),
     ("{id: org, url: '${RUNNERS_BR_ORG_URL}'}", 0),  # Docker only
 ])
 def test_runner_listener_budget(tmp_path, last, expected):
-    slots = range(3, 13)
-    entries = [f"{{id: {n}, docker: true}}" for n in range(3, 12)] + [last]
+    slots = range(3, 16)
+    entries = [f"{{id: {n}, docker: true}}" for n in range(3, 14)] + ["{id: 14}", last]
     write(tmp_path, "kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml",
           f"spec:\n  inputs: [{', '.join(entries)}]\n")
     names = [f"RUNNERS_REPO_{n}_URL" for n in slots]
@@ -379,7 +379,7 @@ def test_runner_listener_budget(tmp_path, last, expected):
     result = run_check(tmp_path, "check-cluster-secret-keys.py")
     assert result.returncode == expected, result.stdout
     if expected:
-        assert "21 listeners" in result.stdout and "ResourceQuota" in result.stdout
+        assert "26 listeners" in result.stdout and "ResourceQuota" in result.stdout
 
 
 def test_secret_keys_unknown_fixture_variable(tmp_path):

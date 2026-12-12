@@ -9,6 +9,7 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | `k3s-runner` and `k3s-runner-2` (slots 1 and 2) | 4 each |
 | `k3s-runner-docker` (slot 2, independently managed) | 2 |
 | `k3s-runner-<id>` (slots 3–5 and 8–17) | 2 each by default |
+| `k3s-runner-<id>-docker` (slots 3, 4, 5, 8, 9, 12, 13, 14) | 2 each by default |
 | Organization slug in lowercase (Docker only) | 2 |
 
 Slots 6 and 7 are deliberately unused. Their URL keys duplicate slots 1 and 2
@@ -46,9 +47,8 @@ Only raise a maximum when host load is GREEN. Quotas can reduce concurrency belo
    - { id: 18 }
    ```
 
-   If two listener slots are free, request an additional Docker set with `- { id: 18, docker: true, maxRunners: 1 }`
-   instead. Read [Docker scale set](#docker-scale-set) first. The maximum applies separately
-   to each set. Zero drains new work. Each Docker set adds another listener.
+   For a new pair of plain and Docker sets, budget two listeners and follow
+   [Add Docker to a repository](#add-docker-to-a-repository).
 4. After reconciliation, [verify](#verify) the listener and run a small workflow with
    `runs-on: k3s-runner-18`. Docker jobs use `runs-on: k3s-runner-18-docker`.
    To retire a slot, move workflows off both labels, wait for jobs to finish, then remove
@@ -63,11 +63,28 @@ the operator prunes objects that disappear from its output.
 
 The [key list](../scripts/cluster-secrets.keys) reserves slots 3–20 for `valuesFrom`
 and [both CI fixtures](../.github/workflows/flux-local.yaml) have placeholders.
-CI caps the fleet at 20 listeners. The rollout uses 17, one for each of 15 repository
-sets, one for the separate Docker set and one for the organization. Each additional
-Docker option needs another listener. A set with `maxRunners: 0` still has a listener.
-To extend the range, update all three lists and check listener capacity first.
+To extend the range, update the key list and both fixtures.
+
+All 25 listener slots are in use. There are 15 plain sets, eight paired Docker sets,
+the separate slot 2 Docker set and the organization set. A set with `maxRunners: 0`
+still has a listener. Before adding a set, check the [ordinary namespace quota](#limits-and-isolation)
+and update the [CI listener budget](../scripts/check-cluster-secret-keys.py) and its
+[boundary test](../scripts/tests/test_ci_checks.py) together.
 See [cluster secret keys](cluster-secret-keys.md).
+
+## Add Docker to a repository
+
+For a trusted repository in slot 3 or above, budget one additional listener and
+check the [Docker quota and TUN capacity](#docker-scale-set). Edit the existing
+input in [resourceset.yaml](../kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml).
+For example, change `- { id: 10 }` to `- { id: 10, docker: true }`. Both sets reuse
+the same URL key. Keep plain jobs on `k3s-runner-10` and route jobs that need a
+daemon to `k3s-runner-10-docker` after [verification](#verify).
+
+`maxRunners` applies separately to both sets and defaults to two each. Setting
+it to zero drains new work on both labels. Leave slots 1 and 2 unchanged.
+The [separate Docker release](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
+uses slot 2's URL and keeps the label `k3s-runner-docker`.
 
 ## Ownership of slots 1 and 2
 
@@ -86,11 +103,14 @@ adopted them with unchanged UIDs before retiring the old owner.
 - No Docker socket and no Docker-in-Docker. Use the separate Docker label for trusted jobs that
   need a daemon. `sudo` and `apt-get` do not work either (no privilege escalation).
 - `runners-low` has a negative value and does not preempt: runners wait behind normal workloads and may be evicted first.
-- ResourceQuota covers 32 pods, CPU requests 8 / limits 16, memory requests 16Gi / limits 32Gi, ephemeral storage requests 20Gi /
-  limits 40Gi. A runner pod requests 1 CPU, 2Gi memory and 2Gi ephemeral storage, with limits 3 CPU, 7Gi and 9Gi. The
-  controller and **all** listeners count against this quota. With 20 listeners at 500m each and the controller
-  at 500m, 5.5 CPUs of limits remain. Only one 3-CPU ordinary runner fits then. Extra jobs wait for
-  capacity while ARC retries pod creation. Docker job pods have a separate quota.
+- ResourceQuota allows 64 pods. Requests can total 24 CPU, 48Gi memory and 80Gi ephemeral storage.
+  Limits can total 112 CPU, 160Gi memory and 320Gi ephemeral storage. Each ordinary runner requests
+  500m CPU, 1Gi memory and 2Gi ephemeral storage, with limits of 3 CPU, 7Gi and 9Gi respectively.
+  Up to 22 ordinary runners fit alongside the controller and 25 listeners. A 23rd would bring runner
+  memory limits alone to 161Gi. Extra jobs wait while ARC retries pod creation.
+- The controller requests 20m CPU and 128Mi memory, with limits of 200m and 512Mi. Each listener
+  requests 10m CPU and 32Mi memory, with limits of 100m and 64Mi. Docker listeners count against
+  this quota. Docker job pods have a separate quota.
 - Egress of runner pods (label `app.kubernetes.io/component: runner`) is denied except DNS and HTTPS to the names in
   `platform/app/network.yaml`: GitHub, GitHub's content, the Actions service host (a separate variable: Cilium's `*` does not cross dots, so the content rule does not cover it) and Actions blob storage, GHCR, npm, PyPI, Packagist, Docker Hub, Quay, Node, mise and Sigstore for artifact attestations.
   The names come from `RUNNERS_*` Flux variables in `cluster-secrets`. Cilium learns addresses from DNS, so this is a
@@ -102,12 +122,23 @@ adopted them with unchanged UIDs before retiring the old owner.
 
 ### Docker scale set
 
-The existing set and generated Docker sets share `actions-runners-docker`.
-The namespace allows four pods and caps CPU at 4 requested and 10 limited.
-Each Docker pod has a 5 CPU limit, so at most two run in total. Memory requests
-are capped at 8Gi and limits at 38Gi. The repository Docker pod retains its
-7Gi runner and 3Gi daemon limits. Only the organization runner gets 16Gi. A namespace-wide
-NetworkPolicy denies ingress and egress; the runner-specific Cilium policy allows DNS and the
+All ten Docker sets share `actions-runners-docker`. At two jobs per set, the
+18 repository pods and two organization pods fit the [22-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
+with 10% headroom rounded up. Each pair below gives requests / limits for the runner and daemon combined.
+
+| Scope | CPU | Memory | Ephemeral storage |
+| --- | --- | --- | --- |
+| Repository pod | 0.6 / 5 | 2Gi / 10Gi | 6Gi / 19Gi |
+| Organization pod | 0.6 / 5 | 4Gi / 19Gi | 6Gi / 19Gi |
+| All 20 jobs | 12 / 100 | 44Gi / 218Gi | 120Gi / 380Gi |
+| Namespace quota | 13.2 / 110 | 49Gi / 240Gi | 132Gi / 418Gi |
+
+Each daemon also needs one TUN slot. The [device plugin](../kubernetes/apps/kube-system/generic-device-plugin/app/helmrelease.yaml)
+advertises 23 shared slots, allowing 22 Docker pods alongside one other consumer.
+Check node availability before increasing concurrency. If node CPU exceeds 50%,
+review the quotas in a follow-up PR.
+
+A namespace-wide NetworkPolicy denies ingress and egress. The runner-specific Cilium policy allows DNS and the
 same HTTPS destinations as the ordinary runners. The Docker namespace also allows the registry CDN over HTTPS and the package archive and security
 repositories over HTTP and HTTPS, using the three additional `RUNNERS_*` variables below. HTTP is
 limited to those two hosts; APT verifies signed package indexes. Add variables to the policy, key

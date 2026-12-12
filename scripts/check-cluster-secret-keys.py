@@ -117,8 +117,8 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
         maximum = item.get("maxRunners", 2)
         if type(maximum) is not int or maximum < 0:
             errors.append(f"{where}: maxRunners must be a non-negative integer")
-    if listeners > 20:
-        errors.append(f"{RUNNER_SETS}: {listeners} listeners exceed the budget of 20 "
+    if listeners > 25:
+        errors.append(f"{RUNNER_SETS}: {listeners} listeners exceed the budget of 25 "
                       "under the actions-runners ResourceQuota")
     return errors
 
