@@ -114,7 +114,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/jellyseerr` | unset | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/lidarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/maintainerr` | nonroot 568 | yes | ALL | rw | RuntimeDefault; existing container restrictions retained. |
-| `downloads/plex-courses` | nonroot 568 | no | ALL | ro | media: NFS media mount |
+| `downloads/plex-courses` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/prowlarr` | nonroot 568 | no | ALL | ro | media: Arr stack, indexer state |
 | `downloads/qbittorrent` | nonroot 568 | no | ALL | ro | vpn: gluetun sidecar, NFS |
 | `downloads/radarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
