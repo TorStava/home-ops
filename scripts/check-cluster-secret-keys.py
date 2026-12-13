@@ -92,9 +92,9 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
     seen = set()
     listeners = 1  # The original repository Docker set remains hand-managed.
     fixed = {
-        1: {"url": "${RUNNERS_REPO_1_URL}", "maxRunners": 4},
-        2: {"url": "${RUNNERS_REPO_2_URL}", "maxRunners": 4},
-        "org": {"url": "${RUNNERS_BR_ORG_URL}"},
+        1: {"url": "${RUNNERS_REPO_1_URL}", "maxRunners": 1},
+        2: {"url": "${RUNNERS_REPO_2_URL}", "maxRunners": 1},
+        "org": {"url": "${RUNNERS_BR_ORG_URL}", "maxRunners": 1, "dockerMaxRunners": 1, "hostDisk": True},
     }
     dind_limits = {
         "dindCpuLimit": (r"[1-9][0-9]*", '"6"'),

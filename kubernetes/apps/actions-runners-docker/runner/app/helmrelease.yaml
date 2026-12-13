@@ -29,7 +29,9 @@ spec:
       namespace: actions-runners
       name: gha-runner-scale-set-controller
     minRunners: 0
-    maxRunners: 4
+    # One runner: this set writes its work dir and Docker data to the node's system disk (emptyDir), which etcd
+    # shares. Raise only after the checks in docs/actions-runners.md ("Raising caps").
+    maxRunners: 1
     listenerTemplate:
       spec:
         priorityClassName: runners-low
