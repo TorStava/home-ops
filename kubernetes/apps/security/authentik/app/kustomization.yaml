@@ -13,6 +13,7 @@ configMapGenerator:
     files:
       - access-groups.yaml=./resources/blueprints/access-groups.yaml
       - app-actual-budget.yaml=./resources/blueprints/apps/actual-budget.yaml
+      - app-audiobookshelf.yaml=./resources/blueprints/apps/audiobookshelf.yaml
       - app-fleet-status.yaml=./resources/blueprints/apps/fleet-status.yaml
       - app-forgejo.yaml=./resources/blueprints/apps/forgejo.yaml
       - app-freshrss.yaml=./resources/blueprints/apps/freshrss.yaml
@@ -21,6 +22,7 @@ configMapGenerator:
       - app-headlamp.yaml=./resources/blueprints/apps/headlamp.yaml
       - app-immich.yaml=./resources/blueprints/apps/immich.yaml
       - app-karakeep.yaml=./resources/blueprints/apps/karakeep.yaml
+      - app-kavita.yaml=./resources/blueprints/apps/kavita.yaml
       - app-komga.yaml=./resources/blueprints/apps/komga.yaml
       - app-linkwarden.yaml=./resources/blueprints/apps/linkwarden.yaml
       - app-node-red.yaml=./resources/blueprints/apps/node-red.yaml

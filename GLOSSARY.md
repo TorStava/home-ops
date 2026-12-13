@@ -4,6 +4,12 @@ The services running on this home k3s cluster and how people sign in to them.
 
 ## Sign-in and access
 
+**OpenID Connect (OIDC)**
+A login protocol in which an application verifies a signed identity token from its identity provider.
+
+**Forward-auth**
+A reverse proxy delegates access checks to an authentication service. The Authentik embedded outpost performs these checks for the routes that use it.
+
 **Access group**:
 An Authentik group whose only purpose is to open a set of applications to its members.
 _Avoid_: Role, permission group
