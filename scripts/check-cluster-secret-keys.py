@@ -101,7 +101,7 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
         "dindMemoryLimit": (r"[1-9][0-9]*Gi", "12Gi"),
     }
     docker_options = {"dockerMaxRunners", *dind_limits}
-    allowed = {"id", "docker", "maxRunners", "disabled"} | docker_options
+    allowed = {"id", "docker", "maxRunners", "disabled"} | docker_options | {"hostDisk"}
     for index, item in enumerate(inputs):
         where = f"{RUNNER_SETS}: inputs[{index}]"
         if not isinstance(item, dict) or type(item.get("id")) not in (int, str):
@@ -121,12 +121,12 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
             errors.append(f"{where}: use a unique numeric id reserved for valuesFrom in {KEYS}")
             continue
         seen.add(slot)
-        if any(type(item.get(flag, False)) is not bool for flag in ("docker", "disabled")):
+        if any(type(item.get(flag, False)) is not bool for flag in ("docker", "disabled", "hostDisk")):
             errors.append(f"{where}: docker and disabled must be booleans")
         elif not item.get("disabled"):
             listeners += 2 if item.get("docker") else 1
         if item.get("docker") is not True:
-            for key in sorted(docker_options.intersection(item)):
+            for key in sorted((docker_options | {"hostDisk"}).intersection(item)):
                 errors.append(f"{where}: {key} requires docker: true")
         for key, (pattern, example) in dind_limits.items():
             if key in item and (not isinstance(item[key], str) or not re.fullmatch(pattern, item[key])):
