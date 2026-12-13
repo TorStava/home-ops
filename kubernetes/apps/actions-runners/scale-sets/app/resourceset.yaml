@@ -8,25 +8,28 @@ spec:
   # Existing releases stay in their original namespace with inline URLs.
   # New repositories need just a slot. The org input creates only a Docker set.
   inputs:
-    - { id: 1, url: "${RUNNERS_REPO_1_URL}", maxRunners: 4 }
-    - { id: 2, url: "${RUNNERS_REPO_2_URL}", maxRunners: 4 }
-    - { id: 3, docker: true, maxRunners: 4 }
-    - { id: 4, docker: true, maxRunners: 4 }
+    # Caps: etcd shares the system disk, so every Docker set writes its
+    # work dir and Docker data root to the builders disk (hostDisk), and every set stays at one runner
+    # until a loaded test shows the disk latency p99 holds (see docs/actions-runners.md, "Raising caps").
+    - { id: 1, url: "${RUNNERS_REPO_1_URL}", maxRunners: 1 }
+    - { id: 2, url: "${RUNNERS_REPO_2_URL}", maxRunners: 1 }
+    - { id: 3, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: 4, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
     # hostDisk puts the job work dir and the Docker data root on the builders disk instead of
     # the system disk (home-ops#1703).
-    - { id: 5, docker: true, maxRunners: 4, dockerMaxRunners: 6, dindCpuLimit: "6", dindMemoryLimit: 12Gi, hostDisk: true }
+    - { id: 5, docker: true, maxRunners: 1, dockerMaxRunners: 1, dindCpuLimit: "6", dindMemoryLimit: 12Gi, hostDisk: true }
     # Slots 6 and 7 duplicate the first two URLs. Keep their original labels.
-    - { id: 8, docker: true, maxRunners: 4 }
-    - { id: 9, docker: true, maxRunners: 4 }
-    - { id: 10, maxRunners: 4 }
-    - { id: 11, maxRunners: 4 }
-    - { id: 12, docker: true, maxRunners: 4 }
-    - { id: 13, docker: true, maxRunners: 4 }
-    - { id: 14, docker: true, maxRunners: 4 }
-    - { id: 15, maxRunners: 4 }
-    - { id: 16, maxRunners: 4 }
-    - { id: 17, maxRunners: 4 }
-    - { id: org, url: "${RUNNERS_BR_ORG_URL}" }
+    - { id: 8, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: 9, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: 10, maxRunners: 1 }
+    - { id: 11, maxRunners: 1 }
+    - { id: 12, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: 13, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: 14, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: 15, maxRunners: 1 }
+    - { id: 16, maxRunners: 1 }
+    - { id: 17, maxRunners: 1 }
+    - { id: org, url: "${RUNNERS_BR_ORG_URL}", maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
   resourcesTemplate: |
     <<- if not (get inputs "disabled") >>
     <<- $id := inputs.id | toString >>

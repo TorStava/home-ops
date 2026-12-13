@@ -353,11 +353,12 @@ def test_reserved_runner_url_cannot_also_be_listed_as_live(tmp_path):
     ("[{id: 3, disabled: true}]", 0),
     ("[{id: 3}, {id: 3}]", 1),
     ("[{id: 2}]", 1),  # migration requires its original URL and maximum
-    ("[{id: 1, url: '${RUNNERS_REPO_1_URL}', maxRunners: 4}]", 0),
-    ("[{id: 2, url: '${RUNNERS_REPO_1_URL}', maxRunners: 4}]", 1),
-    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}'}]", 0),
-    ("[{id: org, url: '${RUNNERS_REPO_1_URL}'}]", 1),
-    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 3}]", 1),
+    ("[{id: 1, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1}]", 0),
+    ("[{id: 2, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1}]", 1),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}]", 0),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}'}]", 1),
+    ("[{id: org, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}]", 1),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 3, dockerMaxRunners: 1, hostDisk: true}]", 1),
     ("[{id: 3, url: '${RUNNERS_BR_ORG_URL}'}]", 1),
     ("[{id: 4}]", 1),  # no reserved key
     ("[{id: 3, docker: 'false'}]", 1),
@@ -379,7 +380,7 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
     ("{id: 15}", 0),                         # 1 existing Docker + 22 paired + 2 plain
     ("{id: 15, docker: true}", 1),
     ("{id: 15, docker: true, disabled: true}", 0),
-    ("{id: org, url: '${RUNNERS_BR_ORG_URL}'}", 0),  # Docker only
+    ("{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}", 0),  # Docker only
 ])
 def test_runner_listener_budget(tmp_path, last, expected):
     slots = range(3, 16)

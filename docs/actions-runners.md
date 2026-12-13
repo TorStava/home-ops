@@ -6,23 +6,30 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 
 | Workflow `runs-on` | Maximum runners per set |
 | --- | --- |
-| `k3s-runner` and `k3s-runner-2` (slots 1 and 2) | 4 each |
-| `k3s-runner-docker` (slot 2, independently managed) | 4 |
-| `k3s-runner-<id>` (slots 3–5 and 8–17) | 4 each |
-| `k3s-runner-<id>-docker` (slots 3, 4, 8, 9, 12, 13, 14) | 4 each |
-| `k3s-runner-5-docker` | 6 |
-| Organization slug in lowercase (Docker only) | 2 |
+| `k3s-runner` and `k3s-runner-2` (slots 1 and 2) | 1 each |
+| `k3s-runner-docker` (slot 2, independently managed) | 1 |
+| `k3s-runner-<id>` (slots 3–5 and 8–17) | 1 each |
+| `k3s-runner-<id>-docker` (slots 3, 4, 5, 8, 9, 12, 13, 14) | 1 each |
+| Organization slug in lowercase (Docker only) | 1 |
 
-New inputs default to two runners per set. The current repository sets allow
-four to clear CI backlogs while the node has spare CPU and memory. Slot 5
-allows two additional Docker jobs without raising its plain maximum.
+Every cap is 1 on purpose. etcd shares the system disk with other node data, so Docker sets write their
+job work directory and Docker data root to the [builders disk](#builders-disk-hostdisk) (`hostDisk: true`
+on every Docker input, including the organization input), and no set runs more than one job until a loaded
+test shows the disk latency holds. New inputs still default to two runners per set; set `maxRunners` explicitly.
+
+The standalone `k3s-runner-docker` release is a Docker set that does not use `hostDisk`: its work directory and
+Docker data are `emptyDir` volumes on the node's system disk. Its cap of 1 limits that load. Moving it to the
+builders disk needs its own change.
+
+### Raising caps
+
+Raise one cap at a time, in Git. Run a loaded test with the new cap first: the disk write latency p99 must stay
+under 100 ms for 15 minutes while the jobs run, and none of the `BuildersDisk*` alerts may fire. Also check
+host load, free space and [node capacity](#limits-and-isolation). Jobs queue below the cap until then.
 
 Slots 6 and 7 are deliberately unused. Their URL keys duplicate slots 1 and 2
 respectively. Keep both marked entries and CI placeholders, and use the original
 workflow labels for those repositories.
-
-Only raise a maximum when host load is GREEN. Check free disk space and
-[node capacity](#limits-and-isolation) as well. Jobs can queue below these maxima.
 
 ## Layout
 
@@ -36,7 +43,7 @@ Only raise a maximum when host load is GREEN. Check free disk space and
 ## Builders disk (hostDisk)
 
 A Docker slot with `hostDisk: true` in the ResourceSet keeps its job work directory and its Docker data root on the
-builders disk instead of the system disk, which etcd shares (#1703). Slot 5 is the pilot. Each pod uses
+builders disk instead of the system disk, which etcd shares (#1703). Every Docker set and the organization set use it, except the standalone slot 2 release. Each pod uses
 `/var/mnt/builders/runners/<pod>/work` and `.../docker`, on a `hostPath` volume.
 
 Setup, once per cluster: create `/var/mnt/builders/runners` with mode `0777`. A throwaway root pod that mounts
@@ -146,12 +153,12 @@ See [cluster secret keys](cluster-secret-keys.md).
 For a trusted repository in slot 3 or above, budget one additional listener and
 check the [Docker quota and TUN capacity](#docker-scale-set). Edit the existing
 input in [resourceset.yaml](../kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml).
-For example, add `docker: true` to slot 10 and keep `maxRunners: 4`. Both sets reuse
+For example, add `docker: true` and `hostDisk: true` to slot 10 and keep `maxRunners: 1`. Both sets reuse
 the same URL key. Keep plain jobs on `k3s-runner-10` and route jobs that need a
 daemon to `k3s-runner-10-docker` after [verification](#verify).
 
 `maxRunners` applies independently to each label. Use `dockerMaxRunners` only
-when the Docker label needs a different cap, as in slot 5. To drain both
+when the Docker label needs a different cap (the repository inputs set it to 1 explicitly). To drain both
 labels, set `maxRunners: 0` and remove any Docker override. Leave slots 1 and 2 unchanged.
 The [separate Docker release](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
 uses slot 2's URL and keeps the label `k3s-runner-docker`.
@@ -182,7 +189,7 @@ adopted them with unchanged UIDs before retiring the old owner.
   requests 10m CPU and 32Mi memory, with limits of 100m and 64Mi. Docker listeners count against
   this quota. The LimitRange adds a 256Mi ephemeral request and 1Gi limit to each listener
   and the controller. Docker job pods have a separate quota.
-- At all maxima, plain jobs request 120Gi of ephemeral storage, Docker jobs 240Gi
+- At the earlier caps of 4 and 6 (now an upper bound), plain jobs request 120Gi of ephemeral storage, Docker jobs 240Gi
   and the controller and listeners 6.5Gi. Compare the 366.5Gi total plus other
   workloads' requests with node allocatable storage. Check actual free space
   separately. A burst of image pulls and builds can trigger disk pressure even
@@ -197,6 +204,9 @@ adopted them with unchanged UIDs before retiring the old owner.
   and never use `pull_request_target` with a checkout of PR code.
 
 ### Docker scale set
+
+> The quota and the job counts in this section were sized for the earlier caps of 4 and 6 runners per set.
+> With every cap at 1 they are an upper bound, not the current load.
 
 All ten Docker sets share `actions-runners-docker`. The 38 repository pods
 and two organization pods fit the [44-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
