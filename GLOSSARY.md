@@ -43,6 +43,9 @@ The set of limits that keep the shared BackupRidge test zone reachable only thro
 **etcd snapshot**:
 A point-in-time backup of Kubernetes API state. The Talos backup job encrypts it before uploading it to object storage. Persistent volume and database contents use their own backups.
 
+**etcd defragmentation**:
+Maintenance that returns unused space in the etcd database file to the filesystem. The weekly Talos job can briefly block reads and writes on the single member. See [Talos etcd defragmentation](docs/runbooks/defrag-etcd.md).
+
 ## Monitoring
 
 **Gateway certificate probe**:
