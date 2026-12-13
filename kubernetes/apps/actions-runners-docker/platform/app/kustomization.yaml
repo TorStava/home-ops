@@ -3,5 +3,6 @@ kind: Kustomization
 resources:
   - ./quota.yaml
   - ./network.yaml
+  - ./runners-disk-cleanup.yaml
   - ./externalsecret.yaml
   - ../../../tools/platform/app/externalsecret-ghcr-pull.yaml
