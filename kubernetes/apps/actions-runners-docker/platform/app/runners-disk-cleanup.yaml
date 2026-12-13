@@ -27,7 +27,14 @@ spec:
               args:
                 - |
                   set -eu
-                  find /runners -mindepth 1 -maxdepth 1 -mmin +420 -print -exec rm -rf {} +
+                  # Remove a pod directory only when nothing under it changed for 7 hours.
+                  for d in /runners/*; do
+                    [ -d "$d" ] || continue
+                    if [ -z "$(find "$d" -mmin -420 -print -quit)" ]; then
+                      echo "removing $d"
+                      rm -rf "$d"
+                    fi
+                  done
               securityContext:
                 runAsUser: 0
                 allowPrivilegeEscalation: false
@@ -41,4 +48,4 @@ spec:
                 limits: {cpu: 200m, memory: 128Mi, ephemeral-storage: 128Mi}
           volumes:
             - name: runners
-              hostPath: {path: /var/mnt/builders/runners, type: DirectoryOrCreate}
+              hostPath: {path: /var/mnt/builders/runners, type: Directory}

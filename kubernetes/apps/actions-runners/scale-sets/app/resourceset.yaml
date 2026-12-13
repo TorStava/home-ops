@@ -155,7 +155,7 @@ spec:
     <<- $volumes := list >>
     <<- range $volume := $pod.volumes >>
     <<- if eq $volume.name "work" >>
-    <<- $volumes = append $volumes (dict "name" "work" "hostPath" (dict "path" "/var/mnt/builders/runners" "type" "DirectoryOrCreate")) >>
+    <<- $volumes = append $volumes (dict "name" "work" "hostPath" (dict "path" "/var/mnt/builders/runners" "type" "Directory")) >>
     <<- else >>
     <<- $volumes = append $volumes $volume >>
     <<- end >>

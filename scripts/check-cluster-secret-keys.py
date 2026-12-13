@@ -122,7 +122,7 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
             continue
         seen.add(slot)
         if any(type(item.get(flag, False)) is not bool for flag in ("docker", "disabled", "hostDisk")):
-            errors.append(f"{where}: docker and disabled must be booleans")
+            errors.append(f"{where}: docker, disabled and hostDisk must be booleans")
         elif not item.get("disabled"):
             listeners += 2 if item.get("docker") else 1
         if item.get("docker") is not True:
