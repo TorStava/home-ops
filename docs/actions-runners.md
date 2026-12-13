@@ -14,12 +14,13 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 
 Every cap is 1 on purpose. etcd shares the system disk with other node data, so Docker sets write their
 job work directory and Docker data root to the [builders disk](#builders-disk-hostdisk) (`hostDisk: true`
-on every Docker input, including the organization input), and no set runs more than one job until a loaded
+on every Docker input, including the organization input, and on the standalone `k3s-runner-docker` release), and no set runs more than one job until a loaded
 test shows the disk latency holds. New inputs still default to two runners per set; set `maxRunners` explicitly.
 
-The standalone `k3s-runner-docker` release is a Docker set that does not use `hostDisk`: its work directory and
-Docker data are `emptyDir` volumes on the node's system disk. Its cap of 1 limits that load. Moving it to the
-builders disk needs its own change.
+The standalone `k3s-runner-docker` release is a plain HelmRelease, not a ResourceSet input. It carries the same
+`hostDisk` pod spec by hand (`prepare-disk` and `disk-heartbeat` containers, `hostPath` work volume); keep it in
+step with the template in the ResourceSet. Folding it into the ResourceSet as a `docker: true, hostDisk: true`
+input would need the `k3s-runner-docker` label preserved, so it stays a separate release for now.
 
 ### Raising caps
 
@@ -43,7 +44,7 @@ workflow labels for those repositories.
 ## Builders disk (hostDisk)
 
 A Docker slot with `hostDisk: true` in the ResourceSet keeps its job work directory and its Docker data root on the
-builders disk instead of the system disk, which etcd shares (#1703). Every Docker set and the organization set use it, except the standalone slot 2 release. Each pod uses
+builders disk instead of the system disk, which etcd shares (#1703). Every Docker set, the organization set and the standalone slot 2 release use it. Each pod uses
 `/var/mnt/builders/runners/<pod>/work` and `.../docker`, on a `hostPath` volume.
 
 Setup, once per cluster: create `/var/mnt/builders/runners` with mode `0777`. A throwaway root pod that mounts

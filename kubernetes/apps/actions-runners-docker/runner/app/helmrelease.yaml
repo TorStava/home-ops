@@ -29,8 +29,9 @@ spec:
       namespace: actions-runners
       name: gha-runner-scale-set-controller
     minRunners: 0
-    # One runner: this set writes its work dir and Docker data to the node's system disk (emptyDir), which etcd
-    # shares. Raise only after the checks in docs/actions-runners.md ("Raising caps").
+    # One runner: raise only after the checks in docs/actions-runners.md ("Raising caps"). The work dir and
+    # Docker data root sit on the builders disk (hostDisk), as in the ResourceSet Docker sets, because etcd shares
+    # the system disk.
     maxRunners: 1
     listenerTemplate:
       spec:
@@ -89,6 +90,30 @@ spec:
             resources:
               requests: {cpu: 100m, memory: 128Mi, ephemeral-storage: 512Mi}
               limits: {cpu: "1", memory: 512Mi, ephemeral-storage: 1Gi}
+          # The kubelet creates subPath dirs as host root, which the runner (1001) and rootless dockerd (1000) cannot
+          # write or chmod. This creates and chowns them from inside the user namespace first.
+          - name: prepare-disk
+            image: &dindImage ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:dind-df-e9eb713e0bc1fdd2ae5f52078e7db23a167fc8c6bce7da3460fecd946727d8d5
+            command:
+              - sh
+              - -c
+              - mkdir -p /disk/$POD_NAME/work /disk/$POD_NAME/docker && chown 1001:1001 /disk/$POD_NAME/work && chown 1000:1000 /disk/$POD_NAME/docker && chmod 0711 /disk/$POD_NAME
+            env: &podName
+              - name: POD_NAME
+                valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            securityContext:
+              runAsUser: 0
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: [ALL]
+                add: [CHOWN, FOWNER]
+              seccompProfile:
+                type: RuntimeDefault
+            volumeMounts:
+              - {name: work, mountPath: /disk}
+            resources:
+              requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
+              limits: {cpu: 100m, memory: 64Mi, ephemeral-storage: 64Mi}
         containers:
           - name: runner
             image: *runnerImage
@@ -104,16 +129,18 @@ spec:
             env:
               - name: DOCKER_HOST
                 value: unix:///runner-docker/docker.sock
+              - name: POD_NAME
+                valueFrom: {fieldRef: {fieldPath: metadata.name}}
             securityContext: *runnerSecurity
-            volumeMounts: &jobMounts
+            volumeMounts:
               - {name: docker-socket, mountPath: /runner-docker}
-              - {name: work, mountPath: /home/runner/_work}
+              - {name: work, mountPath: /home/runner/_work, subPathExpr: $(POD_NAME)/work}
               - {name: externals, mountPath: /home/runner/externals, readOnly: true}
             resources:
               requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 2Gi}
               limits: {cpu: "3", memory: 7Gi, ephemeral-storage: 9Gi}
           - name: dind
-            image: ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:dind-df-e9eb713e0bc1fdd2ae5f52078e7db23a167fc8c6bce7da3460fecd946727d8d5
+            image: *dindImage
             command: ["sh", "-c"]
             args:
               - |
@@ -151,6 +178,8 @@ spec:
               - {name: DOCKERD_ROOTLESS_ROOTLESSKIT_MTU, value: "65520"}
               # The image hardcodes builtin before FLAGS and ignores PORT_DRIVER.
               - {name: DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS, value: "--port-driver=implicit"}
+              - name: POD_NAME
+                valueFrom: {fieldRef: {fieldPath: metadata.name}}
             securityContext:
               runAsUser: 0
               procMount: Unmasked
@@ -158,14 +187,37 @@ spec:
                 type: Unconfined
               appArmorProfile:
                 type: Unconfined
-            volumeMounts: *jobMounts
+            volumeMounts:
+              - {name: docker-socket, mountPath: /runner-docker}
+              - {name: work, mountPath: /home/runner/_work, subPathExpr: $(POD_NAME)/work}
+              - {name: externals, mountPath: /home/runner/externals, readOnly: true}
+              - {name: work, mountPath: /home/rootless/.local/share/docker, subPathExpr: $(POD_NAME)/docker}
             resources:
               requests: {cpu: 100m, memory: 1Gi, ephemeral-storage: 4Gi}
               limits: {cpu: "2", memory: 6Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
+          # Heartbeat: the cleanup CronJob keeps a pod dir while its .alive file is fresh.
+          - name: disk-heartbeat
+            image: *dindImage
+            command: ["sh", "-c", "while :; do touch /disk/$POD_NAME/.alive; sleep 60; done"]
+            env: *podName
+            securityContext:
+              runAsUser: 0
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: [ALL]
+              seccompProfile:
+                type: RuntimeDefault
+            volumeMounts:
+              - {name: work, mountPath: /disk}
+            resources:
+              requests: {cpu: 5m, memory: 8Mi, ephemeral-storage: 16Mi}
+              limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
         volumes:
           - name: docker-socket
             emptyDir: {}
           - name: work
-            emptyDir: {}
+            hostPath:
+              path: /var/mnt/builders/runners
+              type: Directory
           - name: externals
             emptyDir: {}
