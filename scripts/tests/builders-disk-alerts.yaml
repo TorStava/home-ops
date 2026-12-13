@@ -1,0 +1,49 @@
+# promtool fixtures for builders-disk-prometheusrule.yaml; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # Builders mount: 100 bytes size, 25 avail (75% used); inodes 100, 5 free (95% used).
+      - series: 'node_filesystem_size_bytes{job="node-exporter",mountpoint="/var/mnt/builders"}'
+        values: '100x40'
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var/mnt/builders"}'
+        values: '25x40'
+      - series: 'node_filesystem_files{job="node-exporter",mountpoint="/var/mnt/builders"}'
+        values: '100x40'
+      - series: 'node_filesystem_files_free{job="node-exporter",mountpoint="/var/mnt/builders"}'
+        values: '5x40'
+      # Another filesystem, nearly full: never matches.
+      - series: 'node_filesystem_size_bytes{job="node-exporter",mountpoint="/var"}'
+        values: '100x40'
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BuildersDiskSpaceHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: BuildersDiskSpaceHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, job: node-exporter, mountpoint: /var/mnt/builders}
+            exp_annotations:
+              summary: The builders disk is over 70% full of space
+              description: >-
+                The builders disk has had over 70% of its space in use for 15 minutes.
+                Check that the runners-disk-cleanup CronJob in actions-runners-docker is running and
+                succeeding, and look for stale pod directories under runners/ on the disk. See
+                docs/actions-runners.md, "Builders disk (hostDisk)".
+      - eval_time: 20m
+        alertname: BuildersDiskSpaceCritical
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: BuildersDiskInodesCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, job: node-exporter, mountpoint: /var/mnt/builders}
+            exp_annotations:
+              summary: The builders disk is over 90% full of inodes
+              description: >-
+                The builders disk has had over 90% of its inodes in use for 15 minutes.
+                Check that the runners-disk-cleanup CronJob in actions-runners-docker is running and
+                succeeding, and look for stale pod directories under runners/ on the disk. See
+                docs/actions-runners.md, "Builders disk (hostDisk)".

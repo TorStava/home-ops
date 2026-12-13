@@ -53,7 +53,14 @@ The CronJob `runners-disk-cleanup` in `actions-runners-docker` runs every 30 min
 its `.alive` file (or the directory, if there is none) has not changed for 30 minutes.
 
 Writes here are not bounded by the pods' ephemeral-storage limits or counted in the namespace quota. Watch free
-space and inodes of the builders volume. An alert is tracked in #1711.
+space and inodes of the builders volume. The alerts `BuildersDiskSpaceHigh` and `BuildersDiskInodesHigh` (warning, over
+70% for 15 minutes) and `BuildersDiskSpaceCritical` and `BuildersDiskInodesCritical` (critical, over 90%) come from the
+standalone node-exporter metrics of the `/var/mnt/builders` mount.
+
+When one fires: check that the `runners-disk-cleanup` CronJob runs and its last Job succeeded, then list
+`runners/` on the disk for pod directories of pods that no longer exist (a stale `.alive` file keeps a directory for 30
+minutes; an older one is left over). Remove those, or run the job by hand. Many inodes with little space means a
+build left a large tree of small files (for example `node_modules`) in a live pod.
 
 To roll back, remove the flag: the next pods use `emptyDir` again and the cleanup job removes what is left.
 
