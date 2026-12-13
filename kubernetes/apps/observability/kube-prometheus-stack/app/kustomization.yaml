@@ -11,3 +11,4 @@ resources:
   - ./ocirepository.yaml
   - ./cnpg-prometheusrule.yaml
   - ./volsync-prometheusrule.yaml
+  - ./builders-disk-prometheusrule.yaml

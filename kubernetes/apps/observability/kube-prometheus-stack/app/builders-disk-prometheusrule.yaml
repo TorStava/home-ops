@@ -1,0 +1,67 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: builders-disk-rules
+spec:
+  groups:
+    - name: builders-disk.rules
+      rules:
+        # Metrics come from the standalone node-exporter. The mountpoint selector keeps other
+        # filesystems from matching. avail (not free) counts what a non-root writer can use.
+        - alert: BuildersDiskSpaceHigh
+          expr: |
+            (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var/mnt/builders"} / node_filesystem_size_bytes{job="node-exporter",mountpoint="/var/mnt/builders"}) * 100 > 70
+          for: 15m
+          annotations:
+            summary: The builders disk is over 70% full of space
+            description: >-
+              The builders disk has had over 70% of its space in use for 15 minutes.
+              Check that the runners-disk-cleanup CronJob in actions-runners-docker is running and
+              succeeding, and look for stale pod directories under runners/ on the disk. See
+              docs/actions-runners.md, "Builders disk (hostDisk)".
+          labels:
+            severity: warning
+
+        - alert: BuildersDiskSpaceCritical
+          expr: |
+            (1 - node_filesystem_avail_bytes{job="node-exporter",mountpoint="/var/mnt/builders"} / node_filesystem_size_bytes{job="node-exporter",mountpoint="/var/mnt/builders"}) * 100 > 90
+          for: 15m
+          annotations:
+            summary: The builders disk is over 90% full of space
+            description: >-
+              The builders disk has had over 90% of its space in use for 15 minutes.
+              Check that the runners-disk-cleanup CronJob in actions-runners-docker is running and
+              succeeding, and look for stale pod directories under runners/ on the disk. See
+              docs/actions-runners.md, "Builders disk (hostDisk)".
+          labels:
+            severity: critical
+
+        - alert: BuildersDiskInodesHigh
+          expr: |
+            (1 - node_filesystem_files_free{job="node-exporter",mountpoint="/var/mnt/builders"} / node_filesystem_files{job="node-exporter",mountpoint="/var/mnt/builders"}) * 100 > 70
+          for: 15m
+          annotations:
+            summary: The builders disk is over 70% full of inodes
+            description: >-
+              The builders disk has had over 70% of its inodes in use for 15 minutes.
+              Check that the runners-disk-cleanup CronJob in actions-runners-docker is running and
+              succeeding, and look for stale pod directories under runners/ on the disk. See
+              docs/actions-runners.md, "Builders disk (hostDisk)".
+          labels:
+            severity: warning
+
+        - alert: BuildersDiskInodesCritical
+          expr: |
+            (1 - node_filesystem_files_free{job="node-exporter",mountpoint="/var/mnt/builders"} / node_filesystem_files{job="node-exporter",mountpoint="/var/mnt/builders"}) * 100 > 90
+          for: 15m
+          annotations:
+            summary: The builders disk is over 90% full of inodes
+            description: >-
+              The builders disk has had over 90% of its inodes in use for 15 minutes.
+              Check that the runners-disk-cleanup CronJob in actions-runners-docker is running and
+              succeeding, and look for stale pod directories under runners/ on the disk. See
+              docs/actions-runners.md, "Builders disk (hostDisk)".
+          labels:
+            severity: critical
