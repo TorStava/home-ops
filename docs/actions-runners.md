@@ -32,7 +32,7 @@ A Docker slot with `hostDisk: true` in the ResourceSet keeps its job work direct
 on the builders disk (`/var/mnt/builders/runners/<pod>/{work,docker}`, a `hostPath` volume) instead of the system disk, which
 etcd shares. An init container (`prepare-disk`) creates the two directories and gives them to the runner (1001) and
 rootless dockerd (1000); the kubelet would create them owned by host root, which neither user can write or chmod. The CronJob `runners-disk-cleanup` in `actions-runners-docker` removes pod directories where nothing changed for
-7 hours. Slot 5 is the pilot (#1703). To roll back, remove the flag: the
+24 hours (there is no live-pod check, so a job that writes nothing for a day while running would lose its directories). Slot 5 is the pilot (#1703). To roll back, remove the flag: the
 next pods use `emptyDir` again and the cleanup job removes what is left.
 
 Only raise a maximum when host load is GREEN. Check free disk space and

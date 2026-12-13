@@ -1,6 +1,7 @@
 ---
 # Removes per-pod directories that Docker runner pods leave on the builders disk (home-ops#1703).
-# A job cannot run longer than 6 h, so anything untouched for 7 h belongs to a pod that is gone.
+# No live-pod check: a directory goes only when nothing under it changed for 24 h. A job that writes nothing
+# for 24 h while running (timeout-minutes can be set higher) would lose its directories, which is accepted.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -27,10 +28,10 @@ spec:
               args:
                 - |
                   set -eu
-                  # Remove a pod directory only when nothing under it changed for 7 hours.
+                  # Remove a pod directory only when nothing under it changed for 24 hours.
                   for d in /runners/*; do
                     [ -d "$d" ] || continue
-                    if [ -z "$(find "$d" -mmin -420 -print -quit)" ]; then
+                    if [ -z "$(find "$d" -mmin -1440 -print -quit)" ]; then
                       echo "removing $d"
                       rm -rf "$d"
                     fi
