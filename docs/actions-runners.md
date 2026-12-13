@@ -53,7 +53,7 @@ The CronJob `runners-disk-cleanup` in `actions-runners-docker` runs every 30 min
 its `.alive` file (or the directory, if there is none) has not changed for 30 minutes.
 
 Writes here are not bounded by the pods' ephemeral-storage limits or counted in the namespace quota. Watch free
-space and inodes of the builders volume.
+space and inodes of the builders volume. An alert is tracked in #1711.
 
 To roll back, remove the flag: the next pods use `emptyDir` again and the cleanup job removes what is left.
 
