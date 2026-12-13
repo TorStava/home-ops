@@ -8,7 +8,7 @@ spec:
   # Existing releases stay in their original namespace with inline URLs.
   # New repositories need just a slot. The org input creates only a Docker set.
   inputs:
-    # Caps: etcd shares the system disk (sdb) with the builders disk path, so every Docker set writes its
+    # Caps: etcd shares the system disk, so every Docker set writes its
     # work dir and Docker data root to the builders disk (hostDisk), and every set stays at one runner
     # until a loaded test shows the disk latency p99 holds (see docs/actions-runners.md, "Raising caps").
     - { id: 1, url: "${RUNNERS_REPO_1_URL}", maxRunners: 1 }

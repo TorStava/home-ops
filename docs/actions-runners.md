@@ -31,7 +31,6 @@ Slots 6 and 7 are deliberately unused. Their URL keys duplicate slots 1 and 2
 respectively. Keep both marked entries and CI placeholders, and use the original
 workflow labels for those repositories.
 
-
 ## Layout
 
 | Folder | Holds |
@@ -154,12 +153,12 @@ See [cluster secret keys](cluster-secret-keys.md).
 For a trusted repository in slot 3 or above, budget one additional listener and
 check the [Docker quota and TUN capacity](#docker-scale-set). Edit the existing
 input in [resourceset.yaml](../kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml).
-For example, add `docker: true`, `hostDisk: true` and `dockerMaxRunners: 1` to slot 10 and keep `maxRunners: 1`. Both sets reuse
+For example, add `docker: true` and `hostDisk: true` to slot 10 and keep `maxRunners: 1`. Both sets reuse
 the same URL key. Keep plain jobs on `k3s-runner-10` and route jobs that need a
 daemon to `k3s-runner-10-docker` after [verification](#verify).
 
 `maxRunners` applies independently to each label. Use `dockerMaxRunners` only
-when the Docker label needs a different cap. To drain both
+when the Docker label needs a different cap (the repository inputs set it to 1 explicitly). To drain both
 labels, set `maxRunners: 0` and remove any Docker override. Leave slots 1 and 2 unchanged.
 The [separate Docker release](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
 uses slot 2's URL and keeps the label `k3s-runner-docker`.
@@ -190,7 +189,7 @@ adopted them with unchanged UIDs before retiring the old owner.
   requests 10m CPU and 32Mi memory, with limits of 100m and 64Mi. Docker listeners count against
   this quota. The LimitRange adds a 256Mi ephemeral request and 1Gi limit to each listener
   and the controller. Docker job pods have a separate quota.
-- At all maxima, plain jobs request 120Gi of ephemeral storage, Docker jobs 240Gi
+- At the earlier caps of 4 and 6 (now an upper bound), plain jobs request 120Gi of ephemeral storage, Docker jobs 240Gi
   and the controller and listeners 6.5Gi. Compare the 366.5Gi total plus other
   workloads' requests with node allocatable storage. Check actual free space
   separately. A burst of image pulls and builds can trigger disk pressure even
@@ -205,6 +204,9 @@ adopted them with unchanged UIDs before retiring the old owner.
   and never use `pull_request_target` with a checkout of PR code.
 
 ### Docker scale set
+
+> The quota and the job counts in this section were sized for the earlier caps of 4 and 6 runners per set.
+> With every cap at 1 they are an upper bound, not the current load.
 
 All ten Docker sets share `actions-runners-docker`. The 38 repository pods
 and two organization pods fit the [44-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
