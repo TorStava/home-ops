@@ -159,6 +159,9 @@ spec:
     <<- $_ := set $container "volumeMounts" $mounts >>
     <<- $_ := set $container "env" (append ($container.env | default list) (dict "name" "POD_NAME" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.name")))) >>
     <<- end >>
+    <<- /* Heartbeat: the cleanup CronJob keeps a pod dir while its .alive file is fresh. */ ->>
+    <<- $beat := dict "name" "disk-heartbeat" "image" $dindImage "command" (list "sh" "-c" "while :; do touch /disk/$POD_NAME/.alive; sleep 60; done") "env" (list (dict "name" "POD_NAME" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.name")))) "securityContext" (dict "runAsUser" 0 "allowPrivilegeEscalation" false "capabilities" (dict "drop" (list "ALL")) "seccompProfile" (dict "type" "RuntimeDefault")) "volumeMounts" (list (dict "name" "work" "mountPath" "/disk")) "resources" (dict "requests" (dict "cpu" "5m" "memory" "8Mi" "ephemeral-storage" "16Mi") "limits" (dict "cpu" "50m" "memory" "32Mi" "ephemeral-storage" "64Mi")) >>
+    <<- $_ := set $pod "containers" (append $pod.containers $beat) >>
     <<- $volumes := list >>
     <<- range $volume := $pod.volumes >>
     <<- if eq $volume.name "work" >>
