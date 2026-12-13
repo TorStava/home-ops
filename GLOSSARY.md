@@ -43,6 +43,14 @@ The set of limits that keep the shared BackupRidge test zone reachable only thro
 **etcd snapshot**:
 A point-in-time backup of Kubernetes API state. The Talos backup job encrypts it before uploading it to object storage. Persistent volume and database contents use their own backups.
 
+## Downloads
+
+**Allowed Hosts**
+
+The list of HTTP hostnames an app accepts. The downloads apps allow their internal
+gateway hostname and Kubernetes Service DNS names. See the
+[downloads operator notes](docs/downloads-hosts.md).
+
 ## Monitoring
 
 **Gateway certificate probe**:

@@ -33,7 +33,9 @@ spec:
               PROWLARR__AUTH__REQUIRED: DisabledForLocalAddresses
               PROWLARR__LOG__DBENABLED: "False"
               PROWLARR__LOG__LEVEL: info
+              PROWLARR__SERVER__ALLOWEDHOSTS: "${APP}.${SECRET_DOMAIN},${APP},${APP}.downloads,${APP}.downloads.svc,${APP}.downloads.svc.cluster.local"
               PROWLARR__SERVER__PORT: &port 80
+              PROWLARR__SERVER__URLBASE: ""
               PROWLARR__UPDATE__BRANCH: develop
               TZ: ${TIMEZONE}
             envFrom:
