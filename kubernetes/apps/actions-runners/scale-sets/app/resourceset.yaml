@@ -137,17 +137,24 @@ spec:
     <<- end >>
     <<- end >>
     <<- if dig "hostDisk" false inputs >>
+    <<- $dindImage := "" >>
+    <<- range $container := $pod.containers >>
+    <<- if eq $container.name "dind" >><< $dindImage = $container.image >><< end >>
+    <<- end >>
+    <<- /* The kubelet creates subPath dirs as host root, which the runner (1001) and rootless dockerd (1000) cannot write or chmod. An init container creates and chowns them from inside the user namespace first. */ ->>
+    <<- $init := dict "name" "prepare-disk" "image" $dindImage "command" (list "sh" "-c" "mkdir -p /disk/$POD_NAME/work /disk/$POD_NAME/docker && chown 1001:1001 /disk/$POD_NAME/work && chown 1000:1000 /disk/$POD_NAME/docker && chmod 0711 /disk/$POD_NAME") "env" (list (dict "name" "POD_NAME" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.name")))) "securityContext" (dict "runAsUser" 0 "allowPrivilegeEscalation" false "capabilities" (dict "drop" (list "ALL") "add" (list "CHOWN" "FOWNER")) "seccompProfile" (dict "type" "RuntimeDefault")) "volumeMounts" (list (dict "name" "work" "mountPath" "/disk")) "resources" (dict "requests" (dict "cpu" "10m" "memory" "16Mi" "ephemeral-storage" "16Mi") "limits" (dict "cpu" "100m" "memory" "64Mi" "ephemeral-storage" "64Mi")) >>
+    <<- $_ := set $pod "initContainers" (append ($pod.initContainers | default list) $init) >>
     <<- range $container := $pod.containers >>
     <<- $mounts := list >>
     <<- range $mount := $container.volumeMounts >>
     <<- if eq $mount.name "work" >>
-    <<- $mounts = append $mounts (dict "name" "work" "mountPath" $mount.mountPath "subPathExpr" "$(POD_NAME)") >>
+    <<- $mounts = append $mounts (dict "name" "work" "mountPath" $mount.mountPath "subPathExpr" "$(POD_NAME)/work") >>
     <<- else >>
     <<- $mounts = append $mounts $mount >>
     <<- end >>
     <<- end >>
     <<- if eq $container.name "dind" >>
-    <<- $mounts = append $mounts (dict "name" "work" "mountPath" "/home/rootless/.local/share/docker" "subPathExpr" "$(POD_NAME)-docker") >>
+    <<- $mounts = append $mounts (dict "name" "work" "mountPath" "/home/rootless/.local/share/docker" "subPathExpr" "$(POD_NAME)/docker") >>
     <<- end >>
     <<- $_ := set $container "volumeMounts" $mounts >>
     <<- $_ := set $container "env" (append ($container.env | default list) (dict "name" "POD_NAME" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.name")))) >>

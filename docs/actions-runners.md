@@ -22,13 +22,16 @@ respectively. Keep both marked entries and CI placeholders, and use the original
 workflow labels for those repositories.
 
 Before the first `hostDisk` slot starts, an operator creates `/var/mnt/builders/runners` once on the builders disk,
-writable by the runner and Docker users (the volume type is `Directory`, so a missing disk fails loudly instead
+with mode `0777` (a one-off throwaway root pod that mounts `/var/mnt/builders` as a `hostPath` and runs
+`mkdir -p /b/runners && chmod 0777 /b/runners`; done once for this cluster). Each pod then creates its own
+directory (the volume type is `Directory`, so a missing disk fails loudly instead
 of filling the system disk). Writes under it are not bounded by the pods' ephemeral-storage limits and not
 counted in the namespace quota: watch free space and inodes of the builders volume.
 
 A Docker slot with `hostDisk: true` in the ResourceSet keeps its job work directory and its Docker data root
-on the builders disk (`/var/mnt/builders/runners/<pod>`, a `hostPath` volume) instead of the system disk, which
-etcd shares. The CronJob `runners-disk-cleanup` in `actions-runners-docker` removes pod directories where nothing changed for
+on the builders disk (`/var/mnt/builders/runners/<pod>/{work,docker}`, a `hostPath` volume) instead of the system disk, which
+etcd shares. An init container (`prepare-disk`) creates the two directories and gives them to the runner (1001) and
+rootless dockerd (1000); the kubelet would create them owned by host root, which neither user can write or chmod. The CronJob `runners-disk-cleanup` in `actions-runners-docker` removes pod directories where nothing changed for
 7 hours. Slot 5 is the pilot (#1703). To roll back, remove the flag: the
 next pods use `emptyDir` again and the cleanup job removes what is left.
 
