@@ -34,6 +34,7 @@ secret.yaml
 !/docs/changedetection.md
 !/docs/runbooks/
 !/docs/ci-lint.md
+!/docs/image-pins.md
 !/docs/cluster-secret-keys.md
 !/docs/alert-rule-tests.md
 !/docs/flux-alerts.md
