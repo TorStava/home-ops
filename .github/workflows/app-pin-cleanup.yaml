@@ -1,0 +1,103 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: App Pin Cleanup
+
+on:
+  pull_request_target:
+    branches: ["main"]
+    types: [opened, labeled, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: "Pin PR number to preview"
+        type: number
+        required: true
+
+permissions:
+  pull-requests: write
+
+jobs:
+  cleanup:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'app-pin') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'app-pin'))
+    concurrency:
+      group: >-
+        app-pin-cleanup-${{
+          (github.event_name == 'workflow_dispatch' && github.run_id) ||
+          (startsWith(github.head_ref, 'chore/pin-slektly-') && 'slektly') ||
+          (startsWith(github.head_ref, 'chore/pin-afterword-') && 'afterword') ||
+          (startsWith(github.head_ref, 'chore/pin-turvis-') && 'turvis') ||
+          github.event.pull_request.number
+        }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close superseded pins
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const dryRun = context.eventName === "workflow_dispatch";
+            const number = Number(dryRun ? context.payload.inputs.pull_request : context.payload.pull_request.number);
+            if (!Number.isSafeInteger(number) || number <= 0) {
+              throw new Error("Expected a positive pull request number");
+            }
+
+            const repo = context.repo;
+            const fullName = context.payload.repository.full_name;
+            const pulls = github.rest.pulls;
+            const get = async (number) => (await pulls.get({ ...repo, pull_number: number })).data;
+
+            // This event runs trusted base-branch code and never checks out the PR.
+            function pinApp(pr) {
+              const labels = pr.labels.map(({ name }) => name.toLowerCase());
+              if (pr.state !== "open" || pr.base.ref !== "main" ||
+                  pr.head.repo?.full_name !== fullName || !labels.includes("app-pin") ||
+                  labels.some((name) => name.startsWith("renovate/")) ||
+                  /^renovate(?:-bot)?(?:\[bot\])?$/i.test(pr.user.login)) {
+                return undefined;
+              }
+              return /^chore\/pin-(slektly|afterword|turvis)-[0-9a-f]{7,40}$/.exec(pr.head.ref)?.[1];
+            }
+
+            const protectedPin = (pr) =>
+              pr.labels.some(({ name }) => ["hold", "blocked", "needs-tor"].includes(name.toLowerCase()));
+
+            const trigger = await get(number);
+            const app = pinApp(trigger);
+            if (!app || trigger.draft) {
+              core.info("The requested PR is not an eligible app pin.");
+              return;
+            }
+
+            const matching = (await github.paginate(pulls.list, { ...repo, state: "open", base: "main", per_page: 100 }))
+              .filter((pr) => pinApp(pr) === app && !pr.draft)
+              .sort((a, b) => b.number - a.number);
+            const newest = matching[0];
+            if (!newest || newest.number < number) {
+              return;
+            }
+
+            for (const candidate of matching.slice(1)) {
+              const replacement = await get(newest.number);
+              if (pinApp(replacement) !== app || replacement.draft) {
+                break;
+              }
+
+              // Re-read the candidate immediately before the write for newly applied holds.
+              const current = await get(candidate.number);
+              if (pinApp(current) !== app || current.draft || protectedPin(current)) {
+                continue;
+              }
+              if (dryRun) {
+                core.info(`Would close #${current.number}: superseded by #${replacement.number} (${app}).`);
+                continue;
+              }
+
+              await pulls.update({ ...repo, pull_number: current.number, state: "closed" });
+              await github.rest.issues.createComment({
+                ...repo,
+                issue_number: current.number,
+                body: `Closed because the ${app} image pin was superseded by #${replacement.number}.`,
+              });
+            }

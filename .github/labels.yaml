@@ -46,6 +46,9 @@
 - name: hold
   color: "ee0701"
 # Workflow
+- name: app-pin
+  color: "0e8a16"
+  description: "Applied by the app-pin producer to automated image pins"
 - name: needs-triage
   color: "d4c5f9"
 - name: needs-info
