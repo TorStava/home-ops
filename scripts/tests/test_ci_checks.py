@@ -380,7 +380,7 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
     ("{id: 15}", 0),                         # 1 existing Docker + 22 paired + 2 plain
     ("{id: 15, docker: true}", 1),
     ("{id: 15, docker: true, disabled: true}", 0),
-    ("{id: org, url: '${RUNNERS_BR_ORG_URL}'}", 0),  # Docker only
+    ("{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}", 0),  # Docker only
 ])
 def test_runner_listener_budget(tmp_path, last, expected):
     slots = range(3, 16)
