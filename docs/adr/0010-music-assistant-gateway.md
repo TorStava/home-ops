@@ -1,0 +1,25 @@
+# 0010. Route Music Assistant through a pod-network proxy
+
+## Context
+
+The internal HTTPRoute was accepted and Envoy had a ready backend on TCP
+8095. Envoy's connection to the node address timed out, while Music
+Assistant answered on that port from the host network. Host networking
+supports LAN device discovery. Players also rely on the assigned
+LoadBalancer address and stream port.
+
+## Decision
+
+Route the UI through a namespace-local HTTP reverse proxy on the pod
+network. Cilium's gateway identity can reach the proxy's HTTP listener,
+and the proxy opens a normal connection to the existing Service on TCP
+8095. Forward WebSocket upgrades on the same path. Keep the Music Assistant
+Deployment and LoadBalancer Service in their existing HelmRelease.
+
+This confines the workaround to Music Assistant. The cluster gateway and
+host policy require no changes.
+
+## Verification
+
+Follow the [post-merge checks](../music-assistant.md#internal-gateway) for
+the internal URL, WebSocket, player discovery and playback.
