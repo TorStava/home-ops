@@ -21,6 +21,12 @@ Slots 6 and 7 are deliberately unused. Their URL keys duplicate slots 1 and 2
 respectively. Keep both marked entries and CI placeholders, and use the original
 workflow labels for those repositories.
 
+A Docker slot with `hostDisk: true` in the ResourceSet keeps its job work directory and its Docker data root
+on the builders disk (`/var/mnt/builders/runners/<pod>`, a `hostPath` volume) instead of the system disk, which
+etcd shares. The CronJob `runners-disk-cleanup` in `actions-runners-docker` removes directories untouched for
+7 hours, since a job cannot run longer than 6. Slot 5 is the pilot (#1703). To roll back, remove the flag: the
+next pods use `emptyDir` again and the cleanup job removes what is left.
+
 Only raise a maximum when host load is GREEN. Check free disk space and
 [node capacity](#limits-and-isolation) as well. Jobs can queue below these maxima.
 

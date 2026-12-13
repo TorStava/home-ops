@@ -1,0 +1,44 @@
+---
+# Removes per-pod directories that Docker runner pods leave on the builders disk (home-ops#1703).
+# A job cannot run longer than 6 h, so anything untouched for 7 h belongs to a pod that is gone.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: runners-disk-cleanup
+spec:
+  schedule: "*/30 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      template:
+        spec:
+          restartPolicy: Never
+          priorityClassName: runners-low
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          containers:
+            - name: cleanup
+              image: docker:29.10.2-dind-rootless@sha256:050be9f76fef6484506bdafa3ff56fe4632d37dbc0c6ae961cf85be06a89da1a
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  find /runners -mindepth 1 -maxdepth 1 -mmin +420 -print -exec rm -rf {} +
+              securityContext:
+                runAsUser: 0
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+                  add: [DAC_OVERRIDE, FOWNER]
+              volumeMounts:
+                - {name: runners, mountPath: /runners}
+              resources:
+                requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 64Mi}
+                limits: {cpu: 200m, memory: 128Mi, ephemeral-storage: 128Mi}
+          volumes:
+            - name: runners
+              hostPath: {path: /var/mnt/builders/runners, type: DirectoryOrCreate}

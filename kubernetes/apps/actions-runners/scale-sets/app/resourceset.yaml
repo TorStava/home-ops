@@ -12,7 +12,9 @@ spec:
     - { id: 2, url: "${RUNNERS_REPO_2_URL}", maxRunners: 4 }
     - { id: 3, docker: true, maxRunners: 4 }
     - { id: 4, docker: true, maxRunners: 4 }
-    - { id: 5, docker: true, maxRunners: 4, dockerMaxRunners: 6, dindCpuLimit: "6", dindMemoryLimit: 12Gi }
+    # hostDisk puts the job work dir and the Docker data root on the builders disk instead of
+    # the system disk (home-ops#1703).
+    - { id: 5, docker: true, maxRunners: 4, dockerMaxRunners: 6, dindCpuLimit: "6", dindMemoryLimit: 12Gi, hostDisk: true }
     # Slots 6 and 7 duplicate the first two URLs. Keep their original labels.
     - { id: 8, docker: true, maxRunners: 4 }
     - { id: 9, docker: true, maxRunners: 4 }
@@ -133,6 +135,32 @@ spec:
     <<- $_ := set $limits "cpu" (dig "dindCpuLimit" $limits.cpu inputs) >>
     <<- $_ := set $limits "memory" (dig "dindMemoryLimit" $limits.memory inputs) >>
     <<- end >>
+    <<- end >>
+    <<- if dig "hostDisk" false inputs >>
+    <<- range $container := $pod.containers >>
+    <<- $mounts := list >>
+    <<- range $mount := $container.volumeMounts >>
+    <<- if eq $mount.name "work" >>
+    <<- $mounts = append $mounts (dict "name" "work" "mountPath" $mount.mountPath "subPathExpr" "$(POD_NAME)") >>
+    <<- else >>
+    <<- $mounts = append $mounts $mount >>
+    <<- end >>
+    <<- end >>
+    <<- if eq $container.name "dind" >>
+    <<- $mounts = append $mounts (dict "name" "work" "mountPath" "/home/rootless/.local/share/docker" "subPathExpr" "$(POD_NAME)-docker") >>
+    <<- end >>
+    <<- $_ := set $container "volumeMounts" $mounts >>
+    <<- $_ := set $container "env" (append ($container.env | default list) (dict "name" "POD_NAME" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.name")))) >>
+    <<- end >>
+    <<- $volumes := list >>
+    <<- range $volume := $pod.volumes >>
+    <<- if eq $volume.name "work" >>
+    <<- $volumes = append $volumes (dict "name" "work" "hostPath" (dict "path" "/var/mnt/builders/runners" "type" "DirectoryOrCreate")) >>
+    <<- else >>
+    <<- $volumes = append $volumes $volume >>
+    <<- end >>
+    <<- end >>
+    <<- $_ := set $pod "volumes" $volumes >>
     <<- end >>
           spec: << $pod | toJson >>
     <<- else >>
