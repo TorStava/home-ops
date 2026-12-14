@@ -3,7 +3,7 @@
 set -euo pipefail
 set +x
 ns=actions-runners-docker
-src=kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml
+src=kubernetes/apps/actions-runners/scale-sets/docker-source/helmrelease.yaml
 cache=runner-cache.runner-cache.svc.cluster.local
 mode=${1-matrix}
 if (( $# > 1 )) || [[ $mode != matrix && $mode != hub ]]; then

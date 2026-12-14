@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -11,11 +12,12 @@ import yaml
 
 RUNNERS = Path(__file__).resolve().parents[2] / "kubernetes/apps/actions-runners"
 DOCKER = RUNNERS.with_name("actions-runners-docker")
+SOURCE = RUNNERS / "scale-sets/docker-source"
 
 
 @pytest.fixture(scope="module")
 def docker_values():
-    return yaml.safe_load((DOCKER / "runner/app/helmrelease.yaml").read_text())["spec"]["values"]
+    return yaml.safe_load((SOURCE / "helmrelease.yaml").read_text())["spec"]["values"]
 
 
 @pytest.fixture(scope="module")
@@ -49,19 +51,25 @@ def test_runner_versions(slots, docker_values):
         assert slot["dockerSpec"] == docker_values["template"]["spec"]
 
 
+def named(items, *names):
+    """Select entries by name, so extra containers do not shift positions."""
+    by_name = {item["name"]: item for item in items}
+    return [by_name[name] for name in names]
+
+
 def test_docker_job_mounts(docker_values):
     pod = docker_values["template"]["spec"]
-    runner, daemon = pod["containers"]
+    runner, daemon = named(pod["containers"], "runner", "dind")
     assert runner["volumeMounts"] == daemon["volumeMounts"]
     externals, = [m for m in runner["volumeMounts"] if m["mountPath"] == "/home/runner/externals"]
     assert externals["readOnly"]
-    init, = pod["initContainers"]
+    init, = named(pod["initContainers"], "copy-externals")
     assert init["image"] == runner["image"]
     assert init["volumeMounts"][0]["name"] == externals["name"]
 
 
 def test_rootless_runner_ids(docker_values, tmp_path):
-    runner, daemon = docker_values["template"]["spec"]["containers"]
+    runner, daemon = named(docker_values["template"]["spec"]["containers"], "runner", "dind")
     # RootlessKit assigns inner IDs from 1 in file order. ID 0 uses the daemon user.
     setup, _ = daemon["args"][0].split("chown 1000:1000", 1)
     subprocess.run(["sh", "-ec", setup.replace("/etc/sub", "./sub")], cwd=tmp_path, check=True)
@@ -114,7 +122,7 @@ def test_plain_headroom(slots, docker_values):
     hard = quota["spec"]["hard"]
     plain = [s for s in slots if s["id"] != "org" and not s.get("disabled")]
     jobs = sum(s.get("maxRunners", 2) for s in plain)
-    # Every enabled input has one listener. Pairs have a second, and slot 2 has a standalone one.
+    # Every enabled input has one listener. Docker inputs have a second.
     listeners = 1 + sum(2 if s.get("docker") else 1 for s in slots if not s.get("disabled"))
     overhead = listeners + 1  # controller
     assert int(hard["pods"]) * 10 >= (jobs + overhead) * 11
@@ -123,7 +131,8 @@ def test_plain_headroom(slots, docker_values):
     controller_resources = controller["spec"]["values"]["resources"]
     listener = docker_values["listenerTemplate"]["spec"]["containers"][0]["resources"]
     # Plain jobs use the same runner resources as the standalone set, without the daemon.
-    runner = docker_values["template"]["spec"]["containers"][0]["resources"]
+    runner, = named(docker_values["template"]["spec"]["containers"], "runner")
+    runner = runner["resources"]
     for kind, default in (("requests", "defaultRequest"), ("limits", "default")):
         for resource in ("memory", "ephemeral-storage"):
             total_mi = jobs * storage_mi(runner[kind][resource])
@@ -133,8 +142,7 @@ def test_plain_headroom(slots, docker_values):
 
 
 def test_dind_limits(slots, docker_values):
-    _, daemon = docker_values["template"]["spec"]["containers"]
-    assert daemon["name"] == "dind"
+    daemon, = named(docker_values["template"]["spec"]["containers"], "dind")
     limits = daemon["resources"]["limits"]
     assert (limits["cpu"], limits["memory"]) == ("2", "6Gi")
     assert daemon["resources"]["requests"] == {"cpu": "100m", "memory": "1Gi", "ephemeral-storage": "4Gi"}
@@ -148,11 +156,9 @@ def test_dind_limits(slots, docker_values):
 
 def test_docker_headroom(slots, docker_values):
     quota = yaml.safe_load((DOCKER / "platform/app/quota.yaml").read_text())["spec"]["hard"]
-    runner, daemon = [c["resources"]["limits"] for c in docker_values["template"]["spec"]["containers"]]
+    runner, daemon = [c["resources"]["limits"] for c in named(docker_values["template"]["spec"]["containers"], "runner", "dind")]
     cpu = memory_mi = 0
-    # Include the standalone Docker release alongside the generated sets.
-    standalone = {"id": 2, "docker": True, "maxRunners": docker_values["maxRunners"]}
-    for slot in [standalone, *slots]:
+    for slot in slots:
         org = slot["id"] == "org"
         if slot.get("disabled") or not (slot.get("docker") or org):
             continue
@@ -173,3 +179,62 @@ def test_docker_tun_capacity():
     device = yaml.safe_load(args[args.index("--device") + 1])
     assert device["name"] == "tun"
     assert device["groups"][0]["count"] >= int(quota["pods"]) + 1
+
+
+def test_source_has_no_host_disk_parts(docker_values):
+    pod = docker_values["template"]["spec"]
+    assert "disk-heartbeat" not in {c["name"] for c in pod["containers"]}
+    assert "prepare-disk" not in {c["name"] for c in pod.get("initContainers", [])}
+    assert not any("hostPath" in volume for volume in pod["volumes"])
+    assert not any(e["name"] == "POD_NAME" for c in pod["containers"] for e in c.get("env", []))
+    # The retired standalone release must not return.
+    assert not (DOCKER / "runner").exists()
+    assert not list(SOURCE.glob("kustomization.y*ml"))
+
+
+def test_slot_2_docker_set(slots):
+    slot, = [s for s in slots if s["id"] == 2]
+    assert slot["docker"] is True and slot["hostDisk"] is True
+    assert (slot["maxRunners"], slot["dockerMaxRunners"]) == (1, 1)
+
+
+def test_generated_docker_pods_have_no_duplicates(slots):
+    """Render every Docker or hostDisk input with the Flux Operator CLI and inspect the pod specs."""
+    operator = shutil.which("flux-operator")
+    if operator is None:
+        pytest.skip("flux-operator CLI is not installed")
+    build = subprocess.check_output(
+        ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", RUNNERS / "scale-sets/app"],
+        text=True,
+    )
+    # Fake the substituted variables and give every URL input its own value.
+    for name in ("RUNNERS_GHCR_DOMAIN", "RUNNERS_GHCR_OWNER", "RUNNERS_MCR_DOMAIN"):
+        build = build.replace("${" + name + "}", "registry.example.com" if "DOMAIN" in name else "example-owner")
+    resource_set = yaml.safe_load(build)
+    for slot in resource_set["spec"]["inputs"]:
+        if "url" in slot:
+            slot["url"] = f"https://example.com/org/repo-{slot['id']}"
+    rendered = subprocess.run(
+        [operator, "build", "rset", "-f", "-"], input=yaml.safe_dump(resource_set),
+        capture_output=True, text=True, check=True,
+    ).stdout
+    releases = [d for d in yaml.safe_load_all(rendered) if d and d["kind"] == "HelmRelease"]
+    docker = [r for r in releases if r["spec"].get("targetNamespace") == "actions-runners-docker"]
+    expected = {s["id"] for s in slots if (s.get("docker") or s["id"] == "org") and not s.get("disabled")}
+    assert len(docker) == len(expected) >= 10
+    for release in docker:
+        pod = release["spec"]["values"]["template"]["spec"]
+        containers = [c["name"] for c in pod["containers"]]
+        inits = [c["name"] for c in pod.get("initContainers", [])]
+        where = release["metadata"]["name"]
+        assert len(containers) == len(set(containers)), where
+        assert len(inits) == len(set(inits)), where
+        assert {"runner", "dind"} <= set(containers), where
+        for container in pod["containers"]:
+            paths = [m["mountPath"] for m in container.get("volumeMounts", [])]
+            assert len(paths) == len(set(paths)), (where, container["name"])
+            pod_names = [e for e in container.get("env", []) if e["name"] == "POD_NAME"]
+            assert len(pod_names) == 1, (where, container["name"])
+        names = [v["name"] for v in pod["volumes"]]
+        assert len(names) == len(set(names)), where
+    assert "k3s-runner-docker" in {r["metadata"]["name"] for r in docker}

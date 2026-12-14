@@ -1,7 +1,8 @@
 ---
 # yaml-language-server: $schema=https://schemas.tholinka.dev/helm.toolkit.fluxcd.io/helmrelease_v2.json
-# The chart names every object after runnerScaleSetName, so two scale sets with the same name
-# cannot share a namespace: see docs/actions-runners.md before adding a second repository.
+# NOT DEPLOYED. No Kustomization lists this folder. ../app/kustomization.yaml copies the chart and
+# the pod spec below into every Docker input of the ResourceSet (hostDisk parts are added there, never
+# here). Keep this file free of hostDisk volumes, mounts, init containers and POD_NAME env.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:

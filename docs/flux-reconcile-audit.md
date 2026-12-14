@@ -38,7 +38,6 @@ Each row gives the explicit timeout, wait setting, health-check presence, and de
 | `kubernetes/apps/actions-runners/platform/ks.yaml` | `actions-runners-platform` | 5m | false | — | external-secrets/bitwarden |
 | `kubernetes/apps/actions-runners/scale-sets/ks.yaml` | `actions-runners-scale-sets` | 5m | false | — | flux-system/actions-runners-platform, flux-system/actions-runners-docker-platform, flux-system/actions-runners-controller, flux-system/flux-operator |
 | `kubernetes/apps/actions-runners-docker/platform/ks.yaml` | `actions-runners-docker-platform` | 5m | false | — | external-secrets/bitwarden |
-| `kubernetes/apps/actions-runners-docker/runner/ks.yaml` | `actions-runners-docker` | 5m | false | — | flux-system/actions-runners-docker-platform, flux-system/actions-runners-controller |
 | `kubernetes/apps/builders/platform/ks.yaml` | `builders` | 5m | unset | — | — |
 | `kubernetes/apps/cert-manager/cert-manager/ks.yaml` | `cert-manager` | 5m | unset | yes | — |
 | `kubernetes/apps/database/cnpg/ks.yaml` | `cnpg-barman-cloud-crds` | 2m | unset | yes | — |

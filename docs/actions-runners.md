@@ -7,7 +7,7 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | Workflow `runs-on` | Maximum runners per set |
 | --- | --- |
 | `k3s-runner` and `k3s-runner-2` (slots 1 and 2) | 1 each |
-| `k3s-runner-docker` (slot 2, independently managed) | 1 |
+| `k3s-runner-docker` (slot 2 Docker set, label kept) | 1 |
 | `k3s-runner-<id>` (slots 3–5 and 8–17) | 1 each |
 | `k3s-runner-<id>-docker` (slots 3, 4, 5, 8, 9, 12, 13, 14) | 1 each |
 | Organization slug in lowercase (Docker only) | 1 |
@@ -16,10 +16,6 @@ Every cap is 1 on purpose. etcd shares the system disk with other node data, so 
 job work directory and Docker data root to the [builders disk](#builders-disk-hostdisk) (`hostDisk: true`
 on every Docker input, including the organization input), and no set runs more than one job until a loaded
 test shows the disk latency holds. New inputs still default to two runners per set; set `maxRunners` explicitly.
-
-The standalone `k3s-runner-docker` release is a Docker set that does not use `hostDisk`: its work directory and
-Docker data are `emptyDir` volumes on the node's system disk. Its cap of 1 limits that load. Moving it to the
-builders disk needs its own change.
 
 ### Raising caps
 
@@ -38,12 +34,12 @@ workflow labels for those repositories.
 | `kubernetes/apps/actions-runners/platform/` | PriorityClass `runners-low`, ResourceQuota, LimitRange, network policies, the ExternalSecret `gha-runner-app` |
 | `kubernetes/apps/actions-runners/controller/` | the ARC controller HelmRelease |
 | `kubernetes/apps/actions-runners/scale-sets/` | ResourceSet for ordinary sets, optional Docker sets and the organization set |
-| `kubernetes/apps/actions-runners-docker/` | Docker platform, two separate App credentials and the slot 2 Docker set |
+| `kubernetes/apps/actions-runners-docker/` | Docker platform and two separate App credentials |
 
 ## Builders disk (hostDisk)
 
 A Docker slot with `hostDisk: true` in the ResourceSet keeps its job work directory and its Docker data root on the
-builders disk instead of the system disk, which etcd shares (#1703). Every Docker set and the organization set use it, except the standalone slot 2 release. Each pod uses
+builders disk instead of the system disk, which etcd shares (#1703). Every Docker set and the organization set use it (slot 2 included). Each pod uses
 `/var/mnt/builders/runners/<pod>/work` and `.../docker`, on a `hostPath` volume.
 
 Setup, once per cluster: create `/var/mnt/builders/runners` with mode `0777`. A throwaway root pod that mounts
@@ -89,7 +85,7 @@ system packages with sudo.
    A Dockerfile change on `main` publishes the tested build to GHCR. The
    `df-` tag is the SHA-256 of the Dockerfile, so a squash merge keeps the tag.
 3. After publication, copy the tag from the build summary into the `&runnerImage`
-   anchor in the [Docker HelmRelease](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
+   anchor in the [Docker pod spec source](../kubernetes/apps/actions-runners/scale-sets/docker-source/helmrelease.yaml)
    in a rollout PR. The runner and its init container share that pin. Kustomize
    also copies it to every ordinary set. To roll back, restore the previous pin.
 
@@ -142,7 +138,7 @@ and [both CI fixtures](../.github/workflows/flux-local.yaml) have placeholders.
 To extend the range, update the key list and both fixtures.
 
 All 25 listener slots are in use. There are 15 plain sets, eight paired Docker sets,
-the separate slot 2 Docker set and the organization set. A set with `maxRunners: 0`
+the slot 2 Docker set (label `k3s-runner-docker`) and the organization set. A set with `maxRunners: 0`
 still has a listener. Before adding a set, check the [ordinary namespace quota](#limits-and-isolation)
 and update the [CI listener budget](../scripts/check-cluster-secret-keys.py) and its
 [boundary test](../scripts/tests/test_ci_checks.py) together.
@@ -160,8 +156,7 @@ daemon to `k3s-runner-10-docker` after [verification](#verify).
 `maxRunners` applies independently to each label. Use `dockerMaxRunners` only
 when the Docker label needs a different cap (the repository inputs set it to 1 explicitly). To drain both
 labels, set `maxRunners: 0` and remove any Docker override. Leave slots 1 and 2 unchanged.
-The [separate Docker release](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
-uses slot 2's URL and keeps the label `k3s-runner-docker`.
+Slot 2's Docker set is generated from the same input as its plain set and keeps the label `k3s-runner-docker`.
 
 ## Ownership of slots 1 and 2
 
@@ -224,7 +219,7 @@ The daemon and its child containers share limits of 2 CPU and 6Gi by default.
 Only `k3s-runner-5-docker` uses `dindCpuLimit: "6"` and `dindMemoryLimit: 12Gi`
 to reduce throttling during database and web tests. Either override can be set
 on a `docker: true` input using quoted whole CPUs or whole Gi of memory.
-Removing an override restores the [standalone release](../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
+Removing an override restores the [pod spec source](../kubernetes/apps/actions-runners/scale-sets/docker-source/helmrelease.yaml)
 default. Daemon requests stay at 100m CPU and 1Gi. Recalculate the quota with
 10% headroom whenever a limit changes.
 
@@ -261,7 +256,7 @@ Its trailing `DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS` selects the compatible
 The [image workflow](../.github/workflows/build-actions-runner.yaml) publishes
 daemon builds to the same private package under `dind-df-<Dockerfile SHA-256>`.
 For upgrades, wait for publication on `main`, then update the `dind` tag in
-the standalone release. Smoke-test a cold Playwright pull and a published
+the pod spec source. Smoke-test a cold Playwright pull and a published
 service port from the runner. To revert to the stock image, restore the
 stock pin and remove all three RootlessKit overrides together.
 
@@ -395,9 +390,9 @@ registers against). Confirm each required key reached the live Secret before ena
 Use the Flux Operator CLI matching the deployed version. Flux Local checks the
 Kustomization and ResourceSet manifest. Expand an enabled example separately to
 check the generated chart sources and releases. Kustomize copies the chart, runner
-image and Docker pod spec from the standalone set into each input. The organization
+image and Docker pod spec from the values-only [source](../kubernetes/apps/actions-runners/scale-sets/docker-source/helmrelease.yaml) (no HelmRelease is deployed from it) into each input. The organization
 set overrides only runner memory in that pod spec. Renovate tracks the chart in
-the standalone set and the daemon base in its Dockerfile.
+that source and the daemon base in its Dockerfile.
 The local reference resources are excluded from the output. CI checks the generated chart tag
 against the controller and the runner image against the Docker source. Renovate groups both
 ARC charts in one PR. Keep them together because a minor mismatch can delete live sets.
