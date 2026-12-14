@@ -83,3 +83,8 @@ spec:
           - name: external
             namespace: kube-system
             sectionName: https-tools
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/group: Tools
+          gethomepage.dev/name: Tekst-rens
+          gethomepage.dev/icon: mdi-text-box-check-outline
