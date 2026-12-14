@@ -57,3 +57,6 @@ A blackbox-exporter `Probe` that reads the certificate one gateway (internal, ex
 **Tuppr**
 A Kubernetes controller that reconciles Talos and Kubernetes version requests. See the
 [cluster upgrade decision](docs/adr/0008-manual-talos-kubernetes-upgrades.md).
+
+**VolSync sources-only backup** — Scheduled restic snapshots and repository credentials for an
+existing persistent volume claim. See [Backups](docs/backups.md).

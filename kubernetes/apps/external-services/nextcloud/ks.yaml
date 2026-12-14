@@ -5,6 +5,7 @@ kind: Kustomization
 metadata:
   name: &app nextcloud
   namespace: &namespace external-services
+# Nextcloud is an external service. This Kustomization only manages its Kubernetes proxy and route.
 spec:
   commonMetadata:
     labels:

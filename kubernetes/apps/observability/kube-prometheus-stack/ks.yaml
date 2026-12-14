@@ -5,6 +5,7 @@ kind: Kustomization
 metadata:
   name: &app kube-prometheus-stack
   namespace: &namespace observability
+# Prometheus and Alertmanager volumes hold short-lived monitoring data and are excluded from backup.
 spec:
   commonMetadata:
     labels:

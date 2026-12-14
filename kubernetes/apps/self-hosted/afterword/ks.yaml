@@ -5,6 +5,7 @@ kind: Kustomization
 metadata:
   name: &app afterword
   namespace: &namespace self-hosted
+# Afterword stores application data in CloudNativePG, backed up by Barman Cloud.
 spec:
   commonMetadata:
     labels:

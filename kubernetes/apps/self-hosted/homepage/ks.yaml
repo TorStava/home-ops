@@ -5,6 +5,7 @@ kind: Kustomization
 metadata:
   name: &app homepage
   namespace: &namespace self-hosted
+# Homepage configuration comes from Git-backed ConfigMaps.
 spec:
   commonMetadata:
     labels:

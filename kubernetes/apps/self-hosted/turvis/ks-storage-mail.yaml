@@ -8,6 +8,7 @@ kind: Kustomization
 metadata:
   name: &app turvis-garage
   namespace: &namespace self-hosted
+# The photos-backup job copies Garage objects to object storage nightly.
 spec:
   commonMetadata:
     labels:
