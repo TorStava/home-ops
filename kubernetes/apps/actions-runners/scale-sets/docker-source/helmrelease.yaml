@@ -8,7 +8,6 @@ kind: HelmRelease
 metadata:
   name: k3s-runner-docker
 spec:
-  storageNamespace: flux-system
   interval: 1h
   chartRef:
     kind: OCIRepository
@@ -30,7 +29,7 @@ spec:
       namespace: actions-runners
       name: gha-runner-scale-set-controller
     minRunners: 0
-    # Ignored: only the chart, runner image and template.spec are copied. The caps live in resourceset.yaml
+    # Ignored (also storageNamespace, removed): only the chart, runner image and template.spec are copied. The caps live in resourceset.yaml
     # (raise them only after the checks in docs/actions-runners.md, "Raising caps").
     maxRunners: 1
     listenerTemplate:

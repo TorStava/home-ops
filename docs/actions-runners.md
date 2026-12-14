@@ -164,11 +164,14 @@ The `actions-runner-sets` ResourceSet in `flux-system` owns both OCIRepositories
 and HelmReleases in `actions-runners`. It also owns slot 2's Docker release
 `k3s-runner-docker`: its HelmRelease and Helm storage are in `actions-runners`,
 and it installs into `actions-runners-docker`. Removing `docker: true` from slot 2
-uninstalls it. That release was recreated, not handed over: the old standalone
-release kept its Helm storage in `actions-runners-docker`, so the identity-preserving
-handover below could not apply. Recreating prunes the old set, which kills any job
-running on `k3s-runner-docker` and leaves the label without a runner until GitHub
-re-registers the new set. Merge only when no job runs on that label. Keep the original release names
+uninstalls it. That release was recreated, not handed over: the old standalone release kept its Helm
+storage in `flux-system` and the new one stores in `actions-runners`, so the
+identity-preserving handover below could not apply. Both use the release name and target
+namespace `k3s-runner-docker` / `actions-runners-docker`, so the new release can adopt the
+old objects, and pruning the old HelmRelease then uninstalls them. Recreating kills any job
+running on `k3s-runner-docker` and leaves the label without a runner until the new release
+is reinstalled. Merge only when no job runs on that label, and after the old HelmRelease is
+gone run `flux reconcile hr -n actions-runners k3s-runner-docker --force`. Keep the original release names
 (`k3s-runner` and `k3s-runner-2`), chart references, inline URL variables and
 Helm storage namespace. Removing or disabling an input can uninstall its release.
 Before transferring ownership again, suspend ResourceSet reconciliation and
