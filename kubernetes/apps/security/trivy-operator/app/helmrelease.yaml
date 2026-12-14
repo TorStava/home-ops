@@ -72,7 +72,9 @@ spec:
         limits:
           cpu: 200m
           memory: 512Mi
-          ephemeralStorage: 2Gi
+          # 2Gi evicted scan pods (vulnerability DB and image layers); 4Gi leaves headroom.
+          # The scan quota does not count ephemeral storage, so it still admits the pod.
+          ephemeralStorage: 4Gi
     serviceMonitor:
       enabled: true
       interval: 1m
