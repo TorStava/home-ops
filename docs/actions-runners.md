@@ -150,13 +150,13 @@ Slot 18 serves a public repository, which has a higher risk than the private slo
 It has both labels: `k3s-runner-18` and `k3s-runner-18-docker`. Its URL comes from `RUNNERS_REPO_18_URL`, like every
 slot above 2.
 
-- The cluster labels (`k3s-runner-18` and `k3s-runner-18-docker`, same rule for both) run only `push` events and pull
-  requests from the same repository. The cluster does not enforce this: the rule lives in the workflow, which must
-  choose the label by event, for example
-  `runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER || 'k3s-runner-18') || 'ubuntu-latest' }}`.
-  Fork pull requests stay on GitHub-hosted runners.
-- A second layer: in the repository, set Settings > Actions > "Fork pull request workflows from outside collaborators"
-  to require approval for all outside contributors.
+- The `runs-on` expression below only routes trusted runs. It does not stop a fork: a `pull_request` run from a fork
+  uses the fork's own copy of the workflow, so a fork can name `k3s-runner-18-docker` directly. The cluster does not
+  enforce the rule either.
+  `runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER || 'k3s-runner-18') || 'ubuntu-latest' }}`
+- Approval is the gate. In the repository, set Settings > Actions > "Fork pull request workflows from outside
+  collaborators" to require approval for all outside contributors. Before approving, read every change under
+  `.github/` in the fork PR, and never approve one that touches `runs-on`.
 - Never use `pull_request_target` with a checkout of PR code.
 - The `vars.CI_RUNNER` part lets a repository variable switch the jobs back to a hosted runner. The timer that sets that variable as a fallback is a separate task and
   is not part of this repository.
@@ -230,7 +230,7 @@ adopted them with unchanged UIDs before retiring the old owner.
 > The quota and the job counts in this section were sized for the earlier caps of 4 and 6 runners per set.
 > With every cap at 1 they are an upper bound, not the current load.
 
-All eleven Docker sets (slots 2, 3, 4, 5, 8, 9, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slot 18 adds one Docker pod to the 44-pod quota and one TUN slot. The 38 repository pods
+All eleven Docker sets (slots 2, 3, 4, 5, 8, 9, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Every set runs at cap 1 now, so the 11 Docker pods currently fit with room to spare. The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
 and two organization pods fit the [44-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
 with 10% headroom rounded up. Each pair below gives requests / limits for the runner and daemon combined.
 
