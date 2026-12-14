@@ -9,12 +9,12 @@ spec:
     # 60 jobs, 33 listeners and one controller plus 10% rounded up.
     # The 34 non-job pods take 256Mi / 1Gi each from the LimitRange below.
     pods: "104"
-    requests.cpu: 33297m
-    limits.cpu: "201"
-    requests.memory: 67Gi
+    requests.cpu: 33385m
+    limits.cpu: "202"
+    requests.memory: 68Gi
     limits.memory: 465Gi
-    requests.ephemeral-storage: 140Gi
-    limits.ephemeral-storage: 623Gi
+    requests.ephemeral-storage: 142Gi
+    limits.ephemeral-storage: 632Gi
 ---
 apiVersion: v1
 kind: LimitRange

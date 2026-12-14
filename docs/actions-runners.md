@@ -103,12 +103,12 @@ on an ordinary runner and a Docker runner.
 
 1. Choose an unused numeric slot. Slots 25 and above need new keys first. Check listener capacity first. Keep the mapping private. Tor installs the
    runner GitHub App on the repository or grants it access to all repositories under that installation.
-   Only enable trusted private workflows. Require approval for fork PRs.
+   Only enable trusted private workflows; for a public repository follow [Public repository slot](#public-repository-slot). Require approval for fork PRs.
 2. Tor adds the repository URL as `RUNNERS_REPO_<id>_URL` in the cluster secret store item.
-   Before enabling the input, confirm the key has synced. For slot 18, this prints only a boolean.
+   Before enabling the input, confirm the key has synced. For slot 25, this prints only a boolean.
 
    ```sh
-   kubectl -n flux-system get secret cluster-secrets -o json | jq -e '.data | has("RUNNERS_REPO_18_URL")'
+   kubectl -n flux-system get secret cluster-secrets -o json | jq -e '.data | has("RUNNERS_REPO_25_URL")'
    ```
 
 3. Add **one line** under `spec.inputs` in
@@ -116,13 +116,13 @@ on an ordinary runner and a Docker runner.
    Keep slots 1 and 2 and the organization input intact. Never repeat a slot.
 
    ```yaml
-   - { id: 18 }
+   - { id: 25 }
    ```
 
    For a new pair of plain and Docker sets, budget two listeners and follow
    [Add Docker to a repository](#add-docker-to-a-repository).
 4. After reconciliation, [verify](#verify) the listener and run a small workflow with
-   `runs-on: k3s-runner-18`. Docker jobs use `runs-on: k3s-runner-18-docker`.
+   `runs-on: k3s-runner-25`. Docker jobs use `runs-on: k3s-runner-25-docker`.
    To retire a slot, move workflows off both labels, wait for jobs to finish, then remove
    the input and confirm its releases are gone before removing the store key.
 
@@ -137,7 +137,7 @@ The [key list](../scripts/cluster-secrets.keys) reserves slots 3–24 for `value
 and [both CI fixtures](../.github/workflows/flux-local.yaml) have placeholders.
 To extend the range, update the key list and both fixtures.
 
-All 33 listener slots are in use. There are 21 plain sets, nine paired Docker sets,
+All 33 listener slots are in use. There are 22 plain sets, nine paired Docker sets,
 the slot 2 Docker set (label `k3s-runner-docker`) and the organization set. A set with `maxRunners: 0`
 still has a listener. Before adding a set, check the [ordinary namespace quota](#limits-and-isolation)
 and update the [CI listener budget](../scripts/check-cluster-secret-keys.py) and its
@@ -150,13 +150,15 @@ Slot 18 serves a public repository, which has a higher risk than the private slo
 It has both labels: `k3s-runner-18` and `k3s-runner-18-docker`. Its URL comes from `RUNNERS_REPO_18_URL`, like every
 slot above 2.
 
-- The cluster label runs only `push` events and pull requests from the same repository. Fork pull requests stay on
-  GitHub-hosted runners.
-- In the repository, set Settings > Actions > "Fork pull request workflows from outside collaborators" to require
-  approval for all outside contributors.
+- The cluster labels (`k3s-runner-18` and `k3s-runner-18-docker`, same rule for both) run only `push` events and pull
+  requests from the same repository. The cluster does not enforce this: the rule lives in the workflow, which must
+  choose the label by event, for example
+  `runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER || 'k3s-runner-18') || 'ubuntu-latest' }}`.
+  Fork pull requests stay on GitHub-hosted runners.
+- A second layer: in the repository, set Settings > Actions > "Fork pull request workflows from outside collaborators"
+  to require approval for all outside contributors.
 - Never use `pull_request_target` with a checkout of PR code.
-- The default pattern in a workflow is `runs-on: ${{ vars.CI_RUNNER || 'k3s-runner-18' }}`, so a repository variable
-  can switch the jobs back to a hosted runner. The timer that sets that variable as a fallback is a separate task and
+- The `vars.CI_RUNNER` part lets a repository variable switch the jobs back to a hosted runner. The timer that sets that variable as a fallback is a separate task and
   is not part of this repository.
 
 ## Add Docker to a repository
@@ -201,9 +203,9 @@ adopted them with unchanged UIDs before retiring the old owner.
   need a daemon. `sudo` and `apt-get` do not work either (no privilege escalation).
 - `runners-low` has a negative value and does not preempt: runners wait behind normal workloads and may be evicted first.
 - The [ordinary quota](../kubernetes/apps/actions-runners/platform/app/limits.yaml) covers
-  60 jobs, 25 listeners and one controller plus 10% rounded up. It allows 95 pods.
-  Requests can total 33297m CPU, 67Gi memory and 140Gi ephemeral storage.
-  Limits can total 201 CPU, 465Gi memory and 623Gi ephemeral storage. Each ordinary runner
+  60 jobs, 33 listeners and one controller plus 10% rounded up. It allows 104 pods.
+  Requests can total 33385m CPU, 68Gi memory and 142Gi ephemeral storage.
+  Limits can total 202 CPU, 465Gi memory and 632Gi ephemeral storage. Each ordinary runner
   requests 500m CPU, 1Gi memory and 2Gi ephemeral storage, with limits of 3 CPU, 7Gi and 9Gi.
 - The controller requests 20m CPU and 128Mi memory, with limits of 200m and 512Mi. Each listener
   requests 10m CPU and 32Mi memory, with limits of 100m and 64Mi. Docker listeners count against
@@ -228,7 +230,7 @@ adopted them with unchanged UIDs before retiring the old owner.
 > The quota and the job counts in this section were sized for the earlier caps of 4 and 6 runners per set.
 > With every cap at 1 they are an upper bound, not the current load.
 
-All ten Docker sets share `actions-runners-docker`. The 38 repository pods
+All eleven Docker sets (slots 2, 3, 4, 5, 8, 9, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slot 18 adds one Docker pod to the 44-pod quota and one TUN slot. The 38 repository pods
 and two organization pods fit the [44-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
 with 10% headroom rounded up. Each pair below gives requests / limits for the runner and daemon combined.
 
