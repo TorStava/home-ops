@@ -99,8 +99,8 @@ rules:
     resources: ["clusterrbacassessmentreports", "clustercompliancereports"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["aquasecurity.github.io"]
-    # Config audit writes a report for each cluster-scoped object it scans (PersistentVolumes,
-    # ClusterRoles and so on); read-only access gives "forbidden" on create and update.
+    # Config audit writes one report per PersistentVolume (the only cluster-scoped kind audited
+    # with the default values); read-only access gives "forbidden" on create and update.
     resources: ["clusterconfigauditreports"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 ---

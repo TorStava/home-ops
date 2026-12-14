@@ -24,7 +24,6 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
 - [Kubeconform schema check](kubeconform.md): CRD-aware schema validation of the rendered cluster, its allow-list and known real findings.
 - [Alert rule tests](alert-rule-tests.md): promtool unit tests for the custom PrometheusRules, and how to add one.
-- [Trivy Operator](trivy-operator.md): scan limits, RBAC and how to resume it safely.
 - [Scrutiny disk health](scrutiny.md): SMART coverage, alerts and first-reconcile checks.
 - [Flux Kustomization audit](flux-reconcile-audit.md): timeouts, health checks and dependsOn per Kustomization, and what was left.
 - [Fleet status page](fleet-status-page.md): the self-contained HTML page about the agents' work.
@@ -52,7 +51,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Public design](design.md): how the public screens look and what they must meet.
 - [Talos reboot investigation](talos-reboot-investigation.md): runbook for an unexplained node reboot.
 - [Observability coverage](observability-coverage.md): which apps have metrics and dashboards, and the gaps.
-- [Trivy Operator](trivy-operator.md) covers image vulnerability reports, configuration audits and the production alert.
+- [Trivy Operator](trivy-operator.md) covers image vulnerability reports, configuration audits and the production alert, plus scan limits, RBAC and resume checks.
 - [Public WordPress test platform](wp-public.md): the `wp-public` namespace, its stacks and reset job.
 - [wp-test](wp-test.md): ephemeral WordPress test stacks for plugin development.
 
