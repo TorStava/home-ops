@@ -18,6 +18,14 @@ If reports are missing, check `kubectl -n security logs deployment/trivy-operato
 
 `TrivyProductionCriticalVulnerability` fires once per production workload instance when at least one reported image has one or more critical findings for 15 minutes. The rule uses the workload's `app.kubernetes.io/instance` label to match `turvis`, instances starting with `turvis-`, `slektly` and `afterword`. A firing alert stays active for one hour after the condition clears, covering temporary gaps while expired reports are rescanned. Grafana shows totals across workload reports, so the same CVE can count more than once when an image is reused. Open the image's vulnerability report to find its CVEs and fixed versions.
 
+## Where scan data lives
+
+Scan Jobs must not write heavily to the node's system disk, which also holds etcd: a scan unpacking image layers wrote about 40 MB/s there and pushed WAL fsync p99 to 240 ms (home-ops#1702).
+
+- `/tmp/trivy` (Trivy's cache directory `/tmp/trivy/.cache`: the vulnerability and Java databases and the layer analysis cache) is a hostPath volume, `/var/mnt/builders/trivy-cache`, on the dedicated builders disk. It persists between scans, so the databases are downloaded once and refreshed, not re-downloaded and unpacked in every Job. The Jobs carry the node selector `builders-disk=true`, which only the node with the mounted builders volume has (see `docs/builders.md`). The directory is created as `DirectoryOrCreate`; do not remove the node label, or the directory could be created on the system disk.
+- `/tmp` itself is the chart's own `emptyDir` on the system disk. Trivy unpacks image layers there (`image-layers-*`, deleted when the scan ends). Chart 0.39.0 has no setting for its medium or for `TMPDIR`, and a custom volume cannot also mount at `/tmp`, so this part is **not** moved. An in-memory emptyDir was ruled out for the same reason, and would count against the 512 MiB container memory limit anyway. If etcd latency still rises during scans, the remaining levers are fewer scans (`operator.scannerReportTTL`, now 24h) or keeping Trivy suspended until etcd moves off the shared disk (#1703).
+- The cache only grows by small layer-analysis entries. If the builders disk alert fires, empty it: with the operator at 0 replicas, delete the contents of `/var/mnt/builders/trivy-cache` (the next scan downloads the databases again).
+
 ## Resuming after a suspend
 
 Use this for any suspend and resume of the operator:
@@ -25,6 +33,7 @@ Use this for any suspend and resume of the operator:
 1. `flux -n security resume helmrelease trivy-operator`, then `kubectl -n security scale deploy/trivy-operator --replicas=1` (the HelmRelease has no drift detection, so resume does not undo a manual scale to 0).
 2. `kubectl -n security logs deploy/trivy-operator | grep -c forbidden` should print 0.
 3. `kubectl -n security get jobs -w`: one scan Job completes and no pod is Evicted.
+3a. While that Job runs, `kubectl -n security get pod -l job-name -o yaml` (or `describe`) shows the `trivy-cache` hostPath and `/var/mnt/builders/trivy-cache` fills on the builders disk, not the system disk.
 4. Compare `kubectl get clusterconfigauditreports --no-headers | wc -l` with `kubectl get pv --no-headers | wc -l`.
 5. Watch etcd for 30 minutes: `histogram_quantile(0.99, sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))` stays flat (it spiked once on the first resume).
 6. If it spikes, suspend again: `flux -n security suspend helmrelease trivy-operator`, then scale to 0.
