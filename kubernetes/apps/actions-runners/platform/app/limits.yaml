@@ -6,9 +6,9 @@ metadata:
   name: actions-runners
 spec:
   hard:
-    # 60 jobs, 25 listeners and one controller plus 10% rounded up.
-    # The 26 non-job pods take 256Mi / 1Gi each from the LimitRange below.
-    pods: "95"
+    # 60 jobs, 33 listeners and one controller plus 10% rounded up.
+    # The 34 non-job pods take 256Mi / 1Gi each from the LimitRange below.
+    pods: "104"
     requests.cpu: 33297m
     limits.cpu: "201"
     requests.memory: 67Gi

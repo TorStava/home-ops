@@ -134,8 +134,8 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
         for key in ("maxRunners", "dockerMaxRunners"):
             if key in item and (type(item[key]) is not int or item[key] < 0):
                 errors.append(f"{where}: {key} must be a non-negative integer")
-    if listeners > 25:
-        errors.append(f"{RUNNER_SETS}: {listeners} listeners exceed the budget of 25 "
+    if listeners > 33:
+        errors.append(f"{RUNNER_SETS}: {listeners} listeners exceed the budget of 33 "
                       "under the actions-runners ResourceQuota")
     return errors
 

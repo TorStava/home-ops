@@ -8,8 +8,8 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | --- | --- |
 | `k3s-runner` and `k3s-runner-2` (slots 1 and 2) | 1 each |
 | `k3s-runner-docker` (slot 2 Docker set, label kept) | 1 |
-| `k3s-runner-<id>` (slots 3–5 and 8–17) | 1 each |
-| `k3s-runner-<id>-docker` (slots 3, 4, 5, 8, 9, 12, 13, 14) | 1 each |
+| `k3s-runner-<id>` (slots 3–5 and 8–24) | 1 each |
+| `k3s-runner-<id>-docker` (slots 3, 4, 5, 8, 9, 12, 13, 14, 18) | 1 each |
 | Organization slug in lowercase (Docker only) | 1 |
 
 Every cap is 1 on purpose. etcd shares the system disk with other node data, so Docker sets write their
@@ -101,7 +101,7 @@ on an ordinary runner and a Docker runner.
 
 ## Add a repository
 
-1. Choose an unused numeric slot. Slots 18–20 are reserved for expansion. Check listener capacity first. Keep the mapping private. Tor installs the
+1. Choose an unused numeric slot. Slots 25 and above need new keys first. Check listener capacity first. Keep the mapping private. Tor installs the
    runner GitHub App on the repository or grants it access to all repositories under that installation.
    Only enable trusted private workflows. Require approval for fork PRs.
 2. Tor adds the repository URL as `RUNNERS_REPO_<id>_URL` in the cluster secret store item.
@@ -133,16 +133,31 @@ Helm installs the chart into the appropriate runner namespace, where the App Sec
 An input with `disabled: true` generates no objects. Do not use it to pause a set, since
 the operator prunes objects that disappear from its output.
 
-The [key list](../scripts/cluster-secrets.keys) reserves slots 3–20 for `valuesFrom`
+The [key list](../scripts/cluster-secrets.keys) reserves slots 3–24 for `valuesFrom`
 and [both CI fixtures](../.github/workflows/flux-local.yaml) have placeholders.
 To extend the range, update the key list and both fixtures.
 
-All 25 listener slots are in use. There are 15 plain sets, eight paired Docker sets,
+All 33 listener slots are in use. There are 21 plain sets, nine paired Docker sets,
 the slot 2 Docker set (label `k3s-runner-docker`) and the organization set. A set with `maxRunners: 0`
 still has a listener. Before adding a set, check the [ordinary namespace quota](#limits-and-isolation)
 and update the [CI listener budget](../scripts/check-cluster-secret-keys.py) and its
 [boundary test](../scripts/tests/test_ci_checks.py) together.
 See [cluster secret keys](cluster-secret-keys.md).
+
+## Public repository slot
+
+Slot 18 serves a public repository, which has a higher risk than the private slots because anyone can open a pull request.
+It has both labels: `k3s-runner-18` and `k3s-runner-18-docker`. Its URL comes from `RUNNERS_REPO_18_URL`, like every
+slot above 2.
+
+- The cluster label runs only `push` events and pull requests from the same repository. Fork pull requests stay on
+  GitHub-hosted runners.
+- In the repository, set Settings > Actions > "Fork pull request workflows from outside collaborators" to require
+  approval for all outside contributors.
+- Never use `pull_request_target` with a checkout of PR code.
+- The default pattern in a workflow is `runs-on: ${{ vars.CI_RUNNER || 'k3s-runner-18' }}`, so a repository variable
+  can switch the jobs back to a hosted runner. The timer that sets that variable as a fallback is a separate task and
+  is not part of this repository.
 
 ## Add Docker to a repository
 
