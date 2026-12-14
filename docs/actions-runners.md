@@ -212,7 +212,7 @@ adopted them with unchanged UIDs before retiring the old owner.
   this quota. The LimitRange adds a 256Mi ephemeral request and 1Gi limit to each listener
   and the controller. Docker job pods have a separate quota.
 - At the earlier caps of 4 and 6 (now an upper bound), plain jobs request 120Gi of ephemeral storage, Docker jobs 240Gi
-  and the controller and listeners 6.5Gi. Compare the 366.5Gi total plus other
+  and the controller and listeners 8.5Gi. Compare the 368.5Gi total plus other
   workloads' requests with node allocatable storage. Check actual free space
   separately. A burst of image pulls and builds can trigger disk pressure even
   when the scheduler accepts the requests.
@@ -222,7 +222,7 @@ adopted them with unchanged UIDs before retiring the old owner.
   strong filter, not a complete exfiltration boundary. A job that fails to reach a host needs that host added to the
   list: add a variable, never a literal name.
 - Pods use `ndots: 1`, so lookups of external names do not walk the cluster search domains first.
-- Private repositories only. In each repository set Settings > Actions > "Fork pull request workflows" to require approval,
+- Private repositories only, except slot 18 (see [Public repository slot](#public-repository-slot)). In each repository set Settings > Actions > "Fork pull request workflows" to require approval,
   and never use `pull_request_target` with a checkout of PR code.
 
 ### Docker scale set
