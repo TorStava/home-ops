@@ -30,6 +30,14 @@ spec:
     - { id: 15, maxRunners: 1 }
     - { id: 16, maxRunners: 1 }
     - { id: 17, maxRunners: 1 }
+    # Slot 18 is a public repository: see docs/actions-runners.md, "Public repository slot".
+    - { id: 18, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: 19, maxRunners: 1 }
+    - { id: 20, maxRunners: 1 }
+    - { id: 21, maxRunners: 1 }
+    - { id: 22, maxRunners: 1 }
+    - { id: 23, maxRunners: 1 }
+    - { id: 24, maxRunners: 1 }
     - { id: org, url: "${RUNNERS_BR_ORG_URL}", maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
   resourcesTemplate: |
     <<- if not (get inputs "disabled") >>
