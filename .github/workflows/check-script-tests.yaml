@@ -32,10 +32,14 @@ jobs:
       - name: Check public image access with offline registry fixtures
         run: node --test scripts/tests/runner-cache.mjs
 
-      - name: Install the Flux Operator CLI (renders the runner ResourceSet; keep the version of the operator)
+      - name: Install the Flux Operator CLI (renders the runner ResourceSet; version follows the deployed operator)
         run: |
-          curl -fsSL -o /tmp/fo.tgz https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/v0.62.1/flux-operator_0.62.1_linux_amd64.tar.gz
-          echo "7bb9e54d370039d8701d4271b38aed57d6c89668432b7caddce69f4e26e24c1b  /tmp/fo.tgz" | sha256sum -c -
+          v=$(grep -m1 -oE 'tag: [0-9][0-9.]*' kubernetes/apps/flux-system/flux-operator/app/ocirepository.yaml | cut -d' ' -f2)
+          test -n "$v"
+          base=https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/v${v}
+          curl -fsSL -o /tmp/fo.tgz "${base}/flux-operator_${v}_linux_amd64.tar.gz"
+          curl -fsSL -o /tmp/fo.sums "${base}/flux-operator_${v}_checksums.txt"
+          (cd /tmp && grep " flux-operator_${v}_linux_amd64.tar.gz\$" fo.sums | sed "s| flux-operator_.*| fo.tgz|" | sha256sum -c -)
           sudo tar -xzf /tmp/fo.tgz -C /usr/local/bin flux-operator
 
       - name: Run pytest

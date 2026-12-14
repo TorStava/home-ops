@@ -130,7 +130,7 @@ def test_plain_headroom(slots, docker_values):
     controller = yaml.safe_load((RUNNERS / "controller/app/helmrelease.yaml").read_text())
     controller_resources = controller["spec"]["values"]["resources"]
     listener = docker_values["listenerTemplate"]["spec"]["containers"][0]["resources"]
-    # Plain jobs use the same runner resources as the standalone set, without the daemon.
+    # Plain jobs use the same runner resources as slot 2's Docker set, without the daemon.
     runner, = named(docker_values["template"]["spec"]["containers"], "runner")
     runner = runner["resources"]
     for kind, default in (("requests", "defaultRequest"), ("limits", "default")):
