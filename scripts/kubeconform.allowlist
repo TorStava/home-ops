@@ -36,4 +36,3 @@ StatefulSet pihole /spec/template/spec/containers/0/securityContext props=fsGrou
 # downloads/qbittorrent: capabilities.drop — the Gluetun VPN sidecar keeps NET_ADMIN and its startup capabilities for tunnel and firewall setup.
 # downloads/tdarr: capabilities.drop — s6 starts as root to chown mounts and switch to the configured UID and GID.
 # downloads/tdarr/node: capabilities.drop — s6 starts as root to chown mounts and switch to the configured UID and GID.
-# downloads/tubearchivist: capabilities.add — root keeps DAC_OVERRIDE and FOWNER to write cache dirs uid 568 created earlier.

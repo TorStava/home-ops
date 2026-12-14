@@ -17,13 +17,12 @@ RELEASES = [
 ]
 
 # Containers that keep capabilities, as documented in docs/security-context-audit.md.
-# None means the container does not drop ALL; a set is what it adds back on top of drop ALL.
+# These four do not drop ALL; every other container drops ALL and adds nothing.
 EXCEPTIONS = {
-    ("bazarr/subgen", "containers", "app"): None,
-    ("qbittorrent/app", "initContainers", "gluetun"): None,
-    ("tdarr/app", "containers", "app"): None,
-    ("tdarr/node", "containers", "node"): None,
-    ("tubearchivist/app", "containers", "app"): {"DAC_OVERRIDE", "FOWNER"},
+    ("bazarr/subgen", "containers", "app"),
+    ("qbittorrent/app", "initContainers", "gluetun"),
+    ("tdarr/app", "containers", "app"),
+    ("tdarr/node", "containers", "node"),
 }
 
 
@@ -54,7 +53,7 @@ def test_downloads_contexts(release):
                 assert context.get("seccompProfile", pod["seccompProfile"])["type"] == "RuntimeDefault", where
                 assert context.get("allowPrivilegeEscalation") is False, where
                 caps = context.get("capabilities", {})
-                if where in EXCEPTIONS and EXCEPTIONS[where] is None:
+                if where in EXCEPTIONS:
                     continue
                 assert "ALL" in caps.get("drop", []), where
-                assert set(caps.get("add", [])) == (EXCEPTIONS.get(where) or set()), where
+                assert not caps.get("add"), where
