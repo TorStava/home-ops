@@ -153,6 +153,59 @@ the build and gateway, browser capture and search, and writes to existing storag
 responses even when a pod is Ready. If startup or a functional check regresses, revert the
 affected release's context changes and follow the rollback procedure above.
 
+## Downloads follow-up (#1609)
+
+This pass covers all 23 downloads releases. Every controller now uses pod-level `RuntimeDefault`, and
+every container and init container disables privilege escalation. Users, groups, root filesystem modes,
+mounts, ports and startup commands are unchanged. Five containers keep capabilities, listed below.
+These are manifest checks. A successful render does not prove that a process starts or that it can
+write existing data.
+
+In the [inventory](../scripts/securitycontext-inventory.py), downloads releases without explicit seccomp
+fall from 21 to 0. Releases missing either seccomp or a drop of `ALL` fall from 21 to 3. The
+[regression test](../scripts/tests/test_downloads_contexts.py) checks each controller and each regular
+and init container in the 21 changed releases. It fails if a container outside the exception list
+stops dropping `ALL` or adds a capability.
+
+### Release decisions
+
+| Release | Status | Change or reason |
+| --- | --- | --- |
+| Bazarr, Bazarr 4K | Left alone | The pod and both containers already declare all three controls. |
+| Jellyseerr, Lidarr, Maintainerr, Plex Courses, Prowlarr, Radarr, Radarr 4K, Recyclarr, SABnzbd, Sonarr, Sonarr 4K, Tautulli, Unpackerr | Changed | Add seccomp only. The existing container settings already disable escalation and drop all capabilities. |
+| FlareSolverr | Changed | Add all three controls. The image runs as an unprivileged user and starts Chromium without its sandbox. |
+| Tdarr Inform, Tube Archivist Elasticsearch | Changed | Add all three controls. Both already start as uid 1000. |
+| qBittorrent | Changed | Add seccomp, and disable escalation and drop `ALL` for the VueTorrent git-sync container. |
+| Subgen | Changed, exception | Add seccomp and disable escalation. Keep capabilities: startup creates the PUID/PGID account, chowns paths and switches user with gosu. |
+| qBittorrent Gluetun sidecar | Left alone, exception | Already disables escalation. Keeps `NET_ADMIN` and the startup capabilities for tunnel and firewall setup. |
+| Tdarr, Tdarr Node | Changed, exception | Add seccomp and disable escalation. Keep capabilities: s6 starts as root to chown mounts and switch to the configured UID and GID. |
+| Tube Archivist | Changed, exception | Add seccomp, disable escalation and drop `ALL`, then add back `DAC_OVERRIDE` and `FOWNER`. The process runs as root, and the cache PVC holds directories uid 568 wrote before b15ffcd7. Without these two, root cannot create files in a 755 directory it does not own. Startup (v0.6.1) does no chown or user switch, so `CHOWN`, `SETUID` and `SETGID` are not needed. |
+
+### Rollout
+
+After Flux reconciles, check `flux get hr -n downloads` and reconcile any pending changed release
+with `flux reconcile hr -n downloads <release>`. Confirm that the new pod template reached every active
+Deployment, including Recyclarr, and wait with
+`kubectl -n downloads rollout status deployment/<name> --timeout=5m`. Leave scaled-down workloads
+stopped and check them at their next start. Confirm that the next Plex Courses CronJob run completes.
+
+Check Tdarr and Tdarr Node startup and access to their mounts. For Tube Archivist, a pod can stay
+Ready while celery tasks fail, so check the work itself: download one video, confirm its thumbnail
+appears under `/cache`, and search the logs:
+`kubectl -n downloads logs deploy/tubearchivist --since=1h | grep -i permissionerror`.
+
+To decide whether Tube Archivist still needs its two capabilities, list cache directories that root
+could only write through `DAC_OVERRIDE`:
+`kubectl -n downloads exec deploy/tubearchivist -- find /cache ! -user 0 -type d ! -perm -g+w | head`.
+If the list is empty, a later change can remove the `add` line. If not, chown the cache to root once
+in that change first, and list it as its post-merge step.
+
+### Rollback
+
+Revert the PR, or only the affected release's `securityContext` lines, and let Flux reconcile. For an
+immediate stop while the revert is reviewed, run `flux suspend hr -n downloads <release>`, then
+`helm rollback <release> -n downloads`, and resume once the revert has merged.
+
 The tables below preserve the original audit snapshot from #1372; #1609 refreshed the downloads rows.
 
 ## Audited app-template apps (85)
@@ -191,7 +244,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/tdarr` | unset | yes | no | rw | Privilege escalation disabled. s6 starts as root and keeps capabilities to chown mounts and switch to the configured UID and GID. |
 | `downloads/tdarr/inform` | uid 1000 | yes | ALL | rw | RuntimeDefault and drop ALL. |
 | `downloads/tdarr/node` | unset | yes | no | rw | Privilege escalation disabled. s6 starts as root and keeps capabilities to chown mounts and switch to the configured UID and GID. |
-| `downloads/tubearchivist` | unset | yes | ALL | rw | [v0.6.1 startup](https://github.com/tubearchivist/tubearchivist/blob/v0.6.1/docker_assets/run.sh) leaves file ownership unchanged. The root postStart hook can append to root-owned `/etc/group` without capabilities. |
+| `downloads/tubearchivist` | unset | yes | ALL | rw | Drop ALL, then add back DAC_OVERRIDE and FOWNER so root can still write cache directories uid 568 created before b15ffcd7. [v0.6.1 startup](https://github.com/tubearchivist/tubearchivist/blob/v0.6.1/docker_assets/run.sh) leaves file ownership unchanged. |
 | `downloads/tubearchivist/elasticsearch` | nonroot 1000 | yes | ALL | rw | RuntimeDefault and drop ALL. |
 | `downloads/unpackerr` | nonroot 568 | yes | ALL | rw | RuntimeDefault; existing container restrictions retained. |
 | `home-automation/esphome` | unset | no | no | rw | unverified: image user not checked; config PVC |

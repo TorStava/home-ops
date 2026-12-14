@@ -64,7 +64,9 @@ spec:
                     - echo 'ta:x:568:root' >> /etc/group
             securityContext:
               allowPrivilegeEscalation: false
-              capabilities: { drop: [ALL] }
+              # Root keeps write access to cache dirs uid 568 created before b15ffcd7.
+              # Drop these after the cache check in docs/security-context-audit.md (#1609).
+              capabilities: { drop: [ALL], add: [DAC_OVERRIDE, FOWNER] }
     service:
       app:
         controller: tubearchivist
