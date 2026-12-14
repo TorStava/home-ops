@@ -2,7 +2,7 @@
 # yaml-language-server: $schema=https://schemas.tholinka.dev/helm.toolkit.fluxcd.io/helmrelease_v2.json
 # NOT DEPLOYED. No Kustomization lists this folder. ../app/kustomization.yaml copies the chart and
 # the pod spec below into every Docker input of the ResourceSet (hostDisk parts are added there, never
-# here). Keep this file free of hostDisk volumes, mounts, init containers and POD_NAME env.
+# here). Keep this file free of hostDisk volumes, mounts, the prepare-disk init container and POD_NAME env.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -30,8 +30,8 @@ spec:
       namespace: actions-runners
       name: gha-runner-scale-set-controller
     minRunners: 0
-    # One runner: this set writes its work dir and Docker data to the node's system disk (emptyDir), which etcd
-    # shares. Raise only after the checks in docs/actions-runners.md ("Raising caps").
+    # Ignored: only the chart, runner image and template.spec are copied. The caps live in resourceset.yaml
+    # (raise them only after the checks in docs/actions-runners.md, "Raising caps").
     maxRunners: 1
     listenerTemplate:
       spec:
