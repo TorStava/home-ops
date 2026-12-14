@@ -113,9 +113,9 @@ Use the direct Hub registry API host for authenticated Hub pulls when mirroring 
 
 ## Daemon wiring
 
-Each new Docker runner starts [its sidecar](../../kubernetes/apps/actions-runners-docker/runner/app/helmrelease.yaml)
+Each new Docker runner starts [its sidecar](../../kubernetes/apps/actions-runners/scale-sets/docker-source/helmrelease.yaml)
 as the rootless user after preparing the socket and subordinate IDs. That user
-writes `~/.config/docker/daemon.json` before starting Docker. The standalone set
+writes `~/.config/docker/daemon.json` before starting Docker. The source pod spec
 and generated Docker sets share this command. Hub pulls use
 `http://runner-cache.runner-cache.svc.cluster.local:5000` as their mirror.
 Only the two cache Service endpoints are added to `insecure-registries`.
@@ -313,7 +313,7 @@ check for leftover `daemon-probe-` pods and delete yours by name.
 
 ### Check bind mount ownership
 
-The standalone and generated Docker sets use the same ordered ranges in
+The source and generated Docker sets use the same ordered ranges in
 `/etc/subuid` and `/etc/subgid`. Inner root maps to pod ID 1000, IDs 1–999
 map directly, inner 1000 maps to pod 65535, and 1001–65534 map directly.
 This keeps the runner and `nobody` mapped while excluding pod ID 0.

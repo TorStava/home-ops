@@ -377,14 +377,15 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
 
 
 @pytest.mark.parametrize("last, expected", [
-    ("{id: 15}", 0),                         # 1 existing Docker + 22 paired + 2 plain
+    ("{id: 15}", 0),                         # slot 2 pair + 20 paired + 2 plain + last
     ("{id: 15, docker: true}", 1),
     ("{id: 15, docker: true, disabled: true}", 0),
     ("{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}", 0),  # Docker only
 ])
 def test_runner_listener_budget(tmp_path, last, expected):
     slots = range(3, 16)
-    entries = [f"{{id: {n}, docker: true}}" for n in range(3, 14)] + ["{id: 14}", last]
+    fixed = "{id: 2, url: '${RUNNERS_REPO_2_URL}', docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}"
+    entries = [fixed] + [f"{{id: {n}, docker: true}}" for n in range(3, 13)] + ["{id: 13}", "{id: 14}", last]
     write(tmp_path, "kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml",
           f"spec:\n  inputs: [{', '.join(entries)}]\n")
     names = [f"RUNNERS_REPO_{n}_URL" for n in slots]

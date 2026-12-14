@@ -9,6 +9,7 @@ on:
       - scripts/**
       - kubernetes/apps/actions-runners/**
       - kubernetes/apps/actions-runners-docker/**
+      - kubernetes/apps/flux-system/flux-operator/**
       - kubernetes/apps/runner-cache/**
       - docs/runbooks/runner-cache.md
       - kubernetes/apps/observability/scrutiny/app/metrics.py
@@ -31,6 +32,16 @@ jobs:
 
       - name: Check public image access with offline registry fixtures
         run: node --test scripts/tests/runner-cache.mjs
+
+      - name: Install the Flux Operator CLI (renders the runner ResourceSet; version follows the deployed operator)
+        run: |
+          v=$(grep -m1 -oE 'tag: [0-9][0-9.]*' kubernetes/apps/flux-system/flux-operator/app/ocirepository.yaml | cut -d' ' -f2)
+          test -n "$v"
+          base=https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/v${v}
+          curl -fsSL -o /tmp/fo.tgz "${base}/flux-operator_${v}_linux_amd64.tar.gz"
+          curl -fsSL -o /tmp/fo.sums "${base}/flux-operator_${v}_checksums.txt"
+          (cd /tmp && grep " flux-operator_${v}_linux_amd64.tar.gz\$" fo.sums | sed "s| flux-operator_.*| fo.tgz|" | sha256sum -c -)
+          sudo tar -xzf /tmp/fo.tgz -C /usr/local/bin flux-operator
 
       - name: Run pytest
         run: |

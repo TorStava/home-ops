@@ -90,10 +90,10 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
     if not isinstance(inputs, list) or not inputs:
         return errors + [f"{RUNNER_SETS}: keep one disabled input when no slots are active"]
     seen = set()
-    listeners = 1  # The original repository Docker set remains hand-managed.
+    listeners = 0
     fixed = {
         1: {"url": "${RUNNERS_REPO_1_URL}", "maxRunners": 1},
-        2: {"url": "${RUNNERS_REPO_2_URL}", "maxRunners": 1},
+        2: {"url": "${RUNNERS_REPO_2_URL}", "docker": True, "maxRunners": 1, "dockerMaxRunners": 1, "hostDisk": True},
         "org": {"url": "${RUNNERS_BR_ORG_URL}", "maxRunners": 1, "dockerMaxRunners": 1, "hostDisk": True},
     }
     dind_limits = {
@@ -112,7 +112,7 @@ def check_runner_inputs(reserved: set[str], fixtures: list[set[str]]) -> list[st
             if item != {"id": slot, **fixed[slot]} or slot in seen:
                 errors.append(f"{where}: duplicate or changed fixed runner input {slot}")
             seen.add(slot)
-            listeners += 1
+            listeners += 2 if item.get("docker") else 1
             continue
         if unknown := set(item) - allowed:
             errors.append(f"{where}: unknown runner options {unknown}")

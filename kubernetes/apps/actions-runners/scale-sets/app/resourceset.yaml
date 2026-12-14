@@ -12,7 +12,8 @@ spec:
     # work dir and Docker data root to the builders disk (hostDisk), and every set stays at one runner
     # until a loaded test shows the disk latency p99 holds (see docs/actions-runners.md, "Raising caps").
     - { id: 1, url: "${RUNNERS_REPO_1_URL}", maxRunners: 1 }
-    - { id: 2, url: "${RUNNERS_REPO_2_URL}", maxRunners: 1 }
+    # Slot 2's Docker set keeps the runner label k3s-runner-docker.
+    - { id: 2, url: "${RUNNERS_REPO_2_URL}", docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
     - { id: 3, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
     - { id: 4, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
     # hostDisk puts the job work dir and the Docker data root on the builders disk instead of
@@ -45,6 +46,7 @@ spec:
     <<- range $suffix := $suffixes >>
     <<- $name := printf "k3s-runner-%s%s" $id $suffix >>
     <<- if eq $id "1" >><< $name = "k3s-runner" >><< end >>
+    <<- if and (eq $id "2") $suffix >><< $name = "k3s-runner-docker" >><< end >>
     ---
     apiVersion: source.toolkit.fluxcd.io/v1
     kind: OCIRepository
@@ -59,7 +61,7 @@ spec:
       name: << $name >>
       namespace: << $namespace >>
     spec:
-    <<- if not $legacy >>
+    <<- if or (not $legacy) $suffix >>
       releaseName: << $name >>
       targetNamespace: actions-runners<< $suffix >>
     <<- end >>
