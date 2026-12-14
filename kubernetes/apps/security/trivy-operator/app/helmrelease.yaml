@@ -58,6 +58,25 @@ spec:
       specs: []
     trivyOperator:
       scanJobPodPriorityClassName: trivy-scan
+      # The vulnerability database and Trivy's layer cache (/tmp/trivy/.cache, re-downloaded
+      # and rewritten on every scan in the default emptyDir) live on the builders disk, not on
+      # the system disk that also holds etcd. Still on the system disk: the chart's /tmp emptyDir
+      # (it offers no TMPDIR or medium setting), which receives each database download
+      # (oci-download-*, about 1.1 GiB per refresh) and analyzer temp files. Image layers stream
+      # and are not unpacked there. One scan runs at a time, so the directory is never shared.
+      # The type is Directory, not DirectoryOrCreate: if the builders volume is not mounted, the
+      # directory is missing and the pod fails to start instead of writing to the system disk.
+      # The node selector only picks the node; it does not prove the volume is mounted.
+      scanJobNodeSelector:
+        builders-disk: "true"
+      scanJobCustomVolumes:
+        - name: trivy-cache
+          hostPath:
+            path: /var/mnt/builders/trivy-cache
+            type: Directory
+      scanJobCustomVolumesMount:
+        - name: trivy-cache
+          mountPath: /tmp/trivy
       reportResourceLabels: app.kubernetes.io/instance
     trivy:
       image:
