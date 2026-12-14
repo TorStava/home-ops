@@ -89,6 +89,11 @@ spec:
           - name: internal
             namespace: kube-system
             sectionName: https
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/group: Ops
+          gethomepage.dev/name: Healthchecks
+          gethomepage.dev/icon: healthchecks.svg
     persistence:
       data:
         existingClaim: *app
