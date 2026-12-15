@@ -44,6 +44,9 @@ spec:
       scanJobTTL: 5m
       vulnerabilityScannerEnabled: true
       configAuditScannerEnabled: true
+      # ClientServer mode: one in-cluster Trivy server owns the vulnerability databases and the
+      # layer cache; scan pods only talk to it (home-ops#1702).
+      builtInTrivyServer: true
       sbomGenerationEnabled: false
       exposedSecretScannerEnabled: false
       rbacAssessmentScannerEnabled: false
@@ -58,25 +61,14 @@ spec:
       specs: []
     trivyOperator:
       scanJobPodPriorityClassName: trivy-scan
-      # Trivy's cache (/tmp/trivy/.cache: vulnerability and Java databases, layer analysis cache)
-      # is a memory-backed emptyDir, so a scan writes nothing heavy to the system disk that also
-      # holds etcd (home-ops#1702). A hostPath on the builders disk was refused: the namespace
-      # enforces PodSecurity baseline, which forbids hostPath. Memory counts against the memory
-      # limit of the container that writes it, so trivy.resources.limits.memory below is the cap plus
-      # headroom. The cache is empty at the start of every scan (databases are downloaded again)
-      # and one scan runs at a time. Still on the system disk: the chart's own /tmp emptyDir
-      # (no TMPDIR or medium setting in chart 0.39.0), which receives each database download
-      # (oci-download-*, about 1.1 GiB per refresh).
-      scanJobCustomVolumes:
-        - name: trivy-cache
-          emptyDir:
-            medium: Memory
-            sizeLimit: 3Gi
-      scanJobCustomVolumesMount:
-        - name: trivy-cache
-          mountPath: /tmp/trivy
       reportResourceLabels: app.kubernetes.io/instance
     trivy:
+      mode: ClientServer
+      # The server keeps its databases on a PVC on the data pool, not on the system disk that
+      # also holds etcd, so they are downloaded once and refreshed in place.
+      storageClassEnabled: true
+      storageClassName: openebs-zfs-128k
+      storageSize: 5Gi
       image:
         registry: ghcr.io
         repository: aquasecurity/trivy
@@ -88,10 +80,7 @@ spec:
           ephemeralStorage: 512Mi
         limits:
           cpu: 200m
-          # 3Gi memory-backed cache (trivy-cache) plus about 512Mi for the scanner itself.
-          memory: 3584Mi
-          # 2Gi evicted scan pods (vulnerability DB and image layers); 4Gi leaves headroom.
-          # The scan quota does not count ephemeral storage, so it still admits the pod.
+          memory: 1Gi
           ephemeralStorage: 4Gi
     serviceMonitor:
       enabled: true
