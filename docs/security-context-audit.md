@@ -248,7 +248,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/tdarr` | unset | yes | no | rw | Privilege escalation disabled. s6 starts as root and keeps capabilities to chown mounts and switch to the configured UID and GID. |
 | `downloads/tdarr/inform` | uid 1000 | yes | ALL | rw | RuntimeDefault and drop ALL. |
 | `downloads/tdarr/node` | unset | yes | no | rw | Privilege escalation disabled. s6 starts as root and keeps capabilities to chown mounts and switch to the configured UID and GID. |
-| `downloads/tubearchivist` | unset | yes | ALL | rw | Drop ALL with nothing added back; a read-only check found no cache directory that needs root capabilities. [v0.6.1 startup](https://github.com/tubearchivist/tubearchivist/blob/v0.6.1/docker_assets/run.sh) leaves file ownership unchanged. |
+| `downloads/tubearchivist` | unset | yes | ALL | rw | Drop ALL with nothing added back; a read-only check of files and groups found one stale empty file, deleted before rollout; nothing else needs root capabilities. [v0.6.1 startup](https://github.com/tubearchivist/tubearchivist/blob/v0.6.1/docker_assets/run.sh) leaves file ownership unchanged. |
 | `downloads/tubearchivist/elasticsearch` | nonroot 1000 | yes | ALL | rw | RuntimeDefault and drop ALL. |
 | `downloads/unpackerr` | nonroot 568 | yes | ALL | rw | RuntimeDefault; existing container restrictions retained. |
 | `home-automation/esphome` | unset | no | no | rw | unverified: image user not checked; config PVC |
