@@ -17,7 +17,8 @@ spec:
     requests.cpu: 1
     requests.memory: 2560Mi
     limits.cpu: 1
-    limits.memory: 2560Mi
+    # Five scanner containers (Paperless) at 3584Mi each; requests stay small.
+    limits.memory: 18Gi
   scopeSelector:
     matchExpressions:
       - scopeName: PriorityClass
