@@ -179,7 +179,7 @@ stops dropping `ALL` or adds a capability.
 | Subgen | Changed, exception | Add seccomp and disable escalation. Keep capabilities: startup creates the PUID/PGID account, chowns paths and switches user with gosu. |
 | qBittorrent Gluetun sidecar | Left alone, exception | Already disables escalation. Keeps `NET_ADMIN` and the startup capabilities for tunnel and firewall setup. |
 | Tdarr, Tdarr Node | Changed, exception | Add seccomp and disable escalation. Keep capabilities: s6 starts as root to chown mounts and switch to the configured UID and GID. |
-| Tube Archivist | Changed | Add seccomp, disable escalation and drop `ALL`. Root loses `DAC_OVERRIDE` and `FOWNER`, which would matter only for cache directories owned by another user without group write. A read-only check on the live pod found none (below). Startup (v0.6.1) does no chown or user switch. |
+| Tube Archivist | Changed | Add seccomp, disable escalation and drop `ALL`. Root loses `DAC_OVERRIDE` and `FOWNER`, which would matter for any cache file or directory owned by another user that root's groups (0 and 568) cannot write. A read-only check on the live pod found one stale empty file, to be removed before rollout (below). Startup (v0.6.1) does no chown or user switch. |
 
 ### Rollout
 
@@ -195,10 +195,14 @@ appears under `/cache`, and search the logs:
 `kubectl -n downloads logs deploy/tubearchivist --since=1h | grep -i permissionerror`.
 
 Cache ownership check (run before this change, read-only, on the live Tube Archivist pod):
-`kubectl -n downloads exec deploy/tubearchivist -- find /cache ! -user 0 -type d ! -perm -g+w | wc -l`
-returned 0. No directory in the cache needs `DAC_OVERRIDE` or `FOWNER` for root, so drop `ALL`
-stands with nothing added back. If the PermissionError search above ever finds a hit, that check
-is the first thing to rerun; the fix is to chown the cache once, or revert the release.
+`kubectl -n downloads exec deploy/tubearchivist -- find /cache ! -user 0 \( ! -perm -g+w -o \( ! -group 0 ! -group 568 \) \)`
+covers files and groups, not only directories. It listed one file: an empty, stale
+`.ta-root-write-test` (owner 568, mode 0640) that root cannot write without `DAC_OVERRIDE`.
+Before the rollout, a person deletes it (`kubectl -n downloads exec deploy/tubearchivist -- rm /cache/.ta-root-write-test`;
+the app recreates its own test file) and reruns the check: it must print nothing. The database
+`/cache/db.sqlite3` is root-owned with group 568 and mode 0664, so root writes it without the
+capabilities. Then drop `ALL` stands with nothing added back. If the PermissionError search above
+ever finds a hit, rerun the check first; the fix is to chown the cache once, or revert the release.
 
 ### Rollback
 
