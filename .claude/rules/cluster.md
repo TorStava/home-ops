@@ -43,3 +43,4 @@ paths:
 - The runner cache disables NGINX access logs and Zot logs only warnings and errors. Check a cold fill against the Zot catalog and manifest digest. Silent logs cannot prove that a client sent no credentials.
 - RootlessKit consumes subordinate ranges in file order. Keep inner 1000 mapped to pod 65535 so 1001 stays the runner in both maps, and test a bind-mounted write and cleanup as 1001 on a fresh pod.
 - Trivy Operator config audit writes ClusterConfigAuditReports, so its cluster role needs write verbs on them, not only read; a 2Gi ephemeral-storage limit evicts vulnerability scan pods (4Gi now). The scan quota counts CPU and memory only. Keep scans at one job at a time and watch etcd WAL fsync p99 after a resume.
+- The `security` namespace enforces PodSecurity baseline: no hostPath. A memory-backed emptyDir counts against the writing container's memory limit and the scan quota's `limits.memory`, so size all three together (Trivy cache, #1702).
