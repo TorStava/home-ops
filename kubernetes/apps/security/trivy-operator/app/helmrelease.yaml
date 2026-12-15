@@ -62,7 +62,7 @@ spec:
       # is a memory-backed emptyDir, so a scan writes nothing heavy to the system disk that also
       # holds etcd (home-ops#1702). A hostPath on the builders disk was refused: the namespace
       # enforces PodSecurity baseline, which forbids hostPath. Memory counts against the memory
-      # limit of the container that writes it, so trivy.resources.memory below is the cap plus
+      # limit of the container that writes it, so trivy.resources.limits.memory below is the cap plus
       # headroom. The cache is empty at the start of every scan (databases are downloaded again)
       # and one scan runs at a time. Still on the system disk: the chart's own /tmp emptyDir
       # (no TMPDIR or medium setting in chart 0.39.0), which receives each database download

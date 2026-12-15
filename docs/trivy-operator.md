@@ -23,7 +23,6 @@ If reports are missing, check `kubectl -n security logs deployment/trivy-operato
 Scan Jobs must not write heavily to the node's system disk, which also holds etcd: a scan wrote about 40 MB/s to its ephemeral storage there and pushed WAL fsync p99 to 240 ms (home-ops#1702).
 
 - `/tmp/trivy` (Trivy's cache directory `/tmp/trivy/.cache`: the vulnerability and Java databases and the layer analysis cache) is an `emptyDir` with `medium: Memory` and `sizeLimit: 3Gi`, so it lives in node RAM, not on any disk. A hostPath on the builders disk was tried first (#1725) and refused: the `security` namespace enforces PodSecurity baseline, which forbids hostPath, and the level is not changed. The memory counts against the memory limit of the container that writes it, so the scanner containers have a 3.5 GiB limit (3 GiB cache plus about 512 MiB for Trivy); the scan quota limit is 18 GiB for five such containers. The cache is empty when a Job starts, so every scan downloads both databases again (about 1.1 GiB compressed); it is gone when the pod ends. One scan runs at a time, so at most one cache of up to 3 GiB is in RAM.
-- Before resuming, check the node has the headroom: `kubectl top node` against the node's allocatable memory should leave at least 4 GiB free beyond current use.
 - `/tmp` itself is the chart's own `emptyDir` on the system disk. In Trivy v0.77.0 with no maximum image size, image layers stream and are not unpacked there. What lands in `/tmp` is each database download (`oci-download-*`: trivy-db about 148 MiB and java-db about 968 MiB, so about 1.1 GiB per refresh, now once per scan) plus analyzer temp files. Chart 0.39.0 has no setting for its medium or for `TMPDIR`, and a custom volume cannot also mount at `/tmp`, so this part is **not** moved: it is a short burst per scan, not the sustained write rate of #1702, but watch it. If etcd latency still rises during scans, the remaining levers are fewer scans (`operator.scannerReportTTL`, now 24h) or keeping Trivy suspended until etcd moves off the shared disk (#1703).
 - If a scan Job fails with `no space left on device`, or a scan pod is Evicted or OOMKilled, the extracted databases are larger than the 3 GiB cap allows: raise `sizeLimit`, the container memory limit and the quota together.
 - On the first resume, measure the cache during the scan (`kubectl -n security exec <scan pod> -c <container> -- du -sh /tmp/trivy/.cache`), record the size here, and size `sizeLimit`, the memory limit and the quota from it.
@@ -32,12 +31,13 @@ Scan Jobs must not write heavily to the node's system disk, which also holds etc
 
 Use this for any suspend and resume of the operator:
 
-1. `flux -n security resume helmrelease trivy-operator`, then `kubectl -n security scale deploy/trivy-operator --replicas=1` (the HelmRelease has no drift detection, so resume does not undo a manual scale to 0).
-2. `kubectl -n security logs deploy/trivy-operator | grep -c forbidden` should print 0.
-3. `kubectl -n security get jobs -w`: one scan Job completes and no pod is Evicted.
-4. While that Job runs, confirm the cache is in memory: `kubectl -n security get pod -l job-name -o yaml` shows `trivy-cache` as `emptyDir` with `medium: Memory`, and the scan pod's memory stays below its limit. In Prometheus, `rate(node_disk_written_bytes_total[1m])` for the system disk device (node-exporter, `device` label) should show only the roughly 1.1 GiB `/tmp` download burst, not a sustained 40 MB/s.
-5. Compare `kubectl get clusterconfigauditreports --no-headers | wc -l` with `kubectl get pv --no-headers | wc -l`.
-6. Watch etcd for 30 minutes: `histogram_quantile(0.99, sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))` stays flat and below 100 ms (it spiked once on the first resume).
-7. If p99 goes above 100 ms, suspend again: `flux -n security suspend helmrelease trivy-operator`, then scale to 0.
+1. Check the node headroom first: the cache (3 GiB) plus about 512 MiB per scanner container in the pod, so about 5.5 GiB for a five-container workload such as Paperless (4 GiB covers a single-container scan only). `kubectl top node` against the node's allocatable memory must leave that much free beyond current use.
+2. `flux -n security resume helmrelease trivy-operator`, then `kubectl -n security scale deploy/trivy-operator --replicas=1` (the HelmRelease has no drift detection, so resume does not undo a manual scale to 0).
+3. `kubectl -n security logs deploy/trivy-operator | grep -c forbidden` should print 0.
+4. `kubectl -n security get jobs -w`: one scan Job completes and no pod is Evicted.
+5. While that Job runs, confirm the cache is in memory: `kubectl -n security get pod -l job-name -o yaml` shows `trivy-cache` as `emptyDir` with `medium: Memory`, and the scan pod's memory stays below its limit. In Prometheus, `rate(node_disk_written_bytes_total[1m])` for the system disk device (node-exporter, `device` label) should show only the roughly 1.1 GiB `/tmp` download burst, not a sustained 40 MB/s.
+6. Compare `kubectl get clusterconfigauditreports --no-headers | wc -l` with `kubectl get pv --no-headers | wc -l`.
+7. Watch etcd for 30 minutes: `histogram_quantile(0.99, sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))` stays flat and below 100 ms (it spiked once on the first resume).
+8. If p99 goes above 100 ms, suspend again: `flux -n security suspend helmrelease trivy-operator`, then scale to 0.
 
 Concurrency stays at one scan Job; do not raise it.
