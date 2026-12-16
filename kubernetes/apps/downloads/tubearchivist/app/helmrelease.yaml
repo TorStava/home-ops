@@ -64,7 +64,8 @@ spec:
                     - echo 'ta:x:568:root' >> /etc/group
             securityContext:
               allowPrivilegeEscalation: false
-              capabilities: { drop: [ALL] }
+              # /youtube is owned 568:ta with modes 640/750: root needs DAC_OVERRIDE and FOWNER to write it.
+              capabilities: { drop: [ALL], add: [DAC_OVERRIDE, FOWNER] }
     service:
       app:
         controller: tubearchivist

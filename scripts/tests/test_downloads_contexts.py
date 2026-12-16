@@ -17,12 +17,14 @@ RELEASES = [
 ]
 
 # Containers that keep capabilities, as documented in docs/security-context-audit.md.
-# These four do not drop ALL; every other container drops ALL and adds nothing.
+# The first four do not drop ALL. Tube Archivist drops ALL and adds back DAC_OVERRIDE and FOWNER
+# (its /youtube tree is owned 568:ta with 640/750 modes). Every other container drops ALL and adds nothing.
 EXCEPTIONS = {
     ("bazarr/subgen", "containers", "app"),
     ("qbittorrent/app", "initContainers", "gluetun"),
     ("tdarr/app", "containers", "app"),
     ("tdarr/node", "containers", "node"),
+    ("tubearchivist/app", "containers", "app"),
 }
 
 

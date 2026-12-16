@@ -157,7 +157,7 @@ affected release's context changes and follow the rollback procedure above.
 
 This pass covers all 23 downloads releases. Every controller now uses pod-level `RuntimeDefault`, and
 every container and init container disables privilege escalation. Users, groups, root filesystem modes,
-mounts, ports and startup commands are unchanged. Four containers keep capabilities, listed below.
+mounts, ports and startup commands are unchanged. Five containers keep capabilities, listed below.
 These are manifest checks. A successful render does not prove that a process starts or that it can
 write existing data.
 
@@ -179,7 +179,7 @@ stops dropping `ALL` or adds a capability.
 | Subgen | Changed, exception | Add seccomp and disable escalation. Keep capabilities: startup creates the PUID/PGID account, chowns paths and switches user with gosu. |
 | qBittorrent Gluetun sidecar | Left alone, exception | Already disables escalation. Keeps `NET_ADMIN` and the startup capabilities for tunnel and firewall setup. |
 | Tdarr, Tdarr Node | Changed, exception | Add seccomp and disable escalation. Keep capabilities: s6 starts as root to chown mounts and switch to the configured UID and GID. |
-| Tube Archivist | Changed | Add seccomp, disable escalation and drop `ALL`. Root loses `DAC_OVERRIDE` and `FOWNER`, which would matter for any cache file or directory owned by another user that root's groups (0 and 568) cannot write. A read-only check on the live pod found one stale empty file, to be removed before rollout (below). Startup (v0.6.1) does no chown or user switch. |
+| Tube Archivist | Changed | Add seccomp, disable escalation and drop `ALL`, then add back `DAC_OVERRIDE` and `FOWNER`. The `/youtube` media tree is owned `568:ta` (mount root mode 770) with files at 640 and directories at 750, so root, which is in group 568 but has no group write on them, could not add files to existing channel directories or delete and replace files without those two capabilities. Downloads would fail while the pod stays Ready. The `/cache` check below found one stale empty file, to be removed before rollout. Startup (v0.6.1) does no chown or user switch. |
 
 ### Rollout
 
@@ -203,6 +203,10 @@ the app recreates its own test file) and reruns the check: it must print nothing
 `/cache/db.sqlite3` is root-owned with group 568 and mode 0664, so root writes it without the
 capabilities. Then drop `ALL` stands with nothing added back. If the PermissionError search above
 ever finds a hit, rerun the check first; the fix is to chown the cache once, or revert the release.
+
+Media tree check (read-only, on the live pod): `/youtube` held 7038 files at mode 640 and 224
+directories at mode 750, all owned `568:ta`; the mount root is `568:ta` at 770. Root is in group
+568 but has no group write on those files and directories, so `DAC_OVERRIDE` and `FOWNER` stay.
 
 ### Rollback
 
@@ -248,7 +252,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/tdarr` | unset | yes | no | rw | Privilege escalation disabled. s6 starts as root and keeps capabilities to chown mounts and switch to the configured UID and GID. |
 | `downloads/tdarr/inform` | uid 1000 | yes | ALL | rw | RuntimeDefault and drop ALL. |
 | `downloads/tdarr/node` | unset | yes | no | rw | Privilege escalation disabled. s6 starts as root and keeps capabilities to chown mounts and switch to the configured UID and GID. |
-| `downloads/tubearchivist` | unset | yes | ALL | rw | Drop ALL with nothing added back; a read-only check of files and groups found one stale empty file, deleted before rollout; nothing else needs root capabilities. [v0.6.1 startup](https://github.com/tubearchivist/tubearchivist/blob/v0.6.1/docker_assets/run.sh) leaves file ownership unchanged. |
+| `downloads/tubearchivist` | unset | yes | ALL, adds DAC_OVERRIDE, FOWNER | rw | Root must write the `568:ta` media tree (files 640, directories 750); a read-only check of `/cache` found one stale empty file, deleted before rollout. [v0.6.1 startup](https://github.com/tubearchivist/tubearchivist/blob/v0.6.1/docker_assets/run.sh) leaves file ownership unchanged. |
 | `downloads/tubearchivist/elasticsearch` | nonroot 1000 | yes | ALL | rw | RuntimeDefault and drop ALL. |
 | `downloads/unpackerr` | nonroot 568 | yes | ALL | rw | RuntimeDefault; existing container restrictions retained. |
 | `home-automation/esphome` | unset | no | no | rw | unverified: image user not checked; config PVC |
