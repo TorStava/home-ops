@@ -2,7 +2,7 @@
 # The Trivy server has no token, so anything that can reach 4954 can write to its layer cache
 # (PutArtifact/PutBlob) and make a vulnerable image look clean. Only scan pods (label set by the
 # operator on every vulnerability scan Job's pod) in this namespace may call it. The operator pod
-# may only GET /healthz (it checks the server before it submits each scan Job; L7 rule through
+# may only GET /healthz (it checks the server before it submits scan Jobs and caches a success for 10 hours; L7 rule through
 # the Cilium Envoy proxy). Cilium still allows traffic with the host identity, so kubelet probes
 # work, but port-forward, hostNetwork pods on this single node and the API server's services
 # proxy path also pass; only trivy.serverToken would close them.
