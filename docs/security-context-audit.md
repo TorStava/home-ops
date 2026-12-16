@@ -1,18 +1,15 @@
 # securityContext audit
 
-State of pod and container `securityContext` for every HelmRelease under `kubernetes/apps/`, what blocks
-hardening, and the small batch hardened in the same change (issue #1372). Read from the manifests, not from
-live pods: a chart or image may add defaults the values do not show.
+The original audit (#1372) covered 107 HelmReleases under `kubernetes/apps/`, including 84 app-template
+releases and 23 upstream charts. The downloads update (#1609) refreshed those rows for downloads and
+added Unpackerr. The tables now cover **108 releases** (85 app-template and 23 upstream).
 
-**107 HelmReleases**: 84 take app-template values (one release, `default/echo`, names its chart source
-`echo` but that source is app-template) and 23 use an upstream chart. Every one is in a table below.
-
-Reproduce the list and the count (the script needs PyYAML, `pip install pyyaml`, or the repo's venv):
+At the time of #1609, the full inventory counted **123 releases** (96 with app-template values and 27
+upstream). The script reads the manifests. Charts and images may supply additional defaults at runtime.
+Run it with PyYAML installed to see the current list and count.
 
 ```sh
-rg -l '^kind: HelmRelease$' kubernetes/apps | wc -l           # 107 files, one release each
-rg --no-filename '^kind: HelmRelease$' kubernetes/apps | wc -l # 107
-python3 scripts/securitycontext-inventory.py                   # one line per release: path, name, chart, user, seccomp, caps, rootfs, privileged
+python3 scripts/securitycontext-inventory.py
 python3 scripts/securitycontext-inventory.py --count
 ```
 
@@ -24,7 +21,7 @@ the image decides, normally root); **seccomp** is `seccompProfile: RuntimeDefaul
 **caps** is `capabilities.drop: [ALL]` on at least one container; **rootfs** is `readOnlyRootFilesystem` on at
 least one container. A `uid 0` value or a container-level `runAsUser` is noted in the last column.
 
-## What was hardened
+## What was hardened in #1372
 
 Four stateless apps, each with a chart that exposes the values and an image that already runs as a
 non-root user. No media, database, VPN, NFS or hostPath volume.
@@ -156,9 +153,70 @@ the build and gateway, browser capture and search, and writes to existing storag
 responses even when a pod is Ready. If startup or a functional check regresses, revert the
 affected release's context changes and follow the rollback procedure above.
 
-The tables below preserve the original audit snapshot from #1372.
+## Downloads follow-up (#1609)
 
-## Inventory: app-template apps (84)
+This pass covers all 23 downloads releases. Every controller now uses pod-level `RuntimeDefault`, and
+every container and init container disables privilege escalation. Users, groups, root filesystem modes,
+mounts, ports and startup commands are unchanged. Five containers keep capabilities, listed below.
+These are manifest checks. A successful render does not prove that a process starts or that it can
+write existing data.
+
+In the [inventory](../scripts/securitycontext-inventory.py), downloads releases without explicit seccomp
+fall from 21 to 0. Releases missing either seccomp or a drop of `ALL` fall from 21 to 3. The
+[regression test](../scripts/tests/test_downloads_contexts.py) checks each controller and each regular
+and init container in the 21 changed releases. It fails if a container outside the exception list
+stops dropping `ALL` or adds a capability.
+
+### Release decisions
+
+| Release | Status | Change or reason |
+| --- | --- | --- |
+| Bazarr, Bazarr 4K | Left alone | The pod and both containers already declare all three controls. |
+| Jellyseerr, Lidarr, Maintainerr, Plex Courses, Prowlarr, Radarr, Radarr 4K, Recyclarr, SABnzbd, Sonarr, Sonarr 4K, Tautulli, Unpackerr | Changed | Add seccomp only. The existing container settings already disable escalation and drop all capabilities. |
+| FlareSolverr | Changed | Add all three controls. The image runs as an unprivileged user and starts Chromium without its sandbox. |
+| Tdarr Inform, Tube Archivist Elasticsearch | Changed | Add all three controls. Both already start as uid 1000. |
+| qBittorrent | Changed | Add seccomp, and disable escalation and drop `ALL` for the VueTorrent git-sync container. |
+| Subgen | Changed, exception | Add seccomp and disable escalation. Keep capabilities: startup creates the PUID/PGID account, chowns paths and switches user with gosu. |
+| qBittorrent Gluetun sidecar | Left alone, exception | Already disables escalation. Keeps `NET_ADMIN` and the startup capabilities for tunnel and firewall setup. |
+| Tdarr, Tdarr Node | Changed, exception | Add seccomp and disable escalation. Keep capabilities: s6 starts as root to chown mounts and switch to the configured UID and GID. |
+| Tube Archivist | Changed, exception | Add seccomp, disable escalation and drop `ALL`, then add back `DAC_OVERRIDE` and `FOWNER`. The `/youtube` media tree is owned `568:ta` (mount root mode 770) with files at 640 and directories at 750, so root, which is in group 568 but has no group write on them, could not add files to existing channel directories or delete and replace files without those two capabilities. Downloads would fail while the pod stays Ready. The `/cache` check below found one stale empty file, deleted on Wed 16 Dec 2026. Startup (v0.6.1) does no chown or user switch. |
+
+### Rollout
+
+After Flux reconciles, check `flux get hr -n downloads` and reconcile any pending changed release
+with `flux reconcile hr -n downloads <release>`. Confirm that the new pod template reached every active
+Deployment, including Recyclarr, and wait with
+`kubectl -n downloads rollout status deployment/<name> --timeout=5m`. Leave scaled-down workloads
+stopped and check them at their next start. Confirm that the next Plex Courses CronJob run completes.
+
+Check Tdarr and Tdarr Node startup and access to their mounts. For Tube Archivist, a pod can stay
+Ready while celery tasks fail, so check the work itself: download one video, confirm its thumbnail
+appears under `/cache`, and search the logs:
+`kubectl -n downloads logs deploy/tubearchivist-web --since=1h | grep -i permissionerror`.
+
+Cache ownership check (read-only, run on the live Tube Archivist pod before this change):
+`kubectl -n downloads exec deploy/tubearchivist-web -- find /cache ! -user 0 \( ! -perm -g+w -o \( ! -group 0 ! -group 568 \) \)`
+covers files and groups, not only directories. It listed one file: an empty, stale
+`.ta-root-write-test` (owner 568, mode 0640) that root cannot write without `DAC_OVERRIDE`.
+A person deleted it on Wed 16 Dec 2026 (`kubectl -n downloads exec deploy/tubearchivist-web -- rm /cache/.ta-root-write-test`;
+the app recreates its own test file) and reran the check: it printed nothing. The database
+`/cache/db.sqlite3` is root-owned with group 568 and mode 0664, so root writes it without the
+capabilities. This check only explains the stale file; `DAC_OVERRIDE` and `FOWNER` stay for the media tree (below). If the PermissionError search above
+ever finds a hit, rerun the check first; the fix is to chown the cache once, or revert the release.
+
+Media tree check (read-only, on the live pod): `/youtube` held 7038 files at mode 640 and 224
+directories at mode 750, all owned `568:ta`; the mount root is `568:ta` at 770. Root is in group
+568 but has no group write on those files and directories, so `DAC_OVERRIDE` and `FOWNER` stay.
+
+### Rollback
+
+Revert the PR, or only the affected release's `securityContext` lines, and let Flux reconcile. For an
+immediate stop while the revert is reviewed, run `flux suspend hr -n downloads <release>`, then
+`helm rollback <release> -n downloads`, and resume once the revert has merged.
+
+The tables below preserve the original audit snapshot from #1372; #1609 refreshed the downloads rows.
+
+## Audited app-template apps (85)
 
 Notes come from the values (volumes, sidecars, images); `unverified` rows were not run read-only or as another
 user.
@@ -176,26 +234,27 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `default/echo` | nonroot 65534 | yes | ALL | ro | done: seccomp added here; app moved to port 8080 (Service keeps 80) |
 | `downloads/bazarr/bazarr` | nonroot 568 | yes | ALL | ro | done earlier (hardened); NFS mount, git-sync sidecar |
 | `downloads/bazarr/bazarr-4k` | nonroot 568 | yes | ALL | ro | done earlier (hardened); NFS mount, git-sync sidecar |
-| `downloads/bazarr/subgen` | unset | no | no | rw | unverified: Whisper image, NFS media; user not checked |
-| `downloads/flaresolverr` | unset | no | no | rw | unverified: headless browser; needs a tested non-root uid and shm |
-| `downloads/jellyseerr` | unset | no | ALL | ro | media: Arr stack, config state; seccomp only left |
-| `downloads/lidarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
-| `downloads/maintainerr` | nonroot 568 | no | ALL | rw | media: Plex/Arr state; rootfs writable |
-| `downloads/plex-courses` | nonroot 568 | no | ALL | ro | media: NFS media mount |
-| `downloads/prowlarr` | nonroot 568 | no | ALL | ro | media: Arr stack, indexer state |
-| `downloads/qbittorrent` | nonroot 568 | no | ALL | ro | vpn: gluetun sidecar, NFS |
-| `downloads/radarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
-| `downloads/radarr-4k` | nonroot 568 | no | ALL | ro | media: NFS media mount |
-| `downloads/recyclarr` | nonroot 568 | no | ALL | ro | media: Arr stack config |
-| `downloads/sabnzbd` | nonroot 568 | no | ALL | ro | media: NFS downloads |
-| `downloads/sonarr` | nonroot 568 | no | ALL | ro | media: NFS media mount |
-| `downloads/sonarr-4k` | nonroot 568 | no | ALL | ro | media: NFS media mount |
-| `downloads/tautulli` | nonroot 568 | no | ALL | ro | media: Plex stats state |
-| `downloads/tdarr` | unset | no | no | rw | media: runs as uid 0 with CHOWN, NFS |
-| `downloads/tdarr/inform` | uid 1000 | no | no | rw | unverified: image user not documented; state PVC |
-| `downloads/tdarr/node` | unset | no | no | rw | media: runs as uid 0 with CHOWN (container-level), NFS |
-| `downloads/tubearchivist` | unset | no | no | rw | media: NFS, CHOWN init, Elasticsearch |
-| `downloads/tubearchivist/elasticsearch` | nonroot 1000 | no | no | rw | db: Elasticsearch; seccomp and caps untested |
+| `downloads/bazarr/subgen` | unset | yes | no | rw | RuntimeDefault; startup creates the PUID/PGID account, chowns paths, and switches user with gosu. |
+| `downloads/flaresolverr` | unset | yes | ALL | rw | RuntimeDefault and drop ALL. |
+| `downloads/jellyseerr` | unset | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/lidarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/maintainerr` | nonroot 568 | yes | ALL | rw | RuntimeDefault; existing container restrictions retained. |
+| `downloads/plex-courses` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/prowlarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/qbittorrent` | nonroot 568 | yes | ALL | ro | RuntimeDefault; the Gluetun VPN sidecar keeps NET_ADMIN and its startup capabilities for tunnel and firewall setup. |
+| `downloads/radarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/radarr-4k` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/recyclarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/sabnzbd` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/sonarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/sonarr-4k` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/tautulli` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/tdarr` | unset | yes | no | rw | Privilege escalation disabled. s6 starts as root and keeps capabilities to chown mounts and switch to the configured UID and GID. |
+| `downloads/tdarr/inform` | uid 1000 | yes | ALL | rw | RuntimeDefault and drop ALL. |
+| `downloads/tdarr/node` | unset | yes | no | rw | Privilege escalation disabled. s6 starts as root and keeps capabilities to chown mounts and switch to the configured UID and GID. |
+| `downloads/tubearchivist` | unset | yes | ALL, adds DAC_OVERRIDE, FOWNER | rw | Root must write the `568:ta` media tree (files 640, directories 750); a read-only check of `/cache` found one stale empty file, deleted before rollout. [v0.6.1 startup](https://github.com/tubearchivist/tubearchivist/blob/v0.6.1/docker_assets/run.sh) leaves file ownership unchanged. |
+| `downloads/tubearchivist/elasticsearch` | nonroot 1000 | yes | ALL | rw | RuntimeDefault and drop ALL. |
+| `downloads/unpackerr` | nonroot 568 | yes | ALL | rw | RuntimeDefault; existing container restrictions retained. |
 | `home-automation/esphome` | unset | no | no | rw | unverified: image user not checked; config PVC |
 | `home-automation/node-red` | nonroot 1000 | no | no | rw | unverified: flow state and device nodes |
 | `immich-direct/photos-direct` | nonroot 1000 | yes | ALL | ro | -: already hardened |
@@ -255,11 +314,11 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/vikunja` | nonroot 1000 | no | ALL | rw | db: state; seccomp only left |
 | `self-hosted/watchstate` | nonroot 1000 | no | no | rw | media: Plex/Jellyfin sync state |
 
-## Inventory: upstream charts (23)
+## Audited upstream charts (23)
 
 These set their context through the chart's own values, which the script cannot read, so there is no context
 column: check the chart's rendered output (`flux-local build helmrelease`) before adding values. None was
-changed here. Every release is listed.
+changed here.
 
 | App | Chart | Note |
 | --- | --- | --- |

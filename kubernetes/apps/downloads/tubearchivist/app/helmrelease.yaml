@@ -24,6 +24,7 @@ spec:
   values:
     defaultPodOptions:
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         supplementalGroups: [568]
     controllers:
       tubearchivist:
@@ -62,9 +63,9 @@ spec:
                     - -c
                     - echo 'ta:x:568:root' >> /etc/group
             securityContext:
-              capabilities:
-                add:
-                  - CHOWN
+              allowPrivilegeEscalation: false
+              # /youtube is owned 568:ta with modes 640/750: root needs DAC_OVERRIDE and FOWNER to write it.
+              capabilities: { drop: [ALL], add: [DAC_OVERRIDE, FOWNER] }
     service:
       app:
         controller: tubearchivist

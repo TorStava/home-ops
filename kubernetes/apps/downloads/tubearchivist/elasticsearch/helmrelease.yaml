@@ -23,6 +23,9 @@ spec:
       elasticsearch:
         containers:
           app:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: [ALL] }
             image:
               repository: docker.elastic.co/elasticsearch/elasticsearch
               tag: 9.5.5
@@ -41,6 +44,7 @@ spec:
                 memory: 512Mi
     defaultPodOptions:
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
