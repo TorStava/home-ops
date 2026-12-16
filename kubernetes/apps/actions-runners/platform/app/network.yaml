@@ -30,6 +30,13 @@ spec:
           rules:
             dns:
               - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:app.kubernetes.io/name: dockerhub-mirror
+      toPorts:
+        - ports:
+            - {port: "5000", protocol: TCP}
     - toFQDNs:
         - matchName: ${RUNNERS_GITHUB_DOMAIN}
         - matchPattern: "*.${RUNNERS_GITHUB_DOMAIN}"

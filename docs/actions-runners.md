@@ -329,9 +329,9 @@ unconfined profiles and a TUN device succeeded under privileged namespace enforc
 subordinate ID ranges fit within the 65,536 IDs mapped into the pod. Baseline rejects the
 unconfined profiles; a future node-local seccomp profile may allow a lower enforcement level.
 
-The rootless daemon uses the [runner cache](runbooks/runner-cache.md#daemon-wiring)
-on TCP 5000 for Hub and TCP 5001 for public MCR pulls. Both fall back to
-their origins. Keep private pulls direct.
+The rootless daemon uses the [Distribution mirror](registry-cache.md#docker-runners)
+on TCP 5000 for public Hub pulls and the [runner cache](runbooks/runner-cache.md#daemon-wiring)
+on TCP 5001 for public MCR pulls. Both fall back to their origins. Keep private pulls direct.
 
 ### Organization Docker jobs
 

@@ -63,8 +63,9 @@ Today these workloads have a policy, in the files named:
 
 | Namespace | Workload | Kind | File |
 | --- | --- | --- | --- |
-| `actions-runners` | runner pods (default deny; DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners/platform/app/network.yaml` |
-| `actions-runners-docker` | every pod (default deny; runner DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
+| `actions-runners` | runner pods (default deny; DNS, HTTPS allow-list and Docker Hub mirror) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners/platform/app/network.yaml` |
+| `actions-runners-docker` | every pod (default deny; runners can reach DNS, the HTTPS allow-list and both runner caches) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
+| `kube-system` | Docker Hub mirror (runner pod ingress on TCP 5000, DNS and Hub HTTPS egress) | CiliumNetworkPolicy | `kubernetes/apps/kube-system/dockerhub-mirror/app/ciliumnetworkpolicy.yaml` |
 | `database` | Dragonfly cluster | NetworkPolicy | `kubernetes/apps/database/dragonfly/cluster/networkpolicy.yaml`, `kubernetes/components/dragonfly/networkpolicy-prometheus.yaml` |
 | `database` | CNPG operator, Barman Cloud plugin, PostgreSQL cluster and pgAdmin | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/database/cnpg/` |
 | `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |

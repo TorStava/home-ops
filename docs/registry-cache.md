@@ -1,8 +1,29 @@
 # Registry pull-through cache
 
-The `registry-cache` Deployment in `kube-system` provides mirrors for Docker Hub, GHCR and Quay. The three instances listen on node loopback ports 5001, 5002 and 5003 respectively. There is no Kubernetes Service or public route. Distribution fetches public content anonymously and uses the upstream registry's blob redirects. Talos retains the default HTTPS endpoint for each registry, including the existing Docker Hub origin credentials.
+The `registry-cache` Deployment in `kube-system` provides node-local mirrors for Docker Hub, GHCR and Quay. The three instances listen on node loopback ports 5001, 5002 and 5003 respectively. There is no Kubernetes Service or public route. Distribution fetches public content anonymously and uses the upstream registry's blob redirects. Talos retains the default HTTPS endpoint for each registry, including the existing Docker Hub origin credentials.
 
-## Rollout and rollback
+## Docker runners
+
+Rootless Docker uses the `dockerhub-mirror` ClusterIP Service in `kube-system` on TCP 5000 for public Hub pulls. Its Distribution pod uses pod networking. Cilium allows pod ingress only from runner-labeled pods in `actions-runners` and `actions-runners-docker`, and allows mirror egress to cluster DNS and the Hub registry, token service and blob CDNs over HTTPS. The upstreams use the existing `RUNNERS_CACHE_DOCKER_DOMAIN`, `RUNNERS_CACHE_AUTH_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN` and `RUNNERS_DOCKER_LEGACY_CDN_DOMAIN` keys.
+
+Repeated pulls can reuse cached content. Cold pulls and mutable tag checks can still hit Hub's anonymous rate limits. Cached digests can remain available until expiry if the upstream changes visibility. Docker retains the HTTPS origin as fallback. Use the direct Hub registry API for authenticated pulls and keep credentials off the HTTP Service. The [runner image cache](runbooks/runner-cache.md) continues to serve MCR and explicitly prefixed pulls.
+
+### Verify a runner pull
+
+After Flux reconciles, check that the new Deployment is ready. Start a fresh Docker runner job on the affected scale set and set `POD` to its pod name. Set `IMAGE` to a small public Hub image pinned to a platform digest and absent from the daemon. Use its normal Hub reference so the pull exercises daemon mirror selection.
+
+```sh
+kubectl -n kube-system rollout status deploy/dockerhub-mirror --timeout=5m
+kubectl -n actions-runners-docker exec "$POD" -c runner -- docker info --format '{{json .RegistryConfig.Mirrors}}'
+kubectl -n actions-runners-docker exec "$POD" -c runner -- docker pull "$IMAGE"
+kubectl -n kube-system logs deploy/dockerhub-mirror -c registry --since=5m
+```
+
+Confirm that Docker lists the `dockerhub-mirror` Service and that its logs show successful manifest and blob requests matching the pull. A successful pull alone can come from the origin. Compare the digest and repeat from a second fresh daemon to exercise the warm cache. Retry the affected workflow once the probe passes. From a pod in another namespace, resolve the Service and verify that a request to `/v2/` times out.
+
+For rollback, restore the previous runner daemon configuration in Git so new runner pods use the Zot mirror for Hub. Let active jobs finish and Flux reconcile the revert before removing the Distribution Deployment and its policies.
+
+## Node cache rollout and rollback
 
 1. After merge, wait for Flux to reconcile the Deployment and verify that it is ready with `kubectl -n kube-system rollout status deploy/registry-cache --timeout=5m`.
 2. From an operator checkout with Talos credentials, run `task talos:generate-config` and then `task talos:apply-node IP=192.0.2.10 MODE=no-reboot`. Replace the documentation address with the node address. If Talos rejects the no-reboot apply, schedule a maintenance window before using the default apply mode.
@@ -44,7 +65,7 @@ kubectl -n kube-system rollout status deploy/registry-cache --timeout=5m
 
 ## Storage and logs
 
-Each cache has a 4 GiB disk-backed `emptyDir`. Kubelet can evict the pod when a volume exceeds its threshold. Distribution expires cached manifests and blobs after seven days with deletion enabled. A pod replacement, including a rollout, starts with empty caches. If disk use causes repeated eviction, confirm the reason in pod events before adjusting the limits.
+Each Distribution instance has a 4 GiB disk-backed `emptyDir`. Kubelet can evict the pod when a volume exceeds its threshold. Distribution expires cached manifests and blobs after seven days with deletion enabled. A pod replacement, including a rollout, starts with empty caches. If disk use causes repeated eviction, confirm the reason in pod events before adjusting the limits.
 
 Use `kubectl -n kube-system logs deploy/registry-cache -c "$CACHE"` to inspect the selected upstream's JSON request logs. Share only sanitized excerpts.
 
