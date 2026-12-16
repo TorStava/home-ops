@@ -179,7 +179,7 @@ stops dropping `ALL` or adds a capability.
 | Subgen | Changed, exception | Add seccomp and disable escalation. Keep capabilities: startup creates the PUID/PGID account, chowns paths and switches user with gosu. |
 | qBittorrent Gluetun sidecar | Left alone, exception | Already disables escalation. Keeps `NET_ADMIN` and the startup capabilities for tunnel and firewall setup. |
 | Tdarr, Tdarr Node | Changed, exception | Add seccomp and disable escalation. Keep capabilities: s6 starts as root to chown mounts and switch to the configured UID and GID. |
-| Tube Archivist | Changed, exception | Add seccomp, disable escalation and drop `ALL`, then add back `DAC_OVERRIDE` and `FOWNER`. The `/youtube` media tree is owned `568:ta` (mount root mode 770) with files at 640 and directories at 750, so root, which is in group 568 but has no group write on them, could not add files to existing channel directories or delete and replace files without those two capabilities. Downloads would fail while the pod stays Ready. The `/cache` check below found one stale empty file, to be removed before rollout. Startup (v0.6.1) does no chown or user switch. |
+| Tube Archivist | Changed, exception | Add seccomp, disable escalation and drop `ALL`, then add back `DAC_OVERRIDE` and `FOWNER`. The `/youtube` media tree is owned `568:ta` (mount root mode 770) with files at 640 and directories at 750, so root, which is in group 568 but has no group write on them, could not add files to existing channel directories or delete and replace files without those two capabilities. Downloads would fail while the pod stays Ready. The `/cache` check below found one stale empty file, deleted on Wed 16 Dec 2026. Startup (v0.6.1) does no chown or user switch. |
 
 ### Rollout
 
@@ -194,12 +194,12 @@ Ready while celery tasks fail, so check the work itself: download one video, con
 appears under `/cache`, and search the logs:
 `kubectl -n downloads logs deploy/tubearchivist-web --since=1h | grep -i permissionerror`.
 
-Cache ownership check (run before this change, read-only, on the live Tube Archivist pod):
+Cache ownership check (read-only, run on the live Tube Archivist pod before this change):
 `kubectl -n downloads exec deploy/tubearchivist-web -- find /cache ! -user 0 \( ! -perm -g+w -o \( ! -group 0 ! -group 568 \) \)`
 covers files and groups, not only directories. It listed one file: an empty, stale
 `.ta-root-write-test` (owner 568, mode 0640) that root cannot write without `DAC_OVERRIDE`.
-Before the rollout, a person deletes it (`kubectl -n downloads exec deploy/tubearchivist-web -- rm /cache/.ta-root-write-test`;
-the app recreates its own test file) and reruns the check: it must print nothing. The database
+A person deleted it on Wed 16 Dec 2026 (`kubectl -n downloads exec deploy/tubearchivist-web -- rm /cache/.ta-root-write-test`;
+the app recreates its own test file) and reran the check: it printed nothing. The database
 `/cache/db.sqlite3` is root-owned with group 568 and mode 0664, so root writes it without the
 capabilities. This check only explains the stale file; `DAC_OVERRIDE` and `FOWNER` stay for the media tree (below). If the PermissionError search above
 ever finds a hit, rerun the check first; the fix is to chown the cache once, or revert the release.
