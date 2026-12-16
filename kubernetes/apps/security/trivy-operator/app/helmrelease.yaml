@@ -44,8 +44,8 @@ spec:
       scanJobTTL: 5m
       vulnerabilityScannerEnabled: true
       configAuditScannerEnabled: true
-      # ClientServer mode: one in-cluster Trivy server owns the vulnerability databases and the
-      # layer cache; scan pods only talk to it (home-ops#1702).
+      # ClientServer mode: one in-cluster Trivy server owns the vulnerability database and the
+      # layer cache; scan pods only talk to it (the Java database is the exception, see below) (home-ops#1702).
       builtInTrivyServer: true
       sbomGenerationEnabled: false
       exposedSecretScannerEnabled: false
@@ -61,6 +61,21 @@ spec:
       specs: []
     trivyOperator:
       scanJobPodPriorityClassName: trivy-scan
+      # In client mode the server owns the vulnerability database, but Trivy v0.77.0 still
+      # downloads the Java database inside the scan container on the first JAR it finds (about
+      # 968 MiB plus the extracted copy, into /tmp/trivy/.cache/java-db). Without a volume that
+      # lands in the chart's /tmp emptyDir on the system disk that also holds etcd, so this
+      # path is a memory-backed emptyDir shared by the pod's scanner containers (home-ops#1702).
+      # Memory counts against the memory limit of the container that writes it, hence the
+      # limit below and the scan quota. The rest of /tmp stays on the system disk.
+      scanJobCustomVolumes:
+        - name: trivy-java-db
+          emptyDir:
+            medium: Memory
+            sizeLimit: 3Gi
+      scanJobCustomVolumesMount:
+        - name: trivy-java-db
+          mountPath: /tmp/trivy/.cache/java-db
       reportResourceLabels: app.kubernetes.io/instance
     trivy:
       mode: ClientServer
@@ -80,7 +95,8 @@ spec:
           ephemeralStorage: 512Mi
         limits:
           cpu: 200m
-          memory: 1Gi
+          # About 1Gi for the scanner plus up to 3Gi of Java database in the Memory volume.
+          memory: 4Gi
           ephemeralStorage: 4Gi
     serviceMonitor:
       enabled: true
