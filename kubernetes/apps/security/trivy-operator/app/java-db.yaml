@@ -1,0 +1,18 @@
+---
+# Trivy v0.77.0 in client mode downloads the Java database inside the scan container on the
+# first JAR it finds. This claim keeps it between scans (mounted at /tmp/trivy/.cache/java-db
+# by the HelmRelease), so it is fetched about once a day, not once per scan. Measured on
+# 16 Dec 2026: trivy-java.db 1,606,615,040 bytes (1.5 GiB), layer 1,016,565,201 bytes.
+# The download itself (tarball plus go-getter's copy, about 1.9 GiB) still passes through the
+# scan container's /tmp on the system disk, once per refresh. Single node, so ReadWriteOnce
+# lets every scan pod mount it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: trivy-java-db
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: openebs-zfs-128k
+  resources:
+    requests:
+      storage: 5Gi
