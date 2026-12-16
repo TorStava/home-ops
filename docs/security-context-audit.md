@@ -179,7 +179,7 @@ stops dropping `ALL` or adds a capability.
 | Subgen | Changed, exception | Add seccomp and disable escalation. Keep capabilities: startup creates the PUID/PGID account, chowns paths and switches user with gosu. |
 | qBittorrent Gluetun sidecar | Left alone, exception | Already disables escalation. Keeps `NET_ADMIN` and the startup capabilities for tunnel and firewall setup. |
 | Tdarr, Tdarr Node | Changed, exception | Add seccomp and disable escalation. Keep capabilities: s6 starts as root to chown mounts and switch to the configured UID and GID. |
-| Tube Archivist | Changed | Add seccomp, disable escalation and drop `ALL`, then add back `DAC_OVERRIDE` and `FOWNER`. The `/youtube` media tree is owned `568:ta` (mount root mode 770) with files at 640 and directories at 750, so root, which is in group 568 but has no group write on them, could not add files to existing channel directories or delete and replace files without those two capabilities. Downloads would fail while the pod stays Ready. The `/cache` check below found one stale empty file, to be removed before rollout. Startup (v0.6.1) does no chown or user switch. |
+| Tube Archivist | Changed, exception | Add seccomp, disable escalation and drop `ALL`, then add back `DAC_OVERRIDE` and `FOWNER`. The `/youtube` media tree is owned `568:ta` (mount root mode 770) with files at 640 and directories at 750, so root, which is in group 568 but has no group write on them, could not add files to existing channel directories or delete and replace files without those two capabilities. Downloads would fail while the pod stays Ready. The `/cache` check below found one stale empty file, to be removed before rollout. Startup (v0.6.1) does no chown or user switch. |
 
 ### Rollout
 
