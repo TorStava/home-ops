@@ -201,7 +201,7 @@ covers files and groups, not only directories. It listed one file: an empty, sta
 Before the rollout, a person deletes it (`kubectl -n downloads exec deploy/tubearchivist-web -- rm /cache/.ta-root-write-test`;
 the app recreates its own test file) and reruns the check: it must print nothing. The database
 `/cache/db.sqlite3` is root-owned with group 568 and mode 0664, so root writes it without the
-capabilities. Then drop `ALL` stands with nothing added back. If the PermissionError search above
+capabilities. This check only explains the stale file; `DAC_OVERRIDE` and `FOWNER` stay for the media tree (below). If the PermissionError search above
 ever finds a hit, rerun the check first; the fix is to chown the cache once, or revert the release.
 
 Media tree check (read-only, on the live pod): `/youtube` held 7038 files at mode 640 and 224
