@@ -90,8 +90,8 @@ spec:
         repository: aquasecurity/trivy
         tag: "0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
       server:
-        # Replaces the chart defaults (a values map is not merged key by key at this level);
-        # the tokenless server gets the same hardening as the scan containers.
+        # These values merge with the chart defaults (only a null removes a key); every default key
+        # is repeated here on purpose. The tokenless server gets the same hardening as the scan containers.
         podSecurityContext:
           runAsUser: 65534
           runAsNonRoot: true
