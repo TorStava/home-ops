@@ -192,13 +192,13 @@ stopped and check them at their next start. Confirm that the next Plex Courses C
 Check Tdarr and Tdarr Node startup and access to their mounts. For Tube Archivist, a pod can stay
 Ready while celery tasks fail, so check the work itself: download one video, confirm its thumbnail
 appears under `/cache`, and search the logs:
-`kubectl -n downloads logs deploy/tubearchivist --since=1h | grep -i permissionerror`.
+`kubectl -n downloads logs deploy/tubearchivist-web --since=1h | grep -i permissionerror`.
 
 Cache ownership check (run before this change, read-only, on the live Tube Archivist pod):
-`kubectl -n downloads exec deploy/tubearchivist -- find /cache ! -user 0 \( ! -perm -g+w -o \( ! -group 0 ! -group 568 \) \)`
+`kubectl -n downloads exec deploy/tubearchivist-web -- find /cache ! -user 0 \( ! -perm -g+w -o \( ! -group 0 ! -group 568 \) \)`
 covers files and groups, not only directories. It listed one file: an empty, stale
 `.ta-root-write-test` (owner 568, mode 0640) that root cannot write without `DAC_OVERRIDE`.
-Before the rollout, a person deletes it (`kubectl -n downloads exec deploy/tubearchivist -- rm /cache/.ta-root-write-test`;
+Before the rollout, a person deletes it (`kubectl -n downloads exec deploy/tubearchivist-web -- rm /cache/.ta-root-write-test`;
 the app recreates its own test file) and reruns the check: it must print nothing. The database
 `/cache/db.sqlite3` is root-owned with group 568 and mode 0664, so root writes it without the
 capabilities. Then drop `ALL` stands with nothing added back. If the PermissionError search above
