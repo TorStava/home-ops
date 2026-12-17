@@ -74,15 +74,17 @@ build left a large tree of small files (for example `node_modules`) in a live po
 ### Storage rollout and rollback
 
 1. Before rollout, confirm the existing XFS path and node label, and check that the OpenEBS ZFS CSI driver
-   is Ready and the pool has headroom. Schedule the change when runner jobs have drained so ARC can replace
-   its runner templates between jobs.
+   is Ready and the pool has headroom. Confirm which device backs the install disk's EPHEMERAL (`/var`)
+   partition, for example with `talosctl get mountstatus` or `findmnt /host/var` in a node debug pod; `sdX`
+   letters can change across reboots, so use that device below as `<install-disk>`.
+   Schedule the change when runner jobs have drained so ARC can replace its runner templates between jobs.
 2. After reconciliation, verify `arc-docker-work` is Bound. Run a plain job and verify its claim binds to
    `openebs-zfs-16k`, `/home/runner/_work` is writable, and its claim disappears after the pod is removed.
 3. Run a Docker job and verify the two scratch mounts point to XFS on the builders disk. Check `docker info`
    for the overlayfs snapshotter and verify a cold pull, a bind-mounted write as UID 1001, and an Actions
    `container:` job. Check that the cleanup CronJob succeeds and that current pod directories survive it.
 4. Compare equivalent CI load before and after for 30 minutes. Scope
-   `rate(node_disk_written_bytes_total{device="sdb"}[5m]) / 1e6` to the cluster node's single node-exporter
+   `rate(node_disk_written_bytes_total{device="<install-disk>"}[5m]) / 1e6` to the cluster node's single node-exporter
    target. Check `histogram_quantile(0.99, sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))`
    against the 100 ms ceiling. Expect fewer write bytes on the install disk when ordinary runner jobs are
    active. The actual reduction depends on checkout and build size.
