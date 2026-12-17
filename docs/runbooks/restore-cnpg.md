@@ -225,8 +225,9 @@ dst_pod="$(kubectl -n "$scratch" get clusters.postgresql.cnpg.io restore-check -
 databases="$(kubectl -n "$src_ns" exec "$src_pod" -c postgres -- \
   psql -qAt -c "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY 1")"
 
-[ -n "$databases" ] && [ -n "$src_pod" ] && [ -n "$dst_pod" ] || echo "!! empty database list or primary: stop here"
-
+if [ -z "$databases" ] || [ -z "$src_pod" ] || [ -z "$dst_pod" ]; then
+  echo "!! empty database list or primary: stop here"
+else
 while IFS= read -r d; do
   for side in src dst; do
     if [ "$side" = src ]; then ns="$src_ns" pod="$src_pod"; else ns="$scratch" pod="$dst_pod"; fi
@@ -236,6 +237,7 @@ while IFS= read -r d; do
   echo "== $d: $(wc -l < "$work/src.$d.txt") tables"
   diff -u "$work/src.$d.txt" "$work/dst.$d.txt" && echo "   counts match"
 done <<< "$databases"
+fi
 ```
 
 `psql` runs as the `postgres` OS user over the local socket inside the `postgres` container, so no password is needed.
