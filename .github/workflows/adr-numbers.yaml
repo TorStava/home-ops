@@ -9,6 +9,12 @@ on:
       - docs/adr/**
       - scripts/check-adr-numbers.py
       - .github/workflows/adr-numbers.yaml
+  push:
+    branches: ["main"]
+    paths:
+      - docs/adr/**
+      - scripts/check-adr-numbers.py
+      - .github/workflows/adr-numbers.yaml
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.number || github.ref }}

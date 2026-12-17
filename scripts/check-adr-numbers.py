@@ -3,7 +3,9 @@
 
 Every ADR is a file `docs/adr/NNNN-title.md` with a four-digit number. The numbers
 must run 0001, 0002, ... without a duplicate or a skipped number, so two PRs that pick
-the same number cannot both merge unnoticed. A Markdown file in `docs/adr/` whose name
+the same number are caught: a check that passed before the other PR merged needs a
+re-run (merge main) before this PR merges, and the run on `main` turns red if a clash
+lands anyway. A Markdown file in `docs/adr/` whose name
 starts with digits but not in the `NNNN-` form is reported too.
 
 Runs from the repository root without a cluster. Exit status 1 with one line per

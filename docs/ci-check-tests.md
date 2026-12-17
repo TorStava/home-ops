@@ -35,6 +35,8 @@ when a file under `docs/` or `docs/adr/` is missing from the index in
 from 0001 without gaps. The check fails, naming the files, on two ADRs with the same
 number, on a skipped number, and on a file in `docs/adr/` whose name starts with digits
 but not in the four-digit form. The ADR Numbers workflow runs it for pull requests that
-change `docs/adr/`. Before opening an ADR PR, take the next free number on `main`; if
-another PR merges the same number first, merge `main` and renumber yours (and its line
-in [README.md](README.md)).
+change `docs/adr/`, and for pushes to `main`, so a clash that lands turns `main` red.
+Before opening an ADR PR, take the next free number on `main`. A check that passed
+before another PR merged the same number is stale: merge `main` and re-run it before
+this PR merges, and renumber yours (and its line in [README.md](README.md)) if it
+fails.
