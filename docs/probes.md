@@ -14,7 +14,7 @@ python3 scripts/securitycontext-inventory.py --no-probes
 The last column, **probes**, counts the containers outside `job` and `cronjob` controllers that have at
 least one enabled probe: `yes` (all of them), `none`, `k/n` (some), `-` (the release has only jobs and
 cronjobs) or `chart` (a chart other than app-template, which sets its own probe defaults). It reads the
-manifests, not the cluster. Before #1618, 43 releases were `none` or partial; after it, 8 are, all for
+manifests, not the cluster. Before #1618, 42 releases were `none` or partial; after it, 8 are, all for
 containers listed under [Left out](#left-out).
 
 ## The probe settings
@@ -37,8 +37,13 @@ The probe type follows what the app offers:
   header (Tandoor's `ALLOWED_HOSTS` would answer a kubelet probe with 400).
 - **exec** for a sidecar that listens on `127.0.0.1` only, since the kubelet probes the pod address.
 
-A sidecar the Service does not route to gets startup and liveness but no readiness, so a sidecar problem
-restarts the sidecar and does not take the app off its route.
+A secondary container whose failure should not take the main app off its route gets startup and liveness but no
+readiness, so a sidecar problem restarts the sidecar and does not take the app off its route.
+bambu-studio `storage` is routed (Service port 8001 and its own HTTPRoute) but is left without readiness on purpose,
+so a storage fault does not drop the Studio UI.
+
+Frigate uses `strategy: Recreate`: with RollingUpdate and one replica, the readiness probe would keep the old pod
+running while the new one starts (up to 15 min), and both would write the same SQLite database and recordings.
 
 ## Probes added in #1618
 
