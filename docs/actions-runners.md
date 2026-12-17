@@ -45,7 +45,7 @@ workflow labels for those repositories.
 
 Ordinary ARC runners mount a 9Gi filesystem at `/home/runner/_work`, including the default tool cache.
 Kubernetes creates one PVC per runner pod using `openebs-zfs-16k` on `zfspv-pool`. ARC removes the pod
-when the job ends, and Kubernetes and OpenEBS reclaim the claim and its dataset. Allow up to 198Gi of
+when the job ends, and Kubernetes and OpenEBS reclaim the claim and its dataset. Allow up to 270Gi of
 scratch usage at the current caps (30 ordinary pods × 9Gi = 270Gi), plus space for existing datasets on the
 thin-provisioned pool. Docker pods use XFS, not this pool; even counting all 49 pods (30 ordinary and 19 Docker)
 at 9Gi, the 441Gi total stays under the roughly 740Gi the pool had free.
