@@ -25,8 +25,8 @@ They need no cluster and no credentials. Exit status 1 with one line per problem
 | [render-tools-site.py](render-tools-site.py) | Renders the tools zone's landing and links pages from `kubernetes/apps/tools/tools.yaml` ([docs](../docs/tools-hosting.md)). `--check` fails when the committed pages are stale. | [Tools Site](../.github/workflows/tools-site.yaml) (`--check`) | `python3 scripts/render-tools-site.py` |
 
 The tests for these scripts run in [CI Check Script Tests](../.github/workflows/check-script-tests.yaml) on any
-change under `scripts/`: `python3 -m pytest -q scripts/tests` (needs pytest, PyYAML and kubectl; see
-[ci-check-tests.md](../docs/ci-check-tests.md)). [Lint](../.github/workflows/lint.yaml) runs shellcheck on every
+change under `scripts/`: `python3 -m pytest -q scripts/tests` (needs pytest, PyYAML and kubectl), and
+`node --test scripts/tests/runner-cache.mjs` (needs Node); see [ci-check-tests.md](../docs/ci-check-tests.md). [Lint](../.github/workflows/lint.yaml) runs shellcheck on every
 shell script here ([ci-lint.md](../docs/ci-lint.md)).
 
 ## Data files the checks read
@@ -50,5 +50,5 @@ Check Script Tests against fakes. Read the linked doc before the first run.
 | [wp-test-stack](wp-test-stack) | Ephemeral WordPress test stacks in the `wp-test` namespace ([docs](../docs/wp-test.md)). Needs a stack-manager kubeconfig and `WP_TEST_DOMAIN`. | `test-wp-test-stack` | `scripts/wp-test-stack list` |
 | [test-wp-test-stack](test-wp-test-stack) | Integration test for `wp-test-stack` and the reaper, against a throwaway cluster ([docs](../docs/wp-test.md)). | itself | `KUBECONFIG=... WP_TEST_DOMAIN=example.test scripts/test-wp-test-stack` |
 | [wp-public-edge](wp-public-edge) | Cloudflare edge rules for the two public WordPress test sites: `plan`, `apply`, `verify` ([docs](../docs/wp-public.md)). | `tests/test_wp_public_edge.py`, zone safety check | `WP_PUBLIC_HOSTS='wptest-a.example.com wptest-b.example.com' scripts/wp-public-edge plan` |
-| [wp-public-reset](wp-public-reset) | Resets one public WordPress test site from a fixture ([docs](../docs/wp-public.md)). | `tests/test_wp_public_reset.py` | `scripts/wp-public-reset wptest-a --db SRC --content SRC --print-job` |
+| [wp-public-reset](wp-public-reset) | Resets one public WordPress test site from a fixture ([docs](../docs/wp-public.md)). Needs kubectl (stack-manager kubeconfig), jq, curl and envsubst. | `tests/test_wp_public_reset.py` | `WP_PUBLIC_HOSTS='wptest-a.example.com wptest-b.example.com' scripts/wp-public-reset wptest-a --db SRC --content SRC --print-job` |
 | [plex-courses/](plex-courses/README.md) | Builds a Plex TV-show view of the video courses with hardlinks. Also mounted into the nightly `downloads/plex-courses` CronJob. | none (shellcheck does not apply) | See [its README](plex-courses/README.md). |
