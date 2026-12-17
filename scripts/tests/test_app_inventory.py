@@ -1,4 +1,5 @@
 import importlib.util
+import sys
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location('app_inventory', Path(__file__).parents[1] / 'gen-app-inventory.py')
@@ -107,3 +108,28 @@ metadata:
         assert 'expected' in str(error)
     else:
         raise AssertionError('an exception without a reason must fail')
+
+
+def run_gaps(root, monkeypatch):
+    monkeypatch.setattr(inventory, 'ROOT', root)
+    monkeypatch.setattr(sys, 'argv', ['gen-app-inventory.py', '--gaps'])
+    try:
+        inventory.main()
+    except SystemExit as error:
+        return error.code
+    raise AssertionError('--gaps must exit')
+
+
+def test_gaps_exit_code_follows_unexplained_gaps(tmp_path, monkeypatch):
+    ks = 'kind: Kustomization\nmetadata: {namespace: demo}\n'
+    write_app(tmp_path, 'demo', 'unchecked', ks, {'app/helmrelease.yaml': ROUTE})
+    (tmp_path / 'scripts').mkdir()
+    assert run_gaps(tmp_path, monkeypatch) == 1
+    (tmp_path / inventory.EXCEPTIONS).write_text('demo/unchecked Checked elsewhere.\n')
+    assert run_gaps(tmp_path, monkeypatch) == 0
+
+
+def test_generator_options_labels_are_not_a_gatus_check():
+    doc = {'apiVersion': 'kustomize.config.k8s.io/v1beta1', 'kind': 'Kustomization',
+           'configMapGenerator': [{'name': 'x'}], 'generatorOptions': {'labels': {inventory.GATUS_LABEL: 'true'}}}
+    assert not inventory.gatus_labelled(doc)

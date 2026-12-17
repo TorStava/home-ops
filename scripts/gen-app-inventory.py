@@ -42,8 +42,6 @@ def gatus_labelled(doc):
         return labelled((doc.get('metadata') or {}).get('labels'))
     if kind == 'Kustomization' and str(doc.get('apiVersion', '')).startswith('kustomize.config.k8s.io/'):
         generators = [item for item in doc.get('configMapGenerator') or [] if isinstance(item, dict)]
-        if generators and labelled((doc.get('generatorOptions') or {}).get('labels')):
-            return True
         return any(labelled((item.get('options') or {}).get('labels')) for item in generators)
     return False
 
