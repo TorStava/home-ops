@@ -4,7 +4,7 @@ The `registry-cache` Deployment in `kube-system` provides node-local mirrors for
 
 ## Docker runners
 
-Rootless Docker uses the `dockerhub-mirror` ClusterIP Service in `kube-system` on TCP 5000 for public Hub pulls. Its Distribution pod uses pod networking. Cilium allows pod ingress only from runner-labeled pods in `actions-runners-docker`, where every Docker scale set runs (slot 2 included). Ordinary runners in `actions-runners` have no Docker daemon and reach Hub directly. Mirror egress is limited to cluster DNS and the Hub registry, token service and blob CDNs over HTTPS. The upstreams use the existing `RUNNERS_CACHE_DOCKER_DOMAIN`, `RUNNERS_CACHE_AUTH_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN` and `RUNNERS_DOCKER_LEGACY_CDN_DOMAIN` keys.
+Rootless Docker uses the `dockerhub-mirror` ClusterIP Service in `kube-system` on TCP 5000 for public Hub pulls. The daemon names it by its full DNS name (`dockerhub-mirror.kube-system.svc.cluster.local`): RootlessKit writes its own `/etc/resolv.conf` without the pod's search domains, so a short name does not resolve and Docker silently pulls from the origin. Its Distribution pod uses pod networking. Cilium allows pod ingress only from runner-labeled pods in `actions-runners-docker`, where every Docker scale set runs (slot 2 included). Ordinary runners in `actions-runners` have no Docker daemon and reach Hub directly. Mirror egress is limited to cluster DNS and the Hub registry, token service and blob CDNs over HTTPS. The upstreams use the existing `RUNNERS_CACHE_DOCKER_DOMAIN`, `RUNNERS_CACHE_AUTH_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN` and `RUNNERS_DOCKER_LEGACY_CDN_DOMAIN` keys.
 
 Warm digest pulls make no upstream request, and tag checks use `HEAD`, which Hub does not count as a pull. Cold pulls still count against Hub's anonymous limit, shared with every other client on the node's public address. Docker retains the HTTPS origin as fallback. Use the direct Hub registry API for authenticated pulls and keep credentials off the HTTP Service. The [runner image cache](runbooks/runner-cache.md) continues to serve MCR and explicitly prefixed pulls with its per-read upstream check.
 
@@ -14,7 +14,7 @@ The cause of the rate-limit errors on the earlier Zot path was not established (
 
 ### Storage
 
-The cache is on the builders disk at `/var/mnt/builders/dockerhub-mirror`, not on the system disk that etcd shares (#1703). The pod has `nodeSelector` `builders-disk: "true"`, and its `hostPath` volume has type `Directory`, so a missing disk fails the pod instead of filling the system disk. The init container `prepare-disk` creates the folder and gives it to the registry user (1000). The cache survives pod restarts.
+The cache is on the builders disk at `/var/mnt/builders/dockerhub-mirror`, not on the system disk that etcd shares (#1703). The pod has `nodeSelector` `builders-disk: "true"`, and its `hostPath` volume has type `Directory`, so a missing disk fails the pod instead of filling the system disk. The init container `prepare-disk` creates the folder and gives it to the registry user (1000). It needs `FOWNER` as well as `CHOWN`: from the second start on the folder belongs to 1000, and its `chmod` would otherwise fail and leave the pod in `Init:CrashLoopBackOff`. The cache survives pod restarts.
 
 Distribution has no size-based cleanup. Each manifest and blob expires 72 hours after it was cached, with deletion enabled. Writes are not bounded by the pod's ephemeral-storage limit, so the builders disk alerts (`BuildersDiskSpaceHigh`, `BuildersDiskSpaceCritical` and the inode pair, see [Builders disk](actions-runners.md#builders-disk-hostdisk)) are the size bound. When one fires, check the folder's size with `du -sh` from a root pod that mounts `/var/mnt/builders`, then purge the mirror as below or shorten `ttl` in `config.yaml`.
 
@@ -27,6 +27,8 @@ To withdraw content at once (a takedown, a bad image or a full disk), scale the 
 After Flux reconciles, check that the new Deployment is ready and that the system disk's write rate does not rise during a cold pull. Start a fresh Docker runner job on the affected scale set and set `POD` to its pod name. Set `IMAGE` to a public Hub image of at least 100 MB pinned to a platform digest and absent from the mirror. Use its normal Hub reference so the pull exercises daemon mirror selection.
 
 ```sh
+kubectl -n kube-system rollout status deploy/dockerhub-mirror --timeout=5m
+kubectl -n kube-system rollout restart deploy/dockerhub-mirror  # second start: prepare-disk must pass on an existing folder
 kubectl -n kube-system rollout status deploy/dockerhub-mirror --timeout=5m
 kubectl -n actions-runners-docker exec "$POD" -c runner -- docker info --format '{{json .RegistryConfig.Mirrors}}'
 kubectl -n actions-runners-docker exec "$POD" -c runner -- docker pull "$IMAGE"

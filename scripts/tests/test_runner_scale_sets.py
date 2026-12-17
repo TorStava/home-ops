@@ -100,7 +100,7 @@ def test_rootless_mirrors(docker_values, tmp_path):
         env={"HOME": str(tmp_path), "PATH": f"{tmp_path}:/usr/bin:/bin"}, text=True,
     )
     assert "containerd-snapshotter=true" in args.splitlines()
-    hub_mirror = "dockerhub-mirror.kube-system:5000"
+    hub_mirror = "dockerhub-mirror.kube-system.svc.cluster.local:5000"
     assert f"--registry-mirror=http://{hub_mirror}" in args.splitlines()
     config = tmp_path / ".config/docker"
     assert list((config / "certs.d").iterdir()) == [config / "certs.d" / origin]

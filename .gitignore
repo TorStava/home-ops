@@ -14,6 +14,8 @@
 kubeconfig
 talosconfig
 # Misc.
+__pycache__/
+*.pyc
 .private/
 .task/
 .venv/

@@ -29,6 +29,7 @@ spec:
         builders-disk: "true"
       initContainers:
         # The kubelet would leave a new host directory owned by root; registry runs as 1000.
+        # FOWNER: on a later start the folder belongs to 1000, and chmod on it needs FOWNER.
         - name: prepare-disk
           image: docker.io/library/registry:3.1.4
           command: [sh, -c, "mkdir -p /disk/dockerhub-mirror && chmod 0700 /disk/dockerhub-mirror && chown 1000:1000 /disk/dockerhub-mirror"]
@@ -40,7 +41,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
-              add: [CHOWN]
+              add: [CHOWN, FOWNER]
           resources:
             requests:
               cpu: 5m
