@@ -27,6 +27,22 @@ spec:
               repository: jgraph/drawio
               # No published version tag matches this pinned digest.
               tag: latest@sha256:5a022a7a46622e2affee26a7c3128b91dd380cd8b1b5934a94e3195f590a18ba
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 8080
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 8080
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 8080
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             securityContext:
               capabilities:
                 drop:

@@ -71,6 +71,22 @@ spec:
             envFrom:
               - secretRef:
                   name: *app
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 8080
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 8080
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 8080
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
       fivefilters:
         annotations:
           reloader.stakater.com/auto: "true"
@@ -91,6 +107,22 @@ spec:
                   secretKeyRef:
                     name: fivefilters
                     key: FTR_ADMIN_PASSWORD
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 80
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 80
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 80
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
       mkfd:
         annotations:
           reloader.stakater.com/auto: "true"
@@ -104,6 +136,22 @@ spec:
             envFrom:
               - secretRef:
                   name: mkfd
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 5000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 5000
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 5000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
     service:
       main:
         controller: *app

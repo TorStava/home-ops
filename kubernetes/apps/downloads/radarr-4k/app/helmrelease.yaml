@@ -42,6 +42,25 @@ spec:
             envFrom:
               - secretRef:
                   name: radarr-4k-secret
+            probes:
+              startup:
+                enabled: true
+                type: HTTP
+                path: /ping
+                port: 80
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /ping
+                port: 80
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /ping
+                port: 80
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true

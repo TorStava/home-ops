@@ -40,6 +40,22 @@ spec:
               GPU_WORKERS: "1"
               YOLO_INPUT_SIZE: "640"
               THRESHOLD: "0.8"
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 8000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 8000
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 8000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
 
     route:
       app:

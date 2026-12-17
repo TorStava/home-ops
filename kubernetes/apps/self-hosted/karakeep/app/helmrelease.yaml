@@ -33,6 +33,25 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           *app :
+            probes:
+              startup:
+                enabled: true
+                type: HTTP
+                path: /api/health
+                port: 3000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /api/health
+                port: 3000
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /api/health
+                port: 3000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -75,6 +94,22 @@ spec:
               - --hide-scrollbars
               - --disable-blink-features=AutomationControlled
               - --window-size=1440,900
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 9222
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 9222
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 9222
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -85,6 +120,25 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           app:
+            probes:
+              startup:
+                enabled: true
+                type: HTTP
+                path: /health
+                port: 7700
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /health
+                port: 7700
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /health
+                port: 7700
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:

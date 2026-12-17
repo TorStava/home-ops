@@ -30,6 +30,22 @@ spec:
               TZ: ${TIMEZONE}
               PUID: 1000
               PGID: 1000
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 3000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 3000
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 3000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             securityContext:
               fsGroup: 1000
               fsGroupChangePolicy: OnRootMismatch
@@ -39,6 +55,17 @@ spec:
               tag: v1.1.2
             env:
               TIMEZONE: ${TIMEZONE}
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 8001
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 8001
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
             securityContext:
               fsGroup: 1000
               fsGroupChangePolicy: OnRootMismatch

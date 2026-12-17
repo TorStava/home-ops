@@ -51,6 +51,22 @@ spec:
             envFrom:
               - secretRef:
                   name: *app
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 8000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 8000
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 8000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             resources:
               requests:
                 cpu: 1000m

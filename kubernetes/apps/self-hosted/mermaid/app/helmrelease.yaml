@@ -27,6 +27,25 @@ spec:
               repository: ghcr.io/mermaid-js/mermaid-live-editor
               # Upstream publishes no version tags; keep the pinned latest digest.
               tag: latest@sha256:08669df51ff13fb14d46510e90c69eee6c8368bbd3459d76b74dd852b7ae2514
+            probes:
+              startup:
+                enabled: true
+                type: HTTP
+                path: /
+                port: 8080
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /
+                port: 8080
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /
+                port: 8080
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: false

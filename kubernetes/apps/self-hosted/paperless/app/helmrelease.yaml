@@ -122,6 +122,19 @@ spec:
               - 'gotenberg'
               - '--chromium-disable-javascript=true'
               - '--chromium-allow-list=file:///tmp/.*'
+            probes:
+              startup:
+                enabled: true
+                type: HTTP
+                path: /health
+                port: 3000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /health
+                port: 3000
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
             resources:
               requests:
                 cpu: 500m
@@ -132,6 +145,17 @@ spec:
               tag: 3.4.0.0@sha256:9f3e5bb9da4229a971a4839416b3204499f20668ee834fa741a6a7504bbea7bf
             ports:
               - containerPort: 9998
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 9998
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 9998
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
             resources:
               requests:
                 cpu: 500m

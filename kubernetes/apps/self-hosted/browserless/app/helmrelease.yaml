@@ -42,6 +42,22 @@ spec:
                   name: browserless-secret
                   key: BROWSERLESS_TOKEN
               TIMEOUT: "60000"
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 3000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 3000
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 3000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             securityContext:
               runAsUser: 999
               runAsGroup: 999
