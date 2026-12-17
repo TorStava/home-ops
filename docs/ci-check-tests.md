@@ -40,7 +40,7 @@ checks; `task check -- --verbose` also prints the output of passing checks. The 
 | `cluster-secret-keys` | `scripts/check-cluster-secret-keys.py` | PyYAML, kubectl |
 | `wp-public-zone-safety` | `scripts/check-wp-public-zone-safety.py` | PyYAML, jq, curl |
 | `app-inventory` | `scripts/gen-app-inventory.py --check` | PyYAML |
-| `tools-site` | `scripts/render-tools-site.py --check` | Python |
+| `tools-site` | `scripts/render-tools-site.py --check` | PyYAML |
 | `alert-rules` | `scripts/test-alert-rules.py` ([alert rule tests](alert-rule-tests.md)) | PyYAML, Docker |
 | `kubeconform` | flux-local render of a scratch copy, then `scripts/check-kubeconform.py` ([kubeconform](kubeconform.md)) | PyYAML, Docker, kubeconform, git |
 | `script-tests` | `python3 -m pytest -q scripts/tests` | PyYAML, pytest, kubectl; flux-operator CLI optional (without it the ResourceSet render test is skipped and the check still prints `PASS`) |
