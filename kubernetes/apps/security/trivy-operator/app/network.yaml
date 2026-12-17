@@ -1,0 +1,40 @@
+---
+# The Trivy server has no token, so anything that can reach 4954 can write to its layer cache
+# (PutArtifact/PutBlob) and make a vulnerable image look clean. Only scan pods (label set by the
+# operator on every vulnerability scan Job's pod) in this namespace may call it. The operator pod
+# may only GET /healthz (it checks the server before it submits scan Jobs and caches a success for 10 hours; L7 rule through
+# the Cilium Envoy proxy). Cilium still allows traffic with the host identity, so kubelet probes
+# work, but port-forward, hostNetwork pods on this single node and the API server's services
+# proxy path also pass; only trivy.serverToken would close them.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: trivy-server
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: trivy-server
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: security
+            k8s:app.kubernetes.io/managed-by: trivy-operator
+            k8s:vulnerabilityReport.scanner: Trivy
+      toPorts:
+        - ports:
+            - port: "4954"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: security
+            k8s:app.kubernetes.io/name: trivy-operator
+            k8s:app.kubernetes.io/instance: trivy-operator
+      toPorts:
+        - ports:
+            - port: "4954"
+              protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: /healthz
