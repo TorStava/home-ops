@@ -132,7 +132,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, namespace: test, name: never}
             exp_annotations: &neverAnnotations
-              summary: A VolSync source has never completed a backup in 48 hours
+              summary: A VolSync source has not completed its first backup in 48 hours
               description: >-
                 This scheduled ReplicationSource was created over 48 hours ago and has not finished a
                 single backup. Check the ReplicationSource status, the volsync-src pod and the

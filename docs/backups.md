@@ -58,8 +58,8 @@ VolSync on a bound claim needs the sources-only pattern above and a decision per
 
 Three alerts in `volsync-prometheusrule.yaml` (`kube-prometheus-stack`) watch the ReplicationSources. They read
 kube-state-metrics series built from each source's status (`volsync_replicationsource_*`, defined in the
-`customResourceState` block of the kube-prometheus-stack HelmRelease). Sources without `spec.trigger.schedule`
-(manual triggers) are not alerted on.
+`customResourceState` block of the kube-prometheus-stack HelmRelease). The stale and never-synced alerts skip sources
+without `spec.trigger.schedule` (manual triggers).
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
