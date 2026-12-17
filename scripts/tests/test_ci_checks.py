@@ -269,6 +269,49 @@ def test_markdown_doc_missing_from_index(tmp_path):
     assert "docs/a.md" not in result.stdout
 
 
+
+def adrs(root, names):
+    for name in names:
+        write(root, f"docs/adr/{name}", "# ADR\n")
+    return run_check(root, "check-adr-numbers.py")
+
+
+def test_adr_numbers_clean(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0002-b.md", "0003-c.md"])
+    assert result.returncode == 0, result.stdout
+    assert result.stdout == ""
+
+
+def test_adr_numbers_no_adrs(tmp_path):
+    assert run_check(tmp_path, "check-adr-numbers.py").returncode == 0
+
+
+def test_adr_duplicate_number(tmp_path):
+    result = adrs(tmp_path, ["0006-a.md", "0007-b.md", "0007-c.md", "0008-d.md"]
+                  + [f"000{n}-x.md" for n in range(1, 6)])
+    assert result.returncode == 1
+    assert result.stdout == ("duplicate ADR number 0007: "
+                             "docs/adr/0007-b.md, docs/adr/0007-c.md\n")
+
+
+def test_adr_skipped_number(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0002-b.md", "0005-e.md"])
+    assert result.returncode == 1
+    assert "skipped ADR number 0003: next is docs/adr/0005-e.md" in result.stdout
+    assert "skipped ADR number 0004: next is docs/adr/0005-e.md" in result.stdout
+
+
+def test_adr_first_number_skipped(tmp_path):
+    result = adrs(tmp_path, ["0002-b.md"])
+    assert result.returncode == 1
+    assert "skipped ADR number 0001" in result.stdout
+
+
+def test_adr_malformed_number(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "002-b.md", "template.md"])
+    assert result.returncode == 1
+    assert result.stdout == "docs/adr/002-b.md: name must be NNNN-title.md (four-digit number)\n"
+
 WORKFLOW_FIXTURE = """steps:
   - run: |
       cat <<'EOF' > fixture.yaml
