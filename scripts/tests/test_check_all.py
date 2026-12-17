@@ -13,6 +13,7 @@ STUBBED = [
     "check-cluster-secret-keys.py",
     "check-wp-public-zone-safety.py",
     "gen-app-inventory.py",
+    "render-tools-site.py",
 ]
 
 

@@ -40,12 +40,13 @@ checks; `task check -- --verbose` also prints the output of passing checks. The 
 | `cluster-secret-keys` | `scripts/check-cluster-secret-keys.py` | PyYAML, kubectl |
 | `wp-public-zone-safety` | `scripts/check-wp-public-zone-safety.py` | PyYAML, jq, curl |
 | `app-inventory` | `scripts/gen-app-inventory.py --check` | PyYAML |
+| `tools-site` | `scripts/render-tools-site.py --check` | Python |
 | `alert-rules` | `scripts/test-alert-rules.py` ([alert rule tests](alert-rule-tests.md)) | PyYAML, Docker |
 | `kubeconform` | flux-local render of a scratch copy, then `scripts/check-kubeconform.py` ([kubeconform](kubeconform.md)) | PyYAML, Docker, kubeconform, git |
-| `script-tests` | `python3 -m pytest -q scripts/tests` | PyYAML, pytest, kubectl |
+| `script-tests` | `python3 -m pytest -q scripts/tests` | PyYAML, pytest, kubectl; flux-operator CLI optional (without it the ResourceSet render test is skipped and the check still prints `PASS`) |
 | `runner-cache` | `node --test scripts/tests/runner-cache.mjs` | node |
 
-The tools are pinned in `.mise.toml`; PyYAML and pytest go into the repo's venv
+The tools are pinned in `.mise.toml`, except node (`runner-cache`) and Docker (`alert-rules`, `kubeconform`), which come from the system; PyYAML and pytest go into the repo's venv
 (`pip install pyyaml pytest` with mise active). A check whose tool is missing prints
 `SKIP <check>: <reason>` and does not fail the run; `task check -- --strict` counts a skip as a
 failure. The `kubeconform` check copies the tracked and untracked (not ignored) files to a temporary

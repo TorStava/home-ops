@@ -76,6 +76,7 @@ CHECKS = [
     Check("cluster-secret-keys", [[PY, "scripts/check-cluster-secret-keys.py"]], tools=["kubectl"]),
     Check("wp-public-zone-safety", [[PY, "scripts/check-wp-public-zone-safety.py"]], tools=["jq", "curl"]),
     Check("app-inventory", [[PY, "scripts/gen-app-inventory.py", "--check"]]),
+    Check("tools-site", [[PY, "scripts/render-tools-site.py", "--check"]]),
     Check("alert-rules", [[PY, "scripts/test-alert-rules.py"]], tools=["docker"]),
     Check("kubeconform", [], tools=["docker", "kubeconform", "git"], run=kubeconform),
     Check("script-tests", [[PY, "-m", "pytest", "-q", "scripts/tests"]],
