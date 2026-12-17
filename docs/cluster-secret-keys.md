@@ -49,6 +49,7 @@ without `spec.path` (or with an empty one) is not a consumer, so its substitute 
 nothing. Files it would build need every name in the live list: the check fails closed. A
 disabled generator skips only its own input file. Another generator or resource that uses the
 same file, even in the same `kustomization.yaml`, still has its references checked.
+A `spec.path` that points to a missing directory builds nothing and is not an error.
 
 Variables from a `substituteFrom` ConfigMap are only checked if they start with `SECRET_` or
 appear in the fixture, so give them other names.

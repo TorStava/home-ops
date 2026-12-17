@@ -800,10 +800,9 @@ def test_secret_keys_disabled_and_enabled_generator_in_one_kustomization(tmp_pat
 
 @pytest.mark.parametrize("own", ["", "${SECRET_NEW}"], ids=["plain", "own-reference"])
 def test_secret_keys_disabled_generator_hides_only_its_input(tmp_path, own):
-    # The disabled generator's input is skipped, the generator's own folder is not.
+    # The disabled generator's input is skipped; another consumer's own files are still checked.
     manifests = shared_generator_input("resources: [config.yaml]\n")
     manifests["second/config.yaml"] = f"apiVersion: v1\nkind: ConfigMap\nmetadata: {{name: x}}\ndata: {{v: '{own}'}}\n"
-    manifests["second/kustomization.yml"] = "resources: [config.yaml]\n"
     result = secret_keys(tmp_path, manifests)
     assert result.returncode == int(bool(own)), result.stdout
     if own:

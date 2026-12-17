@@ -131,10 +131,11 @@ spec:
     first: {image: "ghcr.io/example/tagged:1.2@sha256:abc"}
     second: {image: "${IMAGE}"}
     third: {image: {tag: "1.0"}}
+    fourth: {image: "ghcr.io/example/pinned@sha256:abc"}
 '''
     app(tmp_path, 'demo', 'images', 'kind: Kustomization\n',
         {'app/secret.sops.yaml': secret, 'app/helmrelease.yaml': release})
-    assert rows(tmp_path) == ['| images | demo | tagged | — | no | no | — |']
+    assert rows(tmp_path) == ['| images | demo | pinned, tagged | — | no | no | — |']
 
 
 @pytest.mark.parametrize('namespace, name', [('Demo', 'app'), ('demo', 'my_app'), ('demo', '1app')])
