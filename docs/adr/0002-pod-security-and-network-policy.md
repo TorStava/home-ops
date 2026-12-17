@@ -79,6 +79,7 @@ Today these workloads have a policy, in the files named:
 | `self-hosted` | Healthchecks | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/healthchecks/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Wallos | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/wallos/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Turvis Garage | NetworkPolicy | `kubernetes/apps/self-hosted/turvis/garage/networkpolicy.yaml` |
+| `security` | Trivy server (ingress 4954 from scan Job pods; operator GET /healthz only, L7) | CiliumNetworkPolicy | `kubernetes/apps/security/trivy-operator/app/network.yaml` |
 | `wp-test` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-test/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/wp-test.md`) |
 | `wp-public` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-public/platform/app/` (`docs/wp-public.md`) |
 | `tools` | every pod (default deny, both directions; ingress only from the gateway identity on 8080) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/tools/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/tools-hosting.md`) |

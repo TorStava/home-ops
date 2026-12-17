@@ -44,6 +44,9 @@ spec:
       scanJobTTL: 5m
       vulnerabilityScannerEnabled: true
       configAuditScannerEnabled: true
+      # ClientServer mode: one in-cluster Trivy server owns the vulnerability database and the
+      # layer cache; scan pods only talk to it (the Java database is the exception, see below) (home-ops#1702).
+      builtInTrivyServer: true
       sbomGenerationEnabled: false
       exposedSecretScannerEnabled: false
       rbacAssessmentScannerEnabled: false
@@ -58,29 +61,49 @@ spec:
       specs: []
     trivyOperator:
       scanJobPodPriorityClassName: trivy-scan
-      # Trivy's cache (/tmp/trivy/.cache: vulnerability and Java databases, layer analysis cache)
-      # is a memory-backed emptyDir, so a scan writes nothing heavy to the system disk that also
-      # holds etcd (home-ops#1702). A hostPath on the builders disk was refused: the namespace
-      # enforces PodSecurity baseline, which forbids hostPath. Memory counts against the memory
-      # limit of the container that writes it, so trivy.resources.limits.memory below is the cap plus
-      # headroom. The cache is empty at the start of every scan (databases are downloaded again)
-      # and one scan runs at a time. Still on the system disk: the chart's own /tmp emptyDir
-      # (no TMPDIR or medium setting in chart 0.39.0), which receives each database download
-      # (oci-download-*, about 1.1 GiB per refresh).
+      # In client mode the server owns the vulnerability database, but Trivy v0.77.0 still
+      # downloads the Java database inside the scan container on the first JAR it finds, then
+      # removes and re-extracts the directory. Without a volume that is a per-scan write to the
+      # chart's /tmp emptyDir on the system disk that also holds etcd, and two containers of one
+      # pod (Paperless: gotenberg and tika) would do it at once. java-db.yaml is a PVC on the data
+      # pool mounted here, so the database (1.5 GiB extracted) persists and is fetched about every
+      # 3 days (home-ops#1702). Each refresh still stages about 1.9 GiB of download in the scan
+      # container's /tmp on the system disk (tarball plus go-getter's copy), and a refresh while
+      # two containers find JARs can overlap: see docs/trivy-operator.md.
       scanJobCustomVolumes:
-        - name: trivy-cache
-          emptyDir:
-            medium: Memory
-            sizeLimit: 3Gi
+        - name: trivy-java-db
+          persistentVolumeClaim:
+            claimName: trivy-java-db
       scanJobCustomVolumesMount:
-        - name: trivy-cache
-          mountPath: /tmp/trivy
+        - name: trivy-java-db
+          mountPath: /tmp/trivy/.cache/java-db
       reportResourceLabels: app.kubernetes.io/instance
     trivy:
+      mode: ClientServer
+      # The server keeps its databases on a PVC on the data pool, not on the system disk that
+      # also holds etcd, so they are downloaded once and refreshed in place.
+      storageClassEnabled: true
+      storageClassName: openebs-zfs-128k
+      storageSize: 5Gi
       image:
         registry: ghcr.io
         repository: aquasecurity/trivy
         tag: "0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
+      server:
+        # These values merge with the chart defaults (only a null removes a key); every default key
+        # is repeated here on purpose. The tokenless server gets the same hardening as the scan containers.
+        podSecurityContext:
+          runAsUser: 65534
+          runAsNonRoot: true
+          fsGroup: 65534
+          seccompProfile:
+            type: RuntimeDefault
+        securityContext:
+          privileged: false
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
       resources:
         requests:
           cpu: 100m
@@ -88,10 +111,7 @@ spec:
           ephemeralStorage: 512Mi
         limits:
           cpu: 200m
-          # 3Gi memory-backed cache (trivy-cache) plus about 512Mi for the scanner itself.
-          memory: 3584Mi
-          # 2Gi evicted scan pods (vulnerability DB and image layers); 4Gi leaves headroom.
-          # The scan quota does not count ephemeral storage, so it still admits the pod.
+          memory: 1Gi
           ephemeralStorage: 4Gi
     serviceMonitor:
       enabled: true
