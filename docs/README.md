@@ -20,7 +20,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [changedetection.io](changedetection.md): Playwright proxy, credential handling and first-run checks.
 - [Cluster upgrades](cluster-upgrades.md) covers Talos and Kubernetes preflight, execution and recovery.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
-- [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
+- [CI check script tests](ci-check-tests.md): `task check` runs every CI check locally; the tests for the check scripts.
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
 - [Kubeconform schema check](kubeconform.md): CRD-aware schema validation of the rendered cluster, its allow-list and known real findings.
 - [Alert rule tests](alert-rule-tests.md): promtool unit tests for the custom PrometheusRules, and how to add one.
