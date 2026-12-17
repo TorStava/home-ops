@@ -17,14 +17,14 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | Organization slug in lowercase (Docker only) | 1 |
 
 Caps are 1 except slots 4, 5 and 8, raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
-CPU at 13–17% (128 CPUs) and the builders XFS disk at 440 GB free. etcd shares the system disk with other node
+CPU at 13–17% (128 CPUs) and the builders XFS disk at 440Gi free. etcd shares the system disk with other node
 data, so job checkouts and Docker data use [separate storage](#runner-storage). Keep other sets at one job
 until a loaded test shows that etcd latency holds. Roll back by reverting the cap commit if p99 exceeds 100 ms
 for 15 minutes. New inputs still default to two runners per set. Set `maxRunners` explicitly.
 
 ### Raising caps
 
-Raise one cap at a time, in Git. Run a loaded test with the new cap first. The etcd WAL fsync p99 must stay
+Raise one cap at a time, in Git (the 17 Dec 2026 raise of slots 4, 5 and 8 together was a one-off waiver by Tor; the loaded test below is its post-merge check). Run a loaded test with the new cap first. The etcd WAL fsync p99 must stay
 under 100 ms for 15 minutes while the jobs run, and none of the `BuildersDisk*` alerts may fire. Also check
 host load, free space and [node capacity](#limits-and-isolation). Jobs queue below the cap until then.
 
@@ -47,8 +47,7 @@ Ordinary ARC runners mount a 9Gi filesystem at `/home/runner/_work`, including t
 Kubernetes creates one PVC per runner pod using `openebs-zfs-16k` on `zfspv-pool`. ARC removes the pod
 when the job ends, and Kubernetes and OpenEBS reclaim the claim and its dataset. Allow up to 270Gi of
 scratch usage at the current caps (30 ordinary pods × 9Gi = 270Gi), plus space for existing datasets on the
-thin-provisioned pool. Docker pods use XFS, not this pool; even counting all 49 pods (30 ordinary and 19 Docker)
-at 9Gi, the 441Gi total stays under the roughly 740Gi the pool had free.
+thin-provisioned pool. Docker pods use XFS, not this pool. The 270Gi stays well under the roughly 740Gi the pool had free.
 
 Docker runners keep using XFS for their rootless overlayfs storage. All Docker sets mount the
 `arc-docker-work` claim, which binds to a static `builders-local` PV at the existing
