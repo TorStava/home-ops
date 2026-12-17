@@ -194,9 +194,11 @@ Every value must be non-empty before you go on.
 
 To look at a backup, or copy a few files out of it, restore into a scratch claim instead. The app keeps running and
 its claim is not touched. Use the values from "Restore by hand" and a capacity at least the size of the data
-(the app's `VOLSYNC_CAPACITY`, default 10Gi):
+(the app's `VOLSYNC_CAPACITY`, default 10Gi). Read it from the live claim:
 
 ```bash
+claim=...   # the app's live claim name, as in "Restore by hand"
+capacity="$(k get pvc "$claim" -o jsonpath='{.spec.resources.requests.storage}')"
 k apply -f - <<YAML
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -207,7 +209,7 @@ spec:
   storageClassName: ${cache_sc}
   resources:
     requests:
-      storage: 10Gi
+      storage: ${capacity}
 ---
 apiVersion: volsync.backube/v1alpha1
 kind: ReplicationDestination
@@ -239,6 +241,7 @@ you are done:
 
 ```bash
 k delete replicationdestination "${app}-restore-check"
+k delete pod "${app}-restore-check-reader"   # your throwaway pod; use its name
 k delete pvc "${app}-restore-check"
 ```
 
@@ -261,6 +264,17 @@ After either restore path:
 ## Whole cluster
 
 On a rebuilt cluster, each claim is new, so `<app>-dst` fills it from the latest **local** backup on first create;
-no task is needed. That path needs the local repository: `<app>-dst` cannot fill a claim from a lost one, and the claim's
-`dataSourceRef` still points at it. Without it, plan the per-app restore from `repo=remote` before the rebuild. To restore every app on a running cluster, the Taskfile has a one-line loop above the `restore`
-task (4 at a time, from the local repositories).
+no task is needed. That path needs the local repository, and it fails in two ways:
+
+- **Repository unreachable:** the claim stays `Pending`, because its `dataSourceRef` still points at `<app>-dst`.
+- **Repository reachable but empty or re-created:** VolSync reports "No eligible snapshots found" as Successful. The
+  claim is populated empty and the app starts on empty data, with no warning.
+
+In either case, once the rebuild is done, restore each app from the remote repository:
+`task volsync:restore cluster=<context> ns=<ns> app=<app> repo=remote previous=0`. Pause the app's
+ReplicationSources first (or finish before 03:00, when the nightly backups run), so an empty volume is not taken as
+the newest backup.
+
+To restore every app on a running cluster, the Taskfile has a one-line loop above the `restore` task (4 at a time,
+from the local repositories). The loop passes no `previous=`, so it restores the third newest snapshot of every app.
+Add `previous=0` to its `task volsync:restore` call to restore the latest.
