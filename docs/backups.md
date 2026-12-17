@@ -18,6 +18,8 @@ How each kind is covered:
   backup for 36 hours) and `CNPGWalArchiveFailing` (WAL archive failures for 30 minutes). Next to them,
   `DatabaseFailedBackup` and `LastFailedArchiveTime` live in the `cnpg` app. Unit tests: `tests/promtool/run.sh`
   (needs Docker and `yq`); extend `tests/promtool/*.test.yaml` when you change an expression.
+  To prove a backup restores, without touching the live cluster, follow
+  [Restore a CNPG database into a scratch cluster](runbooks/restore-cnpg.md).
 - **Not backed up, on purpose:** caches and scratch, rebuilt by the app; NFS volumes, which live on the NAS and
   are not VolSync's concern (the NAS owns their backup).
 

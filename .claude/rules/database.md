@@ -20,3 +20,4 @@ paths:
 - VolSync reports a snapshot count at or above the previous one as Successful: check the count first. A "no users yet" claim must be re-checked in the database before a delete.
 - Walk the after-merge list of a backup change against a live sibling, not only the diff. A stale-branch revert can drop a backup change: diff the paths.
 - A bound PVC cannot take the component's `dataSourceRef`: for an app with an existing claim use the sources-only pattern (gatus, loki), see `docs/backups.md`.
+- The Barman Cloud plugin resolves an `ObjectStore` only in the Cluster's own namespace: a restore in another namespace needs a copy of the store and its keys. Leave `spec.plugins` off a scratch restore so it never archives or prunes into the source's path (`docs/runbooks/restore-cnpg.md`).
