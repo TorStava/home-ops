@@ -1,8 +1,7 @@
 ---
 # yaml-language-server: $schema=https://schemas.tholinka.dev/helm.toolkit.fluxcd.io/helmrelease_v2.json
 # NOT DEPLOYED. No Kustomization lists this folder. ../app/kustomization.yaml copies the chart and
-# the pod spec below into every Docker input of the ResourceSet (hostDisk parts are added there, never
-# here). Keep this file free of hostDisk volumes, mounts, the prepare-disk init container and POD_NAME env.
+# the pod spec below into every Docker input of the ResourceSet.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -70,9 +69,40 @@ spec:
               value: "1"
         hostUsers: false
         securityContext:
-          fsGroup: 1000
-        # A blank mount over externals would hide the runner's bundled Node runtimes.
+          # Access the Docker socket without a recursive fsGroup change on the shared PVC.
+          supplementalGroups: [1000]
         initContainers:
+          - name: prepare-disk
+            image: &dindImage ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:dind-df-e9eb713e0bc1fdd2ae5f52078e7db23a167fc8c6bce7da3460fecd946727d8d5
+            command: ["sh", "-ec"]
+            args:
+              - |
+                dir="/disk/$POD_NAME"
+                mkdir -p "$dir/work" "$dir/docker"
+                chown 1001:1001 "$dir/work" /shared-externals
+                chown 1000:1000 "$dir/docker"
+                chmod 0711 "$dir"
+            env:
+              - &podName
+                name: POD_NAME
+                valueFrom:
+                  fieldRef:
+                    fieldPath: metadata.name
+            securityContext:
+              runAsUser: 0
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: [ALL]
+                add: [CHOWN, FOWNER]
+              seccompProfile:
+                type: RuntimeDefault
+            volumeMounts:
+              - {name: work, mountPath: /disk}
+              - {name: externals, mountPath: /shared-externals}
+            resources:
+              requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
+              limits: {cpu: 100m, memory: 64Mi, ephemeral-storage: 64Mi}
+          # A blank mount over externals would hide the runner's bundled Node runtimes.
           - name: copy-externals
             image: &runnerImage ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:df-a0aaf6346cc2b00d476845f3dd49c8c953b44e355a3004d681086e6458d62a0f
             command: ["cp", "-R", "/home/runner/externals/.", "/shared-externals/"]
@@ -102,18 +132,19 @@ spec:
                 echo "docker not ready" >&2
                 exit 1
             env:
+              - *podName
               - name: DOCKER_HOST
                 value: unix:///runner-docker/docker.sock
             securityContext: *runnerSecurity
-            volumeMounts: &jobMounts
-              - {name: docker-socket, mountPath: /runner-docker}
-              - {name: work, mountPath: /home/runner/_work}
-              - {name: externals, mountPath: /home/runner/externals, readOnly: true}
+            volumeMounts:
+              - &socketMount {name: docker-socket, mountPath: /runner-docker}
+              - &workMount {name: work, mountPath: /home/runner/_work, subPathExpr: "$(POD_NAME)/work"}
+              - &externalsMount {name: externals, mountPath: /home/runner/externals, readOnly: true}
             resources:
               requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 2Gi}
               limits: {cpu: "3", memory: 7Gi, ephemeral-storage: 9Gi}
           - name: dind
-            image: ${RUNNERS_GHCR_DOMAIN}/${RUNNERS_GHCR_OWNER}/actions-runner:dind-df-e9eb713e0bc1fdd2ae5f52078e7db23a167fc8c6bce7da3460fecd946727d8d5
+            image: *dindImage
             command: ["sh", "-c"]
             args:
               - |
@@ -146,6 +177,7 @@ spec:
                 exec dockerd-entrypoint.sh dockerd --feature containerd-snapshotter=true --group=0 --host=unix:///runner-docker/docker.sock
                 '
             env:
+              - *podName
               - {name: XDG_RUNTIME_DIR, value: /runner-docker}
               - {name: DOCKERD_ROOTLESS_ROOTLESSKIT_NET, value: pasta}
               - {name: DOCKERD_ROOTLESS_ROOTLESSKIT_MTU, value: "65520"}
@@ -158,14 +190,36 @@ spec:
                 type: Unconfined
               appArmorProfile:
                 type: Unconfined
-            volumeMounts: *jobMounts
+            volumeMounts:
+              - *socketMount
+              - *workMount
+              - *externalsMount
+              - {name: work, mountPath: /home/rootless/.local/share/docker, subPathExpr: "$(POD_NAME)/docker"}
             resources:
               requests: {cpu: 100m, memory: 1Gi, ephemeral-storage: 4Gi}
               limits: {cpu: "2", memory: 6Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
+          - name: disk-heartbeat
+            image: *dindImage
+            command: ["sh", "-ec", "while :; do touch /disk/.alive; sleep 60; done"]
+            env:
+              - *podName
+            securityContext:
+              runAsUser: 0
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: [ALL]
+              seccompProfile:
+                type: RuntimeDefault
+            volumeMounts:
+              - {name: work, mountPath: /disk, subPathExpr: "$(POD_NAME)"}
+            resources:
+              requests: {cpu: 5m, memory: 8Mi, ephemeral-storage: 16Mi}
+              limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
         volumes:
           - name: docker-socket
             emptyDir: {}
           - name: work
-            emptyDir: {}
+            persistentVolumeClaim:
+              claimName: arc-docker-work
           - name: externals
             emptyDir: {}

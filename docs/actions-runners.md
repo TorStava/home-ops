@@ -12,14 +12,13 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | `k3s-runner-<id>-docker` (slots 3, 4, 5, 8, 9, 12, 13, 14, 18) | 1 each |
 | Organization slug in lowercase (Docker only) | 1 |
 
-Every cap is 1 on purpose. etcd shares the system disk with other node data, so Docker sets write their
-job work directory and Docker data root to the [builders disk](#builders-disk-hostdisk) (`hostDisk: true`
-on every Docker input, including the organization input), and no set runs more than one job until a loaded
-test shows the disk latency holds. New inputs still default to two runners per set; set `maxRunners` explicitly.
+Every cap is 1 on purpose. etcd shares the system disk with other node data, so job checkouts and Docker data
+use [separate storage](#runner-storage). Keep the cap at one job per set until a loaded test shows that etcd
+latency holds. New inputs still default to two runners per set. Set `maxRunners` explicitly.
 
 ### Raising caps
 
-Raise one cap at a time, in Git. Run a loaded test with the new cap first: the disk write latency p99 must stay
+Raise one cap at a time, in Git. Run a loaded test with the new cap first. The etcd WAL fsync p99 must stay
 under 100 ms for 15 minutes while the jobs run, and none of the `BuildersDisk*` alerts may fire. Also check
 host load, free space and [node capacity](#limits-and-isolation). Jobs queue below the cap until then.
 
@@ -36,27 +35,34 @@ workflow labels for those repositories.
 | `kubernetes/apps/actions-runners/scale-sets/` | ResourceSet for ordinary sets, optional Docker sets and the organization set |
 | `kubernetes/apps/actions-runners-docker/` | Docker platform and two separate App credentials |
 
-## Builders disk (hostDisk)
+## Runner storage
 
-A Docker slot with `hostDisk: true` in the ResourceSet keeps its job work directory and its Docker data root on the
-builders disk instead of the system disk, which etcd shares (#1703). Every Docker set and the organization set use it (slot 2 included). Each pod uses
-`/var/mnt/builders/runners/<pod>/work` and `.../docker`, on a `hostPath` volume.
+Ordinary ARC runners mount a 9Gi filesystem at `/home/runner/_work`, including the default tool cache.
+Kubernetes creates one PVC per runner pod using `openebs-zfs-16k` on `zfspv-pool`. ARC removes the pod
+when the job ends, and Kubernetes and OpenEBS reclaim the claim and its dataset. Allow up to 198Gi of
+scratch usage at the current caps (22 pods × 9Gi), plus space for existing datasets on the thin-provisioned pool.
 
-Setup, once per cluster: create `/var/mnt/builders/runners` with mode `0777`. A throwaway root pod that mounts
-`/var/mnt/builders` as a `hostPath` runs `mkdir -p /b/runners && chmod 0777 /b/runners`. The volume type is
-`Directory`, so a missing disk fails loudly instead of filling the system disk.
+Docker runners keep using XFS for their rootless overlayfs storage. All Docker sets mount the
+`arc-docker-work` claim, which binds to a static `builders-local` PV at the existing
+`/var/mnt/builders/runners` path on the node labeled `builders-disk=true`. The PVC is separate from the
+[conductor's builders-work claim](builders.md#dedicated-work-disk). Check that the existing runners
+directory is on the XFS mount and unavailable on the underlying filesystem if the disk is absent.
+The local PV does not create the directory. Its 20Gi binding capacity does not limit writes.
 
-How a pod gets its directories:
-
-- The init container `prepare-disk` creates both directories and gives them to the runner (1001) and rootless
-  dockerd (1000). The kubelet would create them owned by host root, which neither user can write or chmod.
-- The sidecar `disk-heartbeat` touches `<pod>/.alive` every minute.
+Each Docker pod gets `<pod>/work` and `<pod>/docker` subdirectories. The runner and daemon share
+`/home/runner/_work` through the work subdirectory. Only the daemon mounts its data root at
+`/home/rootless/.local/share/docker`. The `prepare-disk` init container assigns ownership inside the pod's
+user namespace and prepares the emptyDir for `copy-externals`. The runner has supplemental GID 1000 for the
+socket. The pod omits `fsGroup` to avoid changing group ownership recursively on other pods' directories.
+Only the init container and the cleanup Job mount the claim's root. The heartbeat sidecar mounts its own
+pod directory and touches `.alive` every minute.
 
 The CronJob `runners-disk-cleanup` in `actions-runners-docker` runs every 30 minutes. It removes a pod directory when
 its `.alive` file (or the directory, if there is none) has not changed for 30 minutes.
 
-Writes here are not bounded by the pods' ephemeral-storage limits or counted in the namespace quota. Watch free
-space and inodes of the builders volume. The alerts `BuildersDiskSpaceHigh` and `BuildersDiskInodesHigh` (warning, over
+PVC writes are outside ephemeral-storage limits and quota. Container writable layers, logs, and the Docker
+socket and externals emptyDirs still use the system disk. Watch free space and inodes of the builders volume.
+The alerts `BuildersDiskSpaceHigh` and `BuildersDiskInodesHigh` (warning, over
 70% for 15 minutes) and `BuildersDiskSpaceCritical` and `BuildersDiskInodesCritical` (critical, over 90%) come from the
 standalone node-exporter metrics of the `/var/mnt/builders` mount.
 
@@ -65,7 +71,25 @@ When one fires: check that the `runners-disk-cleanup` CronJob runs and its last 
 minutes; an older one is left over). Remove those, or run the job by hand. Many inodes with little space means a
 build left a large tree of small files (for example `node_modules`) in a live pod.
 
-To roll back, remove the flag: the next pods use `emptyDir` again and the cleanup job removes what is left.
+### Storage rollout and rollback
+
+1. Before rollout, confirm the existing XFS path and node label, and check that the OpenEBS ZFS CSI driver
+   is Ready and the pool has headroom. Schedule the change when runner jobs have drained so ARC can replace
+   its runner templates between jobs.
+2. After reconciliation, verify `arc-docker-work` is Bound. Run a plain job and verify its claim binds to
+   `openebs-zfs-16k`, `/home/runner/_work` is writable, and its claim disappears after the pod is removed.
+3. Run a Docker job and verify the two scratch mounts point to XFS on the builders disk. Check `docker info`
+   for the overlayfs snapshotter and verify a cold pull, a bind-mounted write as UID 1001, and an Actions
+   `container:` job. Check that the cleanup CronJob succeeds and that current pod directories survive it.
+4. Compare equivalent CI load before and after for 30 minutes. Scope
+   `rate(node_disk_written_bytes_total{device="sdb"}[5m]) / 1e6` to the cluster node's single node-exporter
+   target. Check `histogram_quantile(0.99, sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))`
+   against the 100 ms ceiling. Expect fewer write bytes on the install disk when ordinary runner jobs are
+   active. The actual reduction depends on checkout and build size.
+
+To roll back, revert the storage commit in Git. New Docker pods and the cleanup CronJob use their previous
+hostPath on the same XFS directory, and new ordinary pods use their writable layer again. The static PV and
+claim are retained by the platform Kustomization. Existing ordinary scratch claims follow their pod lifecycle.
 
 ## Runner image: what is in it, how to add a tool
 
@@ -166,7 +190,7 @@ slot above 2.
 For a trusted repository in slot 3 or above, budget one additional listener and
 check the [Docker quota and TUN capacity](#docker-scale-set). Edit the existing
 input in [resourceset.yaml](../kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml).
-For example, add `docker: true` and `hostDisk: true` to slot 10 and keep `maxRunners: 1`. Both sets reuse
+For example, add `docker: true` to slot 10 and keep `maxRunners: 1`. Both sets reuse
 the same URL key. Keep plain jobs on `k3s-runner-10` and route jobs that need a
 daemon to `k3s-runner-10-docker` after [verification](#verify).
 
@@ -309,8 +333,8 @@ If a tool requires root, set `umask 002` inside that container before it
 creates directories and ensure they stay group-writable under the setgid
 checkout. See [checking bind mounts](runbooks/runner-cache.md#check-bind-mount-ownership).
 
-The Docker socket and volumes are pod-local. There is no host socket or
-hostPath. The runner gets no service-account token. ARC needs the App
+The Docker socket is pod-local and the scratch mounts are per-pod subdirectories of the
+[Docker work claim](#runner-storage). The runner gets no service-account token. ARC needs the App
 credential Secret in the namespace and creates a short-lived registration Secret per runner; no
 other Secrets are supplied to the job containers. The existing controller and its listener run in
 `actions-runners`. The nested mapping covers IDs 0–65534, including the unprivileged account used by package tools.

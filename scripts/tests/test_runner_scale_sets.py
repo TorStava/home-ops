@@ -60,7 +60,22 @@ def named(items, *names):
 def test_docker_job_mounts(docker_values):
     pod = docker_values["template"]["spec"]
     runner, daemon = named(pod["containers"], "runner", "dind")
-    assert runner["volumeMounts"] == daemon["volumeMounts"]
+    daemon_mounts = {m["mountPath"]: m for m in daemon["volumeMounts"]}
+    for mount in runner["volumeMounts"]:
+        assert daemon_mounts.pop(mount["mountPath"]) == mount
+    assert daemon_mounts == {
+        "/home/rootless/.local/share/docker": {
+            "name": "work", "mountPath": "/home/rootless/.local/share/docker",
+            "subPathExpr": "$(POD_NAME)/docker",
+        },
+    }
+    work, = [m for m in runner["volumeMounts"] if m["mountPath"] == "/home/runner/_work"]
+    assert work["subPathExpr"] == "$(POD_NAME)/work"
+    work_volume, = named(pod["volumes"], "work")
+    assert work_volume["persistentVolumeClaim"]["claimName"] == "arc-docker-work"
+    # A pod-level fsGroup would recursively retag directories on the shared local PV.
+    assert "fsGroup" not in pod["securityContext"]
+    assert pod["securityContext"]["supplementalGroups"] == [1000]
     externals, = [m for m in runner["volumeMounts"] if m["mountPath"] == "/home/runner/externals"]
     assert externals["readOnly"]
     init, = named(pod["initContainers"], "copy-externals")
@@ -181,12 +196,23 @@ def test_docker_tun_capacity():
     assert device["groups"][0]["count"] >= int(quota["pods"]) + 1
 
 
-def test_source_has_no_host_disk_parts(docker_values):
+def test_docker_storage_is_prebound_and_shared_with_cleanup():
+    platform = DOCKER / "platform/app"
+    pv, pvc = yaml.safe_load_all((platform / "storage.yaml").read_text())
+    assert pv["spec"]["local"]["path"] == "/var/mnt/builders/runners"
+    assert pv["spec"]["persistentVolumeReclaimPolicy"] == "Retain"
+    assert pv["spec"]["storageClassName"] == pvc["spec"]["storageClassName"] == "builders-local"
+    assert pv["spec"]["claimRef"] == {"namespace": "actions-runners-docker", "name": pvc["metadata"]["name"]}
+    assert pvc["spec"]["volumeName"] == pv["metadata"]["name"]
+    cleanup = yaml.safe_load((platform / "runners-disk-cleanup.yaml").read_text())
+    volumes = cleanup["spec"]["jobTemplate"]["spec"]["template"]["spec"]["volumes"]
+    runners, = named(volumes, "runners")
+    assert runners["persistentVolumeClaim"]["claimName"] == pvc["metadata"]["name"] == "arc-docker-work"
+
+
+def test_source_stays_values_only(docker_values):
     pod = docker_values["template"]["spec"]
-    assert "disk-heartbeat" not in {c["name"] for c in pod["containers"]}
-    assert "prepare-disk" not in {c["name"] for c in pod.get("initContainers", [])}
     assert not any("hostPath" in volume for volume in pod["volumes"])
-    assert not any(e["name"] == "POD_NAME" for c in pod["containers"] for e in c.get("env", []))
     # The retired standalone release must not return.
     assert not (DOCKER / "runner").exists()
     assert not list(SOURCE.glob("kustomization.y*ml"))
@@ -194,12 +220,12 @@ def test_source_has_no_host_disk_parts(docker_values):
 
 def test_slot_2_docker_set(slots):
     slot, = [s for s in slots if s["id"] == 2]
-    assert slot["docker"] is True and slot["hostDisk"] is True
+    assert slot["docker"] is True
     assert (slot["maxRunners"], slot["dockerMaxRunners"]) == (1, 1)
 
 
-def test_generated_docker_pods_have_no_duplicates(slots):
-    """Render every Docker or hostDisk input with the Flux Operator CLI and inspect the pod specs."""
+def test_generated_runner_storage(slots):
+    """Render all enabled slots and check storage in the generated pod specs."""
     operator = shutil.which("flux-operator")
     if operator is None:
         pytest.skip("flux-operator CLI is not installed")
@@ -220,8 +246,24 @@ def test_generated_docker_pods_have_no_duplicates(slots):
     ).stdout
     releases = [d for d in yaml.safe_load_all(rendered) if d and d["kind"] == "HelmRelease"]
     docker = [r for r in releases if r["spec"].get("targetNamespace") == "actions-runners-docker"]
+    plain = [r for r in releases if r not in docker]
     expected = {s["id"] for s in slots if (s.get("docker") or s["id"] == "org") and not s.get("disabled")}
     assert len(docker) == len(expected) >= 10
+    assert len(plain) == sum(s["id"] != "org" and not s.get("disabled") for s in slots)
+    storage_classes = RUNNERS.parent / "openebs-system/openebs/app/zfs-storageclass.yaml"
+    work_class, = [s for s in yaml.safe_load_all(storage_classes.read_text()) if s["metadata"]["name"] == "openebs-zfs-16k"]
+    assert work_class["parameters"]["recordsize"] == "16k"
+    assert work_class["reclaimPolicy"] == "Delete"
+    for release in plain:
+        pod = release["spec"]["values"]["template"]["spec"]
+        work, = named(pod["volumes"], "work")
+        assert work["ephemeral"]["volumeClaimTemplate"]["spec"] == {
+            "accessModes": ["ReadWriteOnce"],
+            "storageClassName": "openebs-zfs-16k",
+            "resources": {"requests": {"storage": "9Gi"}},
+        }
+        runner, = named(pod["containers"], "runner")
+        assert {"name": "work", "mountPath": "/home/runner/_work"} in runner["volumeMounts"]
     for release in docker:
         pod = release["spec"]["values"]["template"]["spec"]
         containers = [c["name"] for c in pod["containers"]]
@@ -237,4 +279,7 @@ def test_generated_docker_pods_have_no_duplicates(slots):
             assert len(pod_names) == 1, (where, container["name"])
         names = [v["name"] for v in pod["volumes"]]
         assert len(names) == len(set(names)), where
+        work, = named(pod["volumes"], "work")
+        assert work["persistentVolumeClaim"]["claimName"] == "arc-docker-work", where
+        assert not any("hostPath" in volume for volume in pod["volumes"]), where
     assert "k3s-runner-docker" in {r["metadata"]["name"] for r in docker}

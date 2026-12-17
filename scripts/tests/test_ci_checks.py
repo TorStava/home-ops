@@ -340,9 +340,7 @@ def test_reserved_runner_url_cannot_also_be_listed_as_live(tmp_path):
     ("[{id: 3, docker: true, maxRunners: 0}]", 0),
     ("[{id: 3, docker: true, maxRunners: 4, dockerMaxRunners: 6}]", 0),
     ('[{id: 3, docker: true, dindCpuLimit: "6", dindMemoryLimit: 12Gi}]', 0),
-    ('[{id: 3, docker: true, hostDisk: true}]', 0),
-    ('[{id: 3, hostDisk: true}]', 1),
-    ('[{id: 3, docker: true, hostDisk: "yes"}]', 1),
+    ('[{id: 3, docker: true, hostDisk: true}]', 1),
     ('[{id: 3, dindCpuLimit: "6"}]', 1),
     ("[{id: 3, dindMemoryLimit: 12Gi}]", 1),
     ('[{id: 3, docker: true, dindCpuLimit: "0"}]', 1),
@@ -355,10 +353,10 @@ def test_reserved_runner_url_cannot_also_be_listed_as_live(tmp_path):
     ("[{id: 2}]", 1),  # migration requires its original URL and maximum
     ("[{id: 1, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1}]", 0),
     ("[{id: 2, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1}]", 1),
-    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}]", 0),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1}]", 0),
     ("[{id: org, url: '${RUNNERS_BR_ORG_URL}'}]", 1),
-    ("[{id: org, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}]", 1),
-    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 3, dockerMaxRunners: 1, hostDisk: true}]", 1),
+    ("[{id: org, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1, dockerMaxRunners: 1}]", 1),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 3, dockerMaxRunners: 1}]", 1),
     ("[{id: 3, url: '${RUNNERS_BR_ORG_URL}'}]", 1),
     ("[{id: 4}]", 1),  # no reserved key
     ("[{id: 3, docker: 'false'}]", 1),
@@ -380,11 +378,11 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
     ("{id: 19}", 0),                         # slot 2 pair + 28 paired + 2 plain + last
     ("{id: 19, docker: true}", 1),
     ("{id: 19, docker: true, disabled: true}", 0),
-    ("{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}", 0),  # Docker only
+    ("{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1}", 0),  # Docker only
 ])
 def test_runner_listener_budget(tmp_path, last, expected):
     slots = range(3, 20)
-    fixed = "{id: 2, url: '${RUNNERS_REPO_2_URL}', docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}"
+    fixed = "{id: 2, url: '${RUNNERS_REPO_2_URL}', docker: true, maxRunners: 1, dockerMaxRunners: 1}"
     entries = [fixed] + [f"{{id: {n}, docker: true}}" for n in range(3, 17)] + ["{id: 17}", "{id: 18}", last]
     write(tmp_path, "kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml",
           f"spec:\n  inputs: [{', '.join(entries)}]\n")
