@@ -16,9 +16,10 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
+- [Talos and Kubernetes upgrade](runbooks/upgrade-talos-kubernetes.md): pause, preflight, Talos then Kubernetes, checks after each step, resume and rollback.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [changedetection.io](changedetection.md): Playwright proxy, credential handling and first-run checks.
-- [Cluster upgrades](cluster-upgrades.md) covers Talos and Kubernetes preflight, execution and recovery.
+- [Cluster upgrades](cluster-upgrades.md) covers planning and the dry run for Talos and Kubernetes upgrades.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
 - [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
