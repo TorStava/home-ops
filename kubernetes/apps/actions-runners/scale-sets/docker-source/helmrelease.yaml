@@ -200,7 +200,8 @@ spec:
               limits: {cpu: "2", memory: 6Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
           - name: disk-heartbeat
             image: *dindImage
-            command: ["sh", "-ec", "while :; do touch /disk/.alive; sleep 60; done"]
+            # No -e: a failed touch (ENOSPC) must not end the heartbeat, or cleanup removes a live pod's work.
+            command: ["sh", "-c", "while :; do touch /disk/.alive || :; sleep 60; done"]
             env:
               - *podName
             securityContext:

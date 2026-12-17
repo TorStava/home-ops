@@ -83,6 +83,14 @@ def test_docker_job_mounts(docker_values):
     assert init["volumeMounts"][0]["name"] == externals["name"]
 
 
+def test_disk_heartbeat_survives_a_failed_touch(docker_values):
+    # A stale .alive lets runners-disk-cleanup delete a live pod's work.
+    beat, = named(docker_values["template"]["spec"]["containers"], "disk-heartbeat")
+    shell, flags, script = beat["command"]
+    assert shell == "sh" and "e" not in flags.lstrip("-")
+    assert "touch /disk/.alive || :" in script
+
+
 def test_rootless_runner_ids(docker_values, tmp_path):
     runner, daemon = named(docker_values["template"]["spec"]["containers"], "runner", "dind")
     # RootlessKit assigns inner IDs from 1 in file order. ID 0 uses the daemon user.

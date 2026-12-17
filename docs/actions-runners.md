@@ -86,6 +86,14 @@ build left a large tree of small files (for example `node_modules`) in a live po
    target. Check `histogram_quantile(0.99, sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))`
    against the 100 ms ceiling. Expect fewer write bytes on the install disk when ordinary runner jobs are
    active. The actual reduction depends on checkout and build size.
+5. `zfspv-pool` is the data pool, which also holds the app and CNPG volumes, so watch it under the same load.
+   List its member devices with `zpool status zfspv-pool` on the node (Talos: a debug pod with the ZFS tools), and
+   record a 30-minute baseline before rollout of the average write latency per member device,
+   `rate(node_disk_write_time_seconds_total{device="<member>"}[5m]) / rate(node_disk_writes_completed_total{device="<member>"}[5m])`,
+   and of node IO pressure, `rate(node_pressure_io_stalled_seconds_total[5m])`, both on the node's node-exporter target.
+   Roll back (below) if, under CI load, the member write latency stays above twice its baseline and above 20 ms for
+   15 minutes, if IO stall exceeds 0.20 for 15 minutes, or if a CNPG cluster reports replication or backup
+   lag that it did not have at baseline.
 
 To roll back, revert the storage commit in Git. New Docker pods and the cleanup CronJob use their previous
 hostPath on the same XFS directory, and new ordinary pods use their writable layer again. The static PV and
@@ -323,15 +331,20 @@ directory mounted from `_work`.
 When a Compose service writes to the checkout, run it as the runner. For
 example, with a `tools` service that mounts the checkout as its working directory,
 run `docker compose run --build --rm --user "$(id -u):$(id -g)" tools composer install`.
-The rootless daemon maps UID and GID 1001 to the same IDs in the pod. Files
-under a setgid checkout inherit group 1000 and still belong to UID 1001.
-Remove any workaround that runs as UID 1000 once the new pods are in use.
+The rootless daemon maps UID and GID 1001 to the same IDs in the pod. Docker pods
+set no `fsGroup`: `prepare-disk` creates each pod's `work` directory as
+1001:1001 without the setgid bit, so files the runner or a container running as
+1001 creates belong to 1001:1001. Remove any workaround that runs as UID 1000
+once the new pods are in use.
 
-Container root (including `--user 0`) writes as pod UID 1000. The runner
-cannot clean out a populated `vendor/` owned by that user with mode `2755`.
+Container root (including `--user 0`) writes as pod UID and GID 1000. The runner
+has supplemental group 1000, so it can remove such files only where the
+directory is group-writable. With the default umask, a populated `vendor/`
+created by container root has mode `755` and the runner cannot clean it out.
 If a tool requires root, set `umask 002` inside that container before it
-creates directories and ensure they stay group-writable under the setgid
-checkout. See [checking bind mounts](runbooks/runner-cache.md#check-bind-mount-ownership).
+creates directories, so they are group-writable (`775`) for group 1000, or
+`chown -R 1001:1001` the output as the last step in that container. See
+[checking bind mounts](runbooks/runner-cache.md#check-bind-mount-ownership).
 
 The Docker socket is pod-local and the scratch mounts are per-pod subdirectories of the
 [Docker work claim](#runner-storage). The runner gets no service-account token. ARC needs the App
