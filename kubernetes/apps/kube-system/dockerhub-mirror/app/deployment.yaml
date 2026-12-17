@@ -28,11 +28,11 @@ spec:
       nodeSelector:
         builders-disk: "true"
       initContainers:
-        # The kubelet would leave a new host directory owned by root; registry runs as 1000.
+        # The folder is made by hand on the mount and is root-owned at first; registry runs as 1000.
         # FOWNER: on a later start the folder belongs to 1000, and chmod on it needs FOWNER.
         - name: prepare-disk
           image: docker.io/library/registry:3.1.4
-          command: [sh, -c, "mkdir -p /disk/dockerhub-mirror && chmod 0700 /disk/dockerhub-mirror && chown 1000:1000 /disk/dockerhub-mirror"]
+          command: [sh, -c, "chmod 0700 /disk/dockerhub-mirror && chown 1000:1000 /disk/dockerhub-mirror"]
           securityContext:
             runAsNonRoot: false
             runAsUser: 0
@@ -84,13 +84,14 @@ spec:
               readOnly: true
             - name: disk
               mountPath: /var/lib/registry
-              subPath: dockerhub-mirror
       volumes:
         - name: config
           configMap:
             name: dockerhub-mirror-config
-        # Type Directory: a missing builders disk fails the pod instead of filling the system disk.
+        # Type Directory on a subfolder that exists only on the mounted builders disk: the bare mount
+        # point can exist on the system disk, so guarding it would not stop a fill of that disk.
+        # Created once by hand on the verified mount (see docs/registry-cache.md#storage).
         - name: disk
           hostPath:
-            path: /var/mnt/builders
+            path: /var/mnt/builders/dockerhub-mirror
             type: Directory

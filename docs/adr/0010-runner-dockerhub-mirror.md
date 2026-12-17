@@ -37,6 +37,8 @@ This relaxes the per-read check for unprefixed Hub content only:
 - A digest cached before a takedown or a visibility change can be served to runner jobs for up to
   72 hours afterwards.
 - Cached digests stay available while Hub is down.
+- A tag reference falls back to the cached tag on any upstream error (404 after a takedown, 401 after a
+  visibility change, 429, or an outage), so the 72-hour window covers tags as well as digests.
 
 Why this is acceptable:
 
