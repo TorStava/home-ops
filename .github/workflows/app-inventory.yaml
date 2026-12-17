@@ -6,6 +6,7 @@ on:
     paths:
       - 'kubernetes/apps/**'
       - 'scripts/gen-app-inventory.py'
+      - 'scripts/gatus-coverage.exceptions'
       - 'docs/apps.md'
       - '.github/workflows/app-inventory.yaml'
 concurrency:

@@ -29,8 +29,45 @@ def safe_name(value):
     return value if isinstance(value, str) and re.fullmatch(r'[a-z][a-z0-9-]*', value) else None
 
 
-def inventory(root):
-    rows = []
+GATUS_LABEL = 'gatus.io/enabled'
+EXCEPTIONS = 'scripts/gatus-coverage.exceptions'
+
+
+def gatus_labelled(doc):
+    # A Gatus endpoint ConfigMap of the app's own: written out, or from a kustomize configMapGenerator.
+    def labelled(labels):
+        return isinstance(labels, dict) and str(labels.get(GATUS_LABEL, '')).lower() == 'true'
+    kind = doc.get('kind')
+    if kind == 'ConfigMap':
+        return labelled((doc.get('metadata') or {}).get('labels'))
+    if kind == 'Kustomization' and str(doc.get('apiVersion', '')).startswith('kustomize.config.k8s.io/'):
+        generators = [item for item in doc.get('configMapGenerator') or [] if isinstance(item, dict)]
+        if generators and labelled((doc.get('generatorOptions') or {}).get('labels')):
+            return True
+        return any(labelled((item.get('options') or {}).get('labels')) for item in generators)
+    return False
+
+
+def gatus_exceptions(root):
+    # namespace/app followed by the reason it has no Gatus check; # starts a comment line.
+    path = root / EXCEPTIONS
+    reasons = {}
+    if not path.exists():
+        return reasons
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        key, _, reason = line.partition(' ')
+        namespace, _, app = key.partition('/')
+        if not (safe_name(namespace) and safe_name(app) and reason.strip()):
+            raise ValueError(f'{EXCEPTIONS}:{number}: expected "<namespace>/<app> <reason>"')
+        reasons[key] = reason.strip()
+    return reasons
+
+
+def scan(root):
+    apps = []
     for ks in sorted((root / 'kubernetes/apps').glob('*/*/ks.yaml')):
         namespace, app = ks.parent.parent.name, ks.parent.name
         if not safe_name(namespace) or not safe_name(app):
@@ -53,6 +90,8 @@ def inventory(root):
         for path in sorted(ks.parent.rglob('*.yaml')):
             if path == ks or path.name.endswith('.sops.yaml'):
                 continue
+            if GATUS_LABEL in path.read_text():
+                gatus |= any(gatus_labelled(doc) for doc in documents(path))
             if not re.search(r'^kind:\s*(HelmRelease|HTTPRoute|GRPCRoute|TCPRoute|TLSRoute)\s*$', path.read_text(), re.MULTILINE):
                 continue
             for doc in documents(path):
@@ -71,22 +110,58 @@ def inventory(root):
                         for parent in node.get('parentRefs') or []:
                             if isinstance(parent, dict) and parent.get('name') in ('internal', 'external'):
                                 gateways.add(parent['name'])
-        def cell(items):
-            return ', '.join(sorted(items)) or '—'
-        rows.append(f'| {app} | {namespace} | {cell(images)} | {cell(gateways)} | {"yes" if volsync else "no"} | {"yes" if gatus else "no"} | {cell(dependencies)} |')
+        apps.append(dict(app=app, namespace=namespace, images=images, gateways=gateways,
+                         volsync=volsync, gatus=gatus, dependencies=dependencies))
+    return apps
+
+
+def cell(items):
+    return ', '.join(sorted(items)) or '—'
+
+
+def gatus_gaps(root, apps=None):
+    """Apps with an internal or external route and no Gatus check, with the recorded reason (or None)."""
+    apps = scan(root) if apps is None else apps
+    reasons = gatus_exceptions(root)
+    gaps = [(f"{a['namespace']}/{a['app']}", a, reasons.get(f"{a['namespace']}/{a['app']}"))
+            for a in apps if a['gateways'] and not a['gatus']]
+    stale = sorted(set(reasons) - {key for key, _, _ in gaps})
+    if stale:
+        raise ValueError(f'{EXCEPTIONS} lists apps that have a Gatus check or no route: {", ".join(stale)}')
+    return gaps
+
+
+def inventory(root):
+    apps = scan(root)
+    rows = [f"| {a['app']} | {a['namespace']} | {cell(a['images'])} | {cell(a['gateways'])} | "
+            f"{'yes' if a['volsync'] else 'no'} | {'yes' if a['gatus'] else 'no'} | {cell(a['dependencies'])} |"
+            for a in apps]
+    gaps = [f"| {a['app']} | {a['namespace']} | {cell(a['gateways'])} | {reason or '**No check yet.**'} |"
+            for _, a, reason in gatus_gaps(root, apps)] or ['| — | — | — | None. |']
     return '\n'.join([
         '# App inventory', '',
         'Generated from app manifests; run `python3 scripts/gen-app-inventory.py` after changes (requires PyYAML). CI checks freshness with `--check`.', '',
-        'One row per app directory, including infrastructure. Images are explicit HelmRelease values (names only); chart defaults and non-Helm workloads are not resolved. Gateways are declared internal/external parent references. VolSync and Gatus indicate components declared in Flux Kustomizations, not live status. Dependencies are Flux Kustomization names, qualified by namespace; they include infrastructure and app data stores. A dash means none found in these sources, not necessarily absent from the cluster. See [backups](backups.md) and [storage inventory](storage-inventory.md) for storage and backup details.', '',
+        'One row per app directory, including infrastructure. Images are explicit HelmRelease values (names only); chart defaults and non-Helm workloads are not resolved. Gateways are declared internal/external parent references. VolSync indicates the component declared in the Flux Kustomization; Gatus indicates the gatus component there or a ConfigMap labelled `gatus.io/enabled` in the app folder. Neither is live status. Dependencies are Flux Kustomization names, qualified by namespace; they include infrastructure and app data stores. A dash means none found in these sources, not necessarily absent from the cluster. See [backups](backups.md) and [storage inventory](storage-inventory.md) for storage and backup details.', '',
         '| App | Namespace | Image | Route gateway | VolSync | Gatus | Depends on |',
-        '| --- | --- | --- | --- | --- | --- | --- |', *rows, ''
+        '| --- | --- | --- | --- | --- | --- | --- |', *rows, '',
+        '## Gatus coverage', '',
+        f'Apps with a route on the internal or external gateway and no Gatus check. Each has its reason in `{EXCEPTIONS}`; an app without one needs a check (see [Gatus checks](gatus.md)). `python3 scripts/gen-app-inventory.py --gaps` prints this list.', '',
+        '| App | Namespace | Route gateway | Why no check |',
+        '| --- | --- | --- | --- |', *gaps, ''
     ])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='fail if the committed inventory is stale')
+    parser.add_argument('--gaps', action='store_true',
+                        help='print the apps with a route and no Gatus check; exit 1 if one has no recorded reason')
     args = parser.parse_args()
+    if args.gaps:
+        gaps = gatus_gaps(ROOT)
+        for key, app, reason in gaps:
+            print(f"{key} ({cell(app['gateways'])}): {reason or 'NO CHECK, no reason recorded'}")
+        parser.exit(1 if any(reason is None for _, _, reason in gaps) else 0)
     output = ROOT / 'docs/apps.md'
     generated = inventory(ROOT)
     if args.check:

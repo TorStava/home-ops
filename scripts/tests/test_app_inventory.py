@@ -37,3 +37,73 @@ spec:
     (app.parent / 'new-app').mkdir()
     (app.parent / 'new-app/ks.yaml').write_text('kind: Kustomization\n')
     assert inventory.inventory(tmp_path) != result
+
+
+def write_app(root, namespace, app, ks, files):
+    folder = root / 'kubernetes/apps' / namespace / app
+    folder.mkdir(parents=True)
+    (folder / 'ks.yaml').write_text(ks)
+    for name, text in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text)
+
+
+ROUTE = '''kind: HelmRelease
+spec:
+  values:
+    route:
+      app:
+        parentRefs: [{name: internal}]
+'''
+
+
+def test_gatus_counts_own_configmaps_and_lists_gaps_with_reasons(tmp_path):
+    ks = 'kind: Kustomization\nmetadata: {namespace: demo}\n'
+    write_app(tmp_path, 'demo', 'generated', ks, {'app/helmrelease.yaml': ROUTE, 'app/kustomization.yaml': '''
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: generated-gatus
+    files: [config.yaml=./gatus.yaml]
+    options:
+      labels: {gatus.io/enabled: "true"}
+'''})
+    write_app(tmp_path, 'demo', 'written', ks, {'app/helmrelease.yaml': ROUTE, 'app/gatus.yaml': '''
+kind: ConfigMap
+metadata:
+  name: written-gatus
+  labels: {gatus.io/enabled: 'true'}
+'''})
+    write_app(tmp_path, 'demo', 'unchecked', ks, {'app/helmrelease.yaml': ROUTE})
+    write_app(tmp_path, 'demo', 'explained', ks, {'app/helmrelease.yaml': ROUTE})
+    # A selector for the label, as in the Gatus HelmRelease, is not a check.
+    write_app(tmp_path, 'demo', 'selector', ks, {'app/helmrelease.yaml': ROUTE + '''    sidecar:
+      label: gatus.io/enabled
+'''})
+    write_app(tmp_path, 'demo', 'no-route', ks, {})
+    (tmp_path / 'scripts').mkdir()
+    exceptions = tmp_path / inventory.EXCEPTIONS
+    exceptions.write_text('# comment\ndemo/explained Checked elsewhere.\n')
+
+    gaps = {key: reason for key, _, reason in inventory.gatus_gaps(tmp_path)}
+    assert gaps == {'demo/explained': 'Checked elsewhere.', 'demo/selector': None, 'demo/unchecked': None}
+    result = inventory.inventory(tmp_path)
+    assert '| generated | demo | — | internal | no | yes | — |' in result
+    assert '| written | demo | — | internal | no | yes | — |' in result
+    assert '| explained | demo | internal | Checked elsewhere. |' in result
+    assert '| unchecked | demo | internal | **No check yet.** |' in result
+
+    exceptions.write_text('demo/written Stale.\n')
+    try:
+        inventory.gatus_gaps(tmp_path)
+    except ValueError as error:
+        assert 'demo/written' in str(error)
+    else:
+        raise AssertionError('a stale exception must fail')
+    exceptions.write_text('demo/unchecked\n')
+    try:
+        inventory.gatus_gaps(tmp_path)
+    except ValueError as error:
+        assert 'expected' in str(error)
+    else:
+        raise AssertionError('an exception without a reason must fail')
