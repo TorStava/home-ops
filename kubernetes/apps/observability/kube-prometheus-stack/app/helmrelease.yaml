@@ -191,6 +191,13 @@ spec:
                       type: Gauge
                       gauge:
                         path: [status, lastSyncTime]
+                  # metadata.creationTimestamp, so a source that never synced can be aged.
+                  - name: created_timestamp_seconds
+                    help: Unix time the ReplicationSource was created
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [metadata, creationTimestamp]
                   - name: mover_result
                     help: Result of the latest mover run
                     each:

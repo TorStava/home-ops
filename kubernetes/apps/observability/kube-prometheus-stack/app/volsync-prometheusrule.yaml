@@ -32,6 +32,7 @@ spec:
               repository is already locked (a stale lock, for example after a node reboot killed
               the mover), set spec.restic.unlock on the ReplicationSource to a new string; the next
               sync removes the lock.
+            runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md#volsync-alerts
           labels:
             severity: warning
 
@@ -46,5 +47,27 @@ spec:
             description: >-
               This scheduled ReplicationSource has not finished a backup in over 26 hours. Check
               the ReplicationSource status and the volsync-src pod, and the VolSync controller.
+            runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md#volsync-alerts
           labels:
             severity: critical
+
+        # VolSyncBackupStale needs a last sync time, so a scheduled source that never completed a
+        # sync (status.lastSyncTime unset) is invisible to it. Age such a source from its creation.
+        # `unless (... > 0)` covers both an absent series and a 0 for the missing field.
+        - alert: VolSyncNeverSynced
+          expr: |
+            (time() - volsync_replicationsource_created_timestamp_seconds > 48 * 3600)
+            and on (namespace, name)
+            volsync_replicationsource_trigger_info{schedule!=""}
+            unless on (namespace, name)
+            (volsync_replicationsource_last_sync_timestamp_seconds > 0)
+          for: 15m
+          annotations:
+            summary: A VolSync source has never completed a backup in 48 hours
+            description: >-
+              This scheduled ReplicationSource was created over 48 hours ago and has not finished a
+              single backup. Check the ReplicationSource status, the volsync-src pod and the
+              restic repository secret.
+            runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md#volsync-alerts
+          labels:
+            severity: warning

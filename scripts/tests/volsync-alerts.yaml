@@ -39,6 +39,7 @@ tests:
                 repository is already locked (a stale lock, for example after a node reboot killed
                 the mover), set spec.restic.unlock on the ReplicationSource to a new string; the next
                 sync removes the lock.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md#volsync-alerts
           - exp_labels: {severity: warning, namespace: test, name: gappy}
             exp_annotations: *moverAnnotations
       - eval_time: 49m
@@ -84,3 +85,58 @@ tests:
               description: >-
                 This scheduled ReplicationSource has not finished a backup in over 26 hours. Check
                 the ReplicationSource status and the volsync-src pod, and the VolSync controller.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md#volsync-alerts
+
+  # VolSyncNeverSynced: a scheduled source created over 48 hours ago (plus 15m) with no sync yet.
+  - interval: 1m
+    input_series:
+      # Created at the epoch, scheduled, no lastSyncTime series at all: fires.
+      - series: 'volsync_replicationsource_created_timestamp_seconds{namespace="test",name="never"}'
+        values: '0x3000'
+      - series: 'volsync_replicationsource_trigger_info{namespace="test",name="never",schedule="0 3 * * *"}'
+        values: '1x3000'
+      # Same, but the last sync time is exported as 0: fires too.
+      - series: 'volsync_replicationsource_created_timestamp_seconds{namespace="test",name="zero"}'
+        values: '0x3000'
+      - series: 'volsync_replicationsource_trigger_info{namespace="test",name="zero",schedule="0 3 * * *"}'
+        values: '1x3000'
+      - series: 'volsync_replicationsource_last_sync_timestamp_seconds{namespace="test",name="zero"}'
+        values: '0x3000'
+      # Synced once (at 1h): never fires here (VolSyncBackupStale owns it).
+      - series: 'volsync_replicationsource_created_timestamp_seconds{namespace="test",name="synced"}'
+        values: '0x3000'
+      - series: 'volsync_replicationsource_trigger_info{namespace="test",name="synced",schedule="0 3 * * *"}'
+        values: '1x3000'
+      - series: 'volsync_replicationsource_last_sync_timestamp_seconds{namespace="test",name="synced"}'
+        values: '3600x3000'
+      # Created at 24h: not yet 48 hours old at the last check.
+      - series: 'volsync_replicationsource_created_timestamp_seconds{namespace="test",name="young"}'
+        values: '86400x3000'
+      - series: 'volsync_replicationsource_trigger_info{namespace="test",name="young",schedule="0 3 * * *"}'
+        values: '1x3000'
+      # Never synced but manual (no schedule): not alerted.
+      - series: 'volsync_replicationsource_created_timestamp_seconds{namespace="test",name="manual"}'
+        values: '0x3000'
+      - series: 'volsync_replicationsource_trigger_info{namespace="test",name="manual",schedule=""}'
+        values: '1x3000'
+    alert_rule_test:
+      - eval_time: 47h
+        alertname: VolSyncNeverSynced
+        exp_alerts: []
+      # Older than 48h since 2880m, but not yet for 15 minutes.
+      - eval_time: 2890m
+        alertname: VolSyncNeverSynced
+        exp_alerts: []
+      - eval_time: 2900m
+        alertname: VolSyncNeverSynced
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: test, name: never}
+            exp_annotations: &neverAnnotations
+              summary: A VolSync source has never completed a backup in 48 hours
+              description: >-
+                This scheduled ReplicationSource was created over 48 hours ago and has not finished a
+                single backup. Check the ReplicationSource status, the volsync-src pod and the
+                restic repository secret.
+              runbook_url: https://github.com/TorStava/home-ops/blob/main/docs/backups.md#volsync-alerts
+          - exp_labels: {severity: warning, namespace: test, name: zero}
+            exp_annotations: *neverAnnotations
