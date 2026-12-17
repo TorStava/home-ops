@@ -24,7 +24,7 @@ for 15 minutes. New inputs still default to two runners per set. Set `maxRunners
 
 ### Raising caps
 
-Raise one cap at a time, in Git (the 17 Dec 2026 raise of slots 4, 5 and 8 together was a one-off waiver by Tor; the loaded test below is its post-merge check). Run a loaded test with the new cap first. The etcd WAL fsync p99 must stay
+Raise one cap at a time, in Git. The 17 Dec 2026 raise of slots 4, 5 and 8 together was a one-off waiver by Tor. The loaded test below is its post-merge check. Run a loaded test with the new cap first. The etcd WAL fsync p99 must stay
 under 100 ms for 15 minutes while the jobs run, and none of the `BuildersDisk*` alerts may fire. Also check
 host load, free space and [node capacity](#limits-and-isolation). Jobs queue below the cap until then.
 
