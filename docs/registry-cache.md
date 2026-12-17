@@ -4,13 +4,27 @@ The `registry-cache` Deployment in `kube-system` provides node-local mirrors for
 
 ## Docker runners
 
-Rootless Docker uses the `dockerhub-mirror` ClusterIP Service in `kube-system` on TCP 5000 for public Hub pulls. Its Distribution pod uses pod networking. Cilium allows pod ingress only from runner-labeled pods in `actions-runners` and `actions-runners-docker`, and allows mirror egress to cluster DNS and the Hub registry, token service and blob CDNs over HTTPS. The upstreams use the existing `RUNNERS_CACHE_DOCKER_DOMAIN`, `RUNNERS_CACHE_AUTH_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN` and `RUNNERS_DOCKER_LEGACY_CDN_DOMAIN` keys.
+Rootless Docker uses the `dockerhub-mirror` ClusterIP Service in `kube-system` on TCP 5000 for public Hub pulls. Its Distribution pod uses pod networking. Cilium allows pod ingress only from runner-labeled pods in `actions-runners-docker`, where every Docker scale set runs (slot 2 included). Ordinary runners in `actions-runners` have no Docker daemon and reach Hub directly. Mirror egress is limited to cluster DNS and the Hub registry, token service and blob CDNs over HTTPS. The upstreams use the existing `RUNNERS_CACHE_DOCKER_DOMAIN`, `RUNNERS_CACHE_AUTH_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN` and `RUNNERS_DOCKER_LEGACY_CDN_DOMAIN` keys.
 
-Repeated pulls can reuse cached content. Cold pulls and mutable tag checks can still hit Hub's anonymous rate limits. Cached digests can remain available until expiry if the upstream changes visibility. Docker retains the HTTPS origin as fallback. Use the direct Hub registry API for authenticated pulls and keep credentials off the HTTP Service. The [runner image cache](runbooks/runner-cache.md) continues to serve MCR and explicitly prefixed pulls.
+Warm digest pulls make no upstream request, and tag checks use `HEAD`, which Hub does not count as a pull. Cold pulls still count against Hub's anonymous limit, shared with every other client on the node's public address. Docker retains the HTTPS origin as fallback. Use the direct Hub registry API for authenticated pulls and keep credentials off the HTTP Service. The [runner image cache](runbooks/runner-cache.md) continues to serve MCR and explicitly prefixed pulls with its per-read upstream check.
+
+This mirror has no per-read check: a cached digest stays available for up to 72 hours after an upstream takedown or visibility change, and while Hub is down. [ADR 0010](adr/0010-runner-dockerhub-mirror.md) records why that is acceptable and limits the mirror to Docker runners.
+
+The cause of the rate-limit errors on the earlier Zot path was not established (see the ADR). Treat the budget check below as the test of this change.
+
+### Storage
+
+The cache is on the builders disk at `/var/mnt/builders/dockerhub-mirror`, not on the system disk that etcd shares (#1703). The pod has `nodeSelector` `builders-disk: "true"`, and its `hostPath` volume has type `Directory`, so a missing disk fails the pod instead of filling the system disk. The init container `prepare-disk` creates the folder and gives it to the registry user (1000). The cache survives pod restarts.
+
+Distribution has no size-based cleanup. Each manifest and blob expires 72 hours after it was cached, with deletion enabled. Writes are not bounded by the pod's ephemeral-storage limit, so the builders disk alerts (`BuildersDiskSpaceHigh`, `BuildersDiskSpaceCritical` and the inode pair, see [Builders disk](actions-runners.md#builders-disk-hostdisk)) are the size bound. When one fires, check the folder's size with `du -sh` from a root pod that mounts `/var/mnt/builders`, then purge the mirror as below or shorten `ttl` in `config.yaml`.
+
+### Purge the Docker Hub mirror
+
+To withdraw content at once (a takedown, a bad image or a full disk), scale the Deployment to zero, delete the cache folder's contents from a root pod that mounts `/var/mnt/builders`, then scale it back to one. Use `flux suspend kustomization dockerhub-mirror -n kube-system` first and `flux resume` afterwards so Flux does not restore the replica mid-purge. To drop one repository, delete `docker/registry/v2/repositories/<namespace>/<name>` instead; unreferenced blobs then expire with the TTL. Runner pulls fall back to the Hub origin while the mirror is down.
 
 ### Verify a runner pull
 
-After Flux reconciles, check that the new Deployment is ready. Start a fresh Docker runner job on the affected scale set and set `POD` to its pod name. Set `IMAGE` to a small public Hub image pinned to a platform digest and absent from the daemon. Use its normal Hub reference so the pull exercises daemon mirror selection.
+After Flux reconciles, check that the new Deployment is ready and that the system disk's write rate does not rise during a cold pull. Start a fresh Docker runner job on the affected scale set and set `POD` to its pod name. Set `IMAGE` to a public Hub image of at least 100 MB pinned to a platform digest and absent from the mirror. Use its normal Hub reference so the pull exercises daemon mirror selection.
 
 ```sh
 kubectl -n kube-system rollout status deploy/dockerhub-mirror --timeout=5m
@@ -19,9 +33,28 @@ kubectl -n actions-runners-docker exec "$POD" -c runner -- docker pull "$IMAGE"
 kubectl -n kube-system logs deploy/dockerhub-mirror -c registry --since=5m
 ```
 
-Confirm that Docker lists the `dockerhub-mirror` Service and that its logs show successful manifest and blob requests matching the pull. A successful pull alone can come from the origin. Compare the digest and repeat from a second fresh daemon to exercise the warm cache. Retry the affected workflow once the probe passes. From a pod in another namespace, resolve the Service and verify that a request to `/v2/` times out.
+Confirm that Docker lists the `dockerhub-mirror` Service and that its logs show successful manifest and blob requests matching the pull. A successful pull alone can come from the origin. Compare the digest and repeat from a second fresh daemon to exercise the warm cache. From a pod in another namespace, and from a pod in `actions-runners`, resolve the Service and verify that a request to `/v2/` times out.
 
-For rollback, restore the previous runner daemon configuration in Git so new runner pods use the Zot mirror for Hub. Let active jobs finish and Flux reconcile the revert before removing the Distribution Deployment and its policies.
+During the cold pull, watch the node's disk writes in Grafana or Prometheus: `rate(node_disk_written_bytes_total[1m])` for the system disk should stay at its idle level, while the builders disk takes the layer bytes. Check etcd's WAL fsync p99 (`histogram_quantile(0.99, rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m]))`) for the same window.
+
+### Check the rate-limit budget
+
+Hub reports the anonymous budget of the caller's address in `ratelimit-remaining` on a `HEAD` request, which does not use the budget. In the operator shell set `DOCKER`, `AUTH` and `REGISTRY` to the values of `RUNNERS_DOCKER_DOMAIN`, `RUNNERS_CACHE_AUTH_DOMAIN` and `RUNNERS_CACHE_DOCKER_DOMAIN`. The runner pod shares the node's public address with the mirror. Read the budget before and after the cold pull, after the warm pull, and once more after the affected Docker CI leg has rerun:
+
+```sh
+budget() {
+  kubectl -n actions-runners-docker exec "$POD" -c runner -- sh -c '
+    token=$(curl -fsS "https://$2/token?service=registry.$1&scope=repository:ratelimitpreview/test:pull" |
+      sed -E "s/.*\"token\":\"([^\"]+)\".*/\1/")
+    curl -fsSI -H "Authorization: Bearer $token" "https://$3/v2/ratelimitpreview/test/manifests/latest" |
+      grep -i "^ratelimit"' sh "$DOCKER" "$AUTH" "$REGISTRY"
+}
+budget
+```
+
+Expect the cold pull to use a pull or two (manifest `GET` requests) and the warm pull none. Then confirm the rerun CI leg has no `toomanyrequests` or `429` lines (`gh run view <run-id> --log | grep -Ei 'toomanyrequests|429'`). If the budget still runs out, capture the mirror logs and the remaining count before changing anything else.
+
+For rollback, restore the previous runner daemon configuration in Git so new runner pods use the Zot mirror for Hub. Let active jobs finish and Flux reconcile the revert before removing the Distribution Deployment and its policies. Then delete `/var/mnt/builders/dockerhub-mirror` from a root pod.
 
 ## Node cache rollout and rollback
 
@@ -65,7 +98,7 @@ kubectl -n kube-system rollout status deploy/registry-cache --timeout=5m
 
 ## Storage and logs
 
-Each Distribution instance has a 4 GiB disk-backed `emptyDir`. Kubelet can evict the pod when a volume exceeds its threshold. Distribution expires cached manifests and blobs after seven days with deletion enabled. A pod replacement, including a rollout, starts with empty caches. If disk use causes repeated eviction, confirm the reason in pod events before adjusting the limits.
+This section covers the node cache (`registry-cache`); the Docker runners' mirror is under [Storage](#storage). Each node cache instance has a 4 GiB disk-backed `emptyDir`. Kubelet can evict the pod when a volume exceeds its threshold. Distribution expires cached manifests and blobs after seven days with deletion enabled. A pod replacement, including a rollout, starts with empty caches. If disk use causes repeated eviction, confirm the reason in pod events before adjusting the limits.
 
 Use `kubectl -n kube-system logs deploy/registry-cache -c "$CACHE"` to inspect the selected upstream's JSON request logs. Share only sanitized excerpts.
 

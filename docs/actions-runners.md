@@ -67,6 +67,10 @@ build left a large tree of small files (for example `node_modules`) in a live po
 
 To roll back, remove the flag: the next pods use `emptyDir` again and the cleanup job removes what is left.
 
+The [Docker Hub mirror](registry-cache.md#storage) also keeps its cache on this disk, in
+`/var/mnt/builders/dockerhub-mirror`. The cleanup job does not touch it; its entries expire after 72 hours. Check
+its size too when a builders disk alert fires.
+
 ## Runner image: what is in it, how to add a tool
 
 All sets run the same [image](../images/actions-runner/Dockerfile) as UID 1001.

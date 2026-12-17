@@ -104,6 +104,9 @@ Use the direct Hub registry API host for authenticated Hub pulls when mirroring 
   required. A registry-authorized HTTPS redirect is valid for blobs. Tags resolve
   to the checked digest. A denial or outage blocks even warm content, including
   images whose visibility changed. Never relax this check for offline use.
+  This covers prefixed pulls and MCR only. Unprefixed Hub pulls from Docker
+  runners use the separate [Docker Hub mirror](../registry-cache.md#docker-runners),
+  which serves cached digests without this check ([ADR 0010](../adr/0010-runner-dockerhub-mirror.md)).
 * [Zot](../../kubernetes/apps/runner-cache/zot/app/config.json) listens only on
   pod loopback. Each prefix has one on-demand upstream with verified TLS.
   There is no upstream credential file, environment credential, mounted Secret
@@ -222,8 +225,15 @@ kubectl -n actions-runners-docker exec "$POD" -c dind -- docker -H unix:///runne
    ```
 
    Only after that succeeds, set `PIN` to the printed value in the probe
-   terminal. Run `client pull "$PIN"` on another empty daemon and compare
-   digests and TX as above. A warm hit needs little RX.
+   terminal. Run `client pull "$PIN"` on another empty daemon. Check that the
+   reported digest matches `PIN`. Record `bytes` (RX then TX) over 20 idle
+   seconds, then immediately before and after the pull, with its elapsed time.
+   Subtract the idle TX rate times the pull duration from the TX delta and
+   expect at least the compressed layer bytes printed above, plus modest
+   protocol overhead. A warm hit needs little RX. Treat small TX deltas as
+   inconclusive even with a matching digest: readiness checks and failed
+   mirror attempts generate traffic, and Docker can fall back to the origin.
+   Discard results if the pod changes, loses readiness or other pulls overlap.
 3. Repeat the [public and private GHCR checks](#first-pull-after-merge) below.
    Verify authenticated private pulls only at the origin in an authorized job.
 4. To test MCR fallback, arrange a maintenance window. This briefly stops the

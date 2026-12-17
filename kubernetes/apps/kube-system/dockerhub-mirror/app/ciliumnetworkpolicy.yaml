@@ -11,10 +11,7 @@ spec:
     - fromEndpoints:
         - matchLabels:
             k8s:app.kubernetes.io/component: runner
-          matchExpressions:
-            - key: k8s:io.kubernetes.pod.namespace
-              operator: In
-              values: [actions-runners, actions-runners-docker]
+            k8s:io.kubernetes.pod.namespace: actions-runners-docker
       toPorts:
         - ports:
             - {port: "5000", protocol: TCP}

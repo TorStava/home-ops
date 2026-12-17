@@ -24,6 +24,34 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+      # Blobs live on the builders disk, not the system disk that etcd shares (#1703).
+      nodeSelector:
+        builders-disk: "true"
+      initContainers:
+        # The kubelet would leave a new host directory owned by root; registry runs as 1000.
+        - name: prepare-disk
+          image: docker.io/library/registry:3.1.4
+          command: [sh, -c, "mkdir -p /disk/dockerhub-mirror && chmod 0700 /disk/dockerhub-mirror && chown 1000:1000 /disk/dockerhub-mirror"]
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+              ephemeral-storage: 16Mi
+            limits:
+              memory: 32Mi
+              ephemeral-storage: 64Mi
+          volumeMounts:
+            - name: disk
+              mountPath: /disk
       containers:
         - name: registry
           image: docker.io/library/registry:3.1.4
@@ -40,10 +68,10 @@ spec:
             requests:
               cpu: 25m
               memory: 64Mi
-              ephemeral-storage: 256Mi
+              ephemeral-storage: 64Mi
             limits:
               memory: 256Mi
-              ephemeral-storage: 5Gi
+              ephemeral-storage: 256Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -53,12 +81,15 @@ spec:
             - name: config
               mountPath: /etc/registry-cache
               readOnly: true
-            - name: data
+            - name: disk
               mountPath: /var/lib/registry
+              subPath: dockerhub-mirror
       volumes:
         - name: config
           configMap:
             name: dockerhub-mirror-config
-        - name: data
-          emptyDir:
-            sizeLimit: 4Gi
+        # Type Directory: a missing builders disk fails the pod instead of filling the system disk.
+        - name: disk
+          hostPath:
+            path: /var/mnt/builders
+            type: Directory
