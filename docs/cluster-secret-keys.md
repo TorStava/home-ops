@@ -43,6 +43,13 @@ enabled. This includes ordinary resources and generated ConfigMaps. For example,
 all labels can re-enable a ConfigMap without naming the substitution label in the patch.
 The check applies Flux `spec.patches` and `spec.components` in a temporary copy.
 
+Consumers are found by `spec.path`, never by Kustomization name. Two apps with the same name
+in different namespaces keep separate `postBuild.substitute` names. A Flux Kustomization
+without `spec.path` (or with an empty one) is not a consumer, so its substitute names excuse
+nothing. Files it would build need every name in the live list: the check fails closed. A
+disabled generator skips only its own input file. Another generator or resource that uses the
+same file, even in the same `kustomization.yaml`, still has its references checked.
+
 Variables from a `substituteFrom` ConfigMap are only checked if they start with `SECRET_` or
 appear in the fixture, so give them other names.
 
