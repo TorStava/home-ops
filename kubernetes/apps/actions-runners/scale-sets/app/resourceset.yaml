@@ -8,16 +8,16 @@ spec:
   # Existing releases stay in their original namespace with inline URLs.
   # New repositories need just a slot. The org input creates only a Docker set.
   inputs:
-    # Keep every set at one runner until a loaded test shows that etcd WAL fsync
-    # p99 holds (see docs/actions-runners.md, "Raising caps").
+    # Sets stay at one runner unless raised below (ids 4, 5 and 8). Raise a cap only
+    # while etcd WAL fsync p99 holds (see docs/actions-runners.md, "Raising caps").
     - { id: 1, url: "${RUNNERS_REPO_1_URL}", maxRunners: 1 }
     # Slot 2's Docker set keeps the runner label k3s-runner-docker.
     - { id: 2, url: "${RUNNERS_REPO_2_URL}", docker: true, maxRunners: 1, dockerMaxRunners: 1 }
     - { id: 3, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
-    - { id: 4, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
-    - { id: 5, docker: true, maxRunners: 1, dockerMaxRunners: 1, dindCpuLimit: "6", dindMemoryLimit: 12Gi }
+    - { id: 4, docker: true, maxRunners: 4, dockerMaxRunners: 4 }
+    - { id: 5, docker: true, maxRunners: 4, dockerMaxRunners: 4, dindCpuLimit: "6", dindMemoryLimit: 12Gi }
     # Slots 6 and 7 duplicate the first two URLs. Keep their original labels.
-    - { id: 8, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 8, docker: true, maxRunners: 3, dockerMaxRunners: 3 }
     - { id: 9, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
     - { id: 10, maxRunners: 1 }
     - { id: 11, maxRunners: 1 }
