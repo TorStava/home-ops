@@ -159,6 +159,9 @@ Check the critical alerts once more.
 
 ## 7. Resume
 
+First read what Renovate merged during the window, because it all applies at once when you resume
+(`git log --oneline <version-PR-merge>..origin/main`, after `git fetch`). Then:
+
 ```sh
 flux resume source git flux-system -n flux-system
 task reconcile
@@ -166,7 +169,6 @@ flux get kustomizations -A --status-selector ready=false
 flux get helmreleases -A --status-selector ready=false
 ```
 
-Read `git log` for what Renovate merged during the window before you resume: it all applies at once.
 Both `flux get` commands must list nothing. The next nightly VolSync, CNPG and etcd backups must
 succeed; check them the next morning as in section 3.
 
