@@ -78,6 +78,8 @@ spec:
       automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
         runAsUser: 473
         runAsGroup: 473
         fsGroup: 473
