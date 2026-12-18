@@ -135,3 +135,18 @@ def test_generator_options_labels_are_a_gatus_check():
     assert inventory.gatus_labelled(doc)
     del doc['configMapGenerator']
     assert not inventory.gatus_labelled(doc)
+
+
+def test_direct_gateway_routes_are_gaps(tmp_path):
+    ks = 'kind: Kustomization\nmetadata: {namespace: demo}\n'
+    write_app(tmp_path, 'demo', 'edge', ks, {'app/helmrelease.yaml': ROUTE.replace('internal', 'direct')})
+    assert [key for key, _, _ in inventory.gatus_gaps(tmp_path)] == ['demo/edge']
+    assert '| edge | demo | direct |' in inventory.inventory(tmp_path)
+
+
+def test_route_kind_is_read_from_parsed_yaml(tmp_path):
+    ks = 'kind: Kustomization\nmetadata: {namespace: demo}\n'
+    for name, kind in (('quoted', '"HTTPRoute"'), ('commented', 'HTTPRoute # external')):
+        route = f'kind: {kind}\nspec:\n  parentRefs: [{{name: external}}]\n'
+        write_app(tmp_path, 'demo', name, ks, {'app/route.yaml': route})
+    assert sorted(key for key, _, _ in inventory.gatus_gaps(tmp_path)) == ['demo/commented', 'demo/quoted']

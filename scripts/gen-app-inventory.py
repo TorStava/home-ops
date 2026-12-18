@@ -31,6 +31,8 @@ def safe_name(value):
 
 GATUS_LABEL = 'gatus.io/enabled'
 EXCEPTIONS = 'scripts/gatus-coverage.exceptions'
+ROUTE_KINDS = ('HelmRelease', 'HTTPRoute', 'GRPCRoute', 'TCPRoute', 'TLSRoute')
+GATEWAYS = ('internal', 'external', 'direct')
 
 
 def gatus_labelled(doc):
@@ -93,8 +95,8 @@ def scan(root):
                 continue
             if GATUS_LABEL in path.read_text():
                 gatus |= any(gatus_labelled(doc) for doc in documents(path))
-            if not re.search(r'^kind:\s*(HelmRelease|HTTPRoute|GRPCRoute|TCPRoute|TLSRoute)\s*$', path.read_text(), re.MULTILINE):
-                continue
+            if not any(kind in path.read_text() for kind in ROUTE_KINDS):
+                continue  # cheap pre-filter; the kind itself comes from the parsed YAML
             for doc in documents(path):
                 kind = doc.get('kind')
                 if kind == 'HelmRelease':
@@ -106,10 +108,10 @@ def scan(root):
                             name = safe_name(image.split('@')[0].split('/')[-1].split(':')[0])
                             if name:
                                 images.add(name)
-                if kind in ('HelmRelease', 'HTTPRoute', 'GRPCRoute', 'TCPRoute', 'TLSRoute'):
+                if kind in ROUTE_KINDS:
                     for node in walk(doc.get('spec') or {}):
                         for parent in node.get('parentRefs') or []:
-                            if isinstance(parent, dict) and parent.get('name') in ('internal', 'external'):
+                            if isinstance(parent, dict) and parent.get('name') in GATEWAYS:
                                 gateways.add(parent['name'])
         apps.append(dict(app=app, namespace=namespace, images=images, gateways=gateways,
                          volsync=volsync, gatus=gatus, dependencies=dependencies))
@@ -121,7 +123,7 @@ def cell(items):
 
 
 def gatus_gaps(root, apps=None):
-    """Apps with an internal or external route and no Gatus check, with the recorded reason (or None)."""
+    """Apps with a route on a gateway and no Gatus check, with the recorded reason (or None)."""
     apps = scan(root) if apps is None else apps
     reasons = gatus_exceptions(root)
     gaps = [(f"{a['namespace']}/{a['app']}", a, reasons.get(f"{a['namespace']}/{a['app']}"))
@@ -142,11 +144,11 @@ def inventory(root):
     return '\n'.join([
         '# App inventory', '',
         'Generated from app manifests; run `python3 scripts/gen-app-inventory.py` after changes (requires PyYAML). CI checks freshness with `--check`.', '',
-        'One row per app directory, including infrastructure. Images are explicit HelmRelease values (names only); chart defaults and non-Helm workloads are not resolved. Gateways are declared internal/external parent references. VolSync indicates the component declared in the Flux Kustomization; Gatus indicates the gatus component there or a ConfigMap labelled `gatus.io/enabled` in the app folder. Neither is live status. Dependencies are Flux Kustomization names, qualified by namespace; they include infrastructure and app data stores. A dash means none found in these sources, not necessarily absent from the cluster. See [backups](backups.md) and [storage inventory](storage-inventory.md) for storage and backup details.', '',
+        'One row per app directory, including infrastructure. Images are explicit HelmRelease values (names only); chart defaults and non-Helm workloads are not resolved. Gateways are declared internal/external/direct parent references. VolSync indicates the component declared in the Flux Kustomization; Gatus indicates the gatus component there or a ConfigMap labelled `gatus.io/enabled` in the app folder. Neither is live status. Dependencies are Flux Kustomization names, qualified by namespace; they include infrastructure and app data stores. A dash means none found in these sources, not necessarily absent from the cluster. See [backups](backups.md) and [storage inventory](storage-inventory.md) for storage and backup details.', '',
         '| App | Namespace | Image | Route gateway | VolSync | Gatus | Depends on |',
         '| --- | --- | --- | --- | --- | --- | --- |', *rows, '',
         '## Gatus coverage', '',
-        f'Apps with a route on the internal or external gateway and no Gatus check. Each has its reason in `{EXCEPTIONS}`; an app without one needs a check (see [Gatus checks](gatus.md)). `python3 scripts/gen-app-inventory.py --gaps` prints this list.', '',
+        f'Apps with a route on the internal, external or direct gateway and no Gatus check. Each has its reason in `{EXCEPTIONS}`; an app without one needs a check (see [Gatus checks](gatus.md)). `python3 scripts/gen-app-inventory.py --gaps` prints this list.', '',
         '| App | Namespace | Route gateway | Why no check |',
         '| --- | --- | --- | --- |', *gaps, ''
     ])

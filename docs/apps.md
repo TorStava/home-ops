@@ -2,7 +2,7 @@
 
 Generated from app manifests; run `python3 scripts/gen-app-inventory.py` after changes (requires PyYAML). CI checks freshness with `--check`.
 
-One row per app directory, including infrastructure. Images are explicit HelmRelease values (names only); chart defaults and non-Helm workloads are not resolved. Gateways are declared internal/external parent references. VolSync indicates the component declared in the Flux Kustomization; Gatus indicates the gatus component there or a ConfigMap labelled `gatus.io/enabled` in the app folder. Neither is live status. Dependencies are Flux Kustomization names, qualified by namespace; they include infrastructure and app data stores. A dash means none found in these sources, not necessarily absent from the cluster. See [backups](backups.md) and [storage inventory](storage-inventory.md) for storage and backup details.
+One row per app directory, including infrastructure. Images are explicit HelmRelease values (names only); chart defaults and non-Helm workloads are not resolved. Gateways are declared internal/external/direct parent references. VolSync indicates the component declared in the Flux Kustomization; Gatus indicates the gatus component there or a ConfigMap labelled `gatus.io/enabled` in the app folder. Neither is live status. Dependencies are Flux Kustomization names, qualified by namespace; they include infrastructure and app data stores. A dash means none found in these sources, not necessarily absent from the cluster. See [backups](backups.md) and [storage inventory](storage-inventory.md) for storage and backup details.
 
 | App | Namespace | Image | Route gateway | VolSync | Gatus | Depends on |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | flux-operator | flux-system | — | — | no | no | — |
 | esphome | home-automation | esphome | internal | yes | yes | volsync-system/volsync |
 | node-red | home-automation | node-red | internal | yes | yes | volsync-system/volsync |
-| photos-direct | immich-direct | curl | — | no | yes | kube-system/cilium-gateway, network/cloudflare-dns, self-hosted/immich |
+| photos-direct | immich-direct | curl | direct | no | yes | kube-system/cilium-gateway, network/cloudflare-dns, self-hosted/immich |
 | cilium | kube-system | — | external, internal | no | yes | cert-manager/cert-manager, kube-system/gateway-api-crds |
 | coredns | kube-system | coredns | — | no | no | — |
 | etcd-backup | kube-system | — | — | no | no | — |
@@ -138,10 +138,10 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 
 ## Gatus coverage
 
-Apps with a route on the internal or external gateway and no Gatus check. Each has its reason in `scripts/gatus-coverage.exceptions`; an app without one needs a check (see [Gatus checks](gatus.md)). `python3 scripts/gen-app-inventory.py --gaps` prints this list.
+Apps with a route on the internal, external or direct gateway and no Gatus check. Each has its reason in `scripts/gatus-coverage.exceptions`; an app without one needs a check (see [Gatus checks](gatus.md)). `python3 scripts/gen-app-inventory.py --gaps` prints this list.
 
 | App | Namespace | Route gateway | Why no check |
 | --- | --- | --- | --- |
-| flux-instance | flux-system | external | Checked as `flux-webhook` in the Gatus app's own config, which expects `404`: the receiver answers only a signed POST to its token path. |
+| flux-instance | flux-system | external | The route matches only the `/hook/` path prefix. The Gatus app's own `flux-webhook` check requests `/`, which the route does not match (the gateway answers `404`), so it proves the gateway and host, not the receiver. The receiver answers only a signed POST to its token path. |
 | music-assistant | music-assistant | internal | The internal gateway returns `503` for the host-network backend, so a check would be red on merge. Add `gatus/internal` with the route fix (#1639). |
 | gatus | observability | external | Gatus cannot report its own outage; the kube-prometheus-stack default `TargetDown` rule covers its metrics scrape. |

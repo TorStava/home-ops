@@ -6,7 +6,7 @@ Audited Wed 9 Dec 2026; app-level gaps rechecked Thu 17 Dec 2026.
 ## Finding gaps
 
 `python3 scripts/gen-app-inventory.py --gaps` (needs PyYAML) prints every app with a route on
-the internal or external gateway and no check, with its reason. An app counts as checked when its
+the internal, external or direct gateway and no check, with its reason. An app counts as checked when its
 `ks.yaml` uses a gatus component or its folder has a ConfigMap labelled `gatus.io/enabled: "true"`
 (written out, or from a `configMapGenerator` with the label in the generator's `options.labels` or in `generatorOptions.labels`). The command exits `1` when an app has no reason.
 
@@ -40,7 +40,7 @@ An app with a second route needs its own `ConfigMap` labelled
 
 | Route | Reason |
 | --- | --- |
-| `github-webhook` | No component check: the Flux receiver answers `404` on `/` (only a signed POST to its token path is a real request). The Gatus app's own config checks it as `flux-webhook`, expecting `404`. |
+| `github-webhook` | No component check: the route matches only the `/hook/` prefix, and only a signed POST to the token path is a real request. The Gatus app's own `flux-webhook` check requests `/`, which the route does not match, so the gateway answers `404`: it proves the gateway and host are up, not the receiver. |
 | `gatus` (status page) | Gatus cannot report its own outage. |
 | `kube-prometheus-stack-alertmanager` | Same release as the Prometheus check, which is the one we alert on. |
 | `afterword-old-host`, `turvis-apex` | Redirect hosts to `afterword` and `turvis`, which have checks. |
