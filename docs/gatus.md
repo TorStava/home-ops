@@ -8,7 +8,7 @@ Audited Wed 9 Dec 2026; app-level gaps rechecked Thu 17 Dec 2026.
 `python3 scripts/gen-app-inventory.py --gaps` (needs PyYAML) prints every app with a route on
 the internal or external gateway and no check, with its reason. An app counts as checked when its
 `ks.yaml` uses a gatus component or its folder has a ConfigMap labelled `gatus.io/enabled: "true"`
-(written out or from a `configMapGenerator`). The command exits `1` when an app has no reason.
+(written out, or from a `configMapGenerator` with the label in the generator's `options.labels` or in `generatorOptions.labels`). The command exits `1` when an app has no reason.
 
 The reasons live in `scripts/gatus-coverage.exceptions`, one `<namespace>/<app> <reason>` line
 each, and are rendered into the [Gatus coverage section of the app inventory](apps.md#gatus-coverage).

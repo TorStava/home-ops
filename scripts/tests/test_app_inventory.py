@@ -129,7 +129,9 @@ def test_gaps_exit_code_follows_unexplained_gaps(tmp_path, monkeypatch):
     assert run_gaps(tmp_path, monkeypatch) == 0
 
 
-def test_generator_options_labels_are_not_a_gatus_check():
+def test_generator_options_labels_are_a_gatus_check():
     doc = {'apiVersion': 'kustomize.config.k8s.io/v1beta1', 'kind': 'Kustomization',
            'configMapGenerator': [{'name': 'x'}], 'generatorOptions': {'labels': {inventory.GATUS_LABEL: 'true'}}}
+    assert inventory.gatus_labelled(doc)
+    del doc['configMapGenerator']
     assert not inventory.gatus_labelled(doc)
