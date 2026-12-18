@@ -17,15 +17,15 @@ After an RBAC change, confirm the operator stays running for at least six minute
 Check the operator and the image scan separately. Both run in `security`. Capture the Job logs promptly because the finished Job TTL is five minutes.
 
 1. Watch `kubectl -n security get jobs -w`. For a failed `scan-vulnerabilityreport-…` Job, run `kubectl -n security logs job/<job-name> --all-containers=true` and check the pod events for eviction. Registry denials, database errors and timeouts belong to the image scan. The scan pod has service account token automounting disabled and needs no cluster permissions.
-2. Check `kubectl -n security logs deploy/trivy-operator --since=10m` for `forbidden`. A denial on `clusterconfigauditreports.aquasecurity.github.io` comes from the operator's PersistentVolume audit. Check the operator's binding with the commands below. Expect `yes` for every check.
+2. Check `kubectl -n security logs deploy/trivy-operator --since=10m` for `forbidden`. A denial on `clusterconfigauditreports.aquasecurity.github.io` comes from the operator's PersistentVolume audit. Check the operator's binding with the commands below. Use `--all-namespaces` so a RoleBinding in the current namespace cannot mask missing cluster access. Expect `yes` for all ten checks.
 
 ```sh
 sa=system:serviceaccount:security:trivy-operator
 for verb in get list watch; do
-  kubectl auth can-i "$verb" persistentvolumes --as="$sa"
+  kubectl auth can-i "$verb" persistentvolumes --all-namespaces --as="$sa"
 done
 for verb in get list watch create update patch delete; do
-  kubectl auth can-i "$verb" clusterconfigauditreports.aquasecurity.github.io --as="$sa"
+  kubectl auth can-i "$verb" clusterconfigauditreports.aquasecurity.github.io --all-namespaces --as="$sa"
 done
 ```
 

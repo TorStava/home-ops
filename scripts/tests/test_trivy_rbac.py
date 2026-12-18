@@ -17,9 +17,17 @@ def test_trivy_cluster_access():
     assert values["rbac"]["create"] is False
     assert values["trivyOperator"]["scanJobAutomountServiceAccountToken"] is False
 
+    # The chart creates the operator account and defaults its name to fullnameOverride.
+    service_account = values.get("serviceAccount", {})
+    assert service_account.get("create", True) is True
+    name = service_account.get("name") or values["fullnameOverride"]
+    flux = yaml.safe_load((APP.parent / "ks.yaml").read_text())
+    release_namespace = release["spec"].get("targetNamespace") or flux["spec"]["targetNamespace"]
+    namespace = values["operator"].get("namespace") or release_namespace
+
     binding, = [obj for obj in objects if obj["kind"] == "ClusterRoleBinding"]
     assert binding["subjects"] == [
-        {"kind": "ServiceAccount", "name": "trivy-operator", "namespace": "security"}
+        {"kind": "ServiceAccount", "name": name, "namespace": namespace}
     ]
     role, = [
         obj for obj in objects
