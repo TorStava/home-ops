@@ -85,8 +85,22 @@ and path `/healthz`.
 
 Rollback: revert the PR (or the single app's lines) and let Flux reconcile. Removing the added
 `seccompProfile` (and `runAsNonRoot` for `it-tools`) restores the previous spec; for `echo` also restore
-`HTTP_PORT: 80` and the Service `port`/`targetPort` lines. For an immediate stop while the revert is reviewed:
-`flux suspend hr -n <ns> <app>`, then `helm rollback <app> -n <ns>`.
+`HTTP_PORT: 80` and the Service `port`/`targetPort` lines. For urgent recovery, follow the steps below.
+
+### Urgent Helm rollback
+
+1. Suspend retries with `flux suspend hr -n <ns> <release>`. Check `helm history <release> -n <ns>`
+   and the live workload template. Flux may already have rolled back the failed upgrade.
+2. **Skip the Helm rollback if the good template is already restored.** If a Helm operation is
+   still running, avoid starting a second one. For Pi-hole, [check the failed pod](#pi-hole-stuck-before-ready)
+   even while a rollback waits for readiness.
+3. If the bad template remains and Helm is idle, use the history to identify a known-good
+   revision from before the failure. Run `helm rollback <release> <known-good-revision> -n <ns>`
+   with that explicit number. Omitting it or using `0` selects the previous revision, which
+   can be the failed upgrade after automatic remediation.
+4. Verify the live template, rollout and service. Once Flux has applied the Git revert to the
+   HelmRelease, run `flux resume hr -n <ns> <release>` and `flux reconcile hr -n <ns> <release>`.
+   Repeat the functional checks.
 
 ## Home automation, security, network, observability and default (#1611)
 
@@ -142,8 +156,37 @@ completion, restarts and permission errors. Leave scaled-down workloads stopped.
 | observability | DaemonSet `alloy` and Deployment `gatus` | Check fresh logs and discovered endpoints. No restart for VPA test hooks. |
 
 Echo and unchanged releases need no restart. If a check fails, revert the affected release's
-context changes and reconcile. For urgent recovery use the suspend and rollback steps above,
-then resume the release after the revert lands.
+context changes and update **only that release's expectations** in
+[`test_infrastructure_contexts.py`](../scripts/tests/test_infrastructure_contexts.py) in the
+same rollback PR. Run `python3 -m pytest -q scripts/tests/test_infrastructure_contexts.py`.
+Reconcile after the revert lands. If recovery cannot wait, follow the
+[urgent Helm rollback](#urgent-helm-rollback) steps.
+
+#### Pi-hole stuck before Ready
+
+With `OrderedReady` and `RollingUpdate`, the StatefulSet can wait indefinitely for its only
+pod even after a Git revert or Helm rollback. Follow the Kubernetes
+[forced rollback procedure](https://v1-36.docs.kubernetes.io/docs/concepts/workloads/controllers/statefulset/#forced-rollback).
+
+1. Confirm the live StatefulSet has the known-good template. For this revert, expect
+   `SECCOMP` to show `<none>` on the template. Check that `pihole-0` still has the failed
+   `RuntimeDefault` configuration and its Ready condition is `False`.
+
+   ```sh
+   kubectl -n network get sts pihole -o custom-columns=SECCOMP:.spec.template.spec.securityContext.seccompProfile.type
+   kubectl -n network get pod pihole-0 -o custom-columns='SECCOMP:.spec.securityContext.seccompProfile.type,READY:.status.conditions[?(@.type=="Ready")].status'
+   ```
+
+2. **Only after confirming both conditions**, delete the failed pod with
+   `kubectl -n network delete pod pihole-0`. Leave the PVC intact.
+3. Wait for `kubectl -n network rollout status statefulset/pihole --timeout=5m` and confirm
+   the replacement is Ready. From a DNS client, set `PIHOLE_IP` to the Pi-hole service address
+   and verify that both UDP and TCP return answers.
+
+   ```sh
+   dig "@${PIHOLE_IP:?}" example.com A +notcp +ignore
+   dig "@${PIHOLE_IP:?}" example.com A +tcp
+   ```
 
 ## Self-hosted follow-up (#1610)
 
@@ -267,9 +310,9 @@ directories at mode 750, all owned `568:ta`; the mount root is `568:ta` at 770. 
 
 ### Rollback
 
-Revert the PR, or only the affected release's `securityContext` lines, and let Flux reconcile. For an
-immediate stop while the revert is reviewed, run `flux suspend hr -n downloads <release>`, then
-`helm rollback <release> -n downloads`, and resume once the revert has merged.
+Revert the PR, or only the affected release's `securityContext` lines, and let Flux reconcile.
+For immediate recovery, follow the [urgent Helm rollback](#urgent-helm-rollback) steps in
+the `downloads` namespace.
 
 The tables below preserve the original audit snapshot from #1372; #1609 refreshed the downloads rows.
 
