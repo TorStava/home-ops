@@ -46,7 +46,10 @@ The check applies Flux `spec.patches` and `spec.components` in a temporary copy.
 Consumers are found by `spec.path`, never by Kustomization name. Two apps with the same name
 in different namespaces keep separate `postBuild.substitute` names. A Flux Kustomization
 without `spec.path` (or with an empty one) is not a consumer, so its substitute names excuse
-nothing. Files it would build need every name in the live list: the check fails closed. A
+nothing. The pathless Kustomizations in the real tree (the CRD ones under
+`kubernetes/apps/database/`) build another GitRepository, so skipping them is right. A
+pathless Kustomization on this repo's own source would build the whole repo; that case is
+not modelled. A
 disabled generator skips only its own input file. Another generator or resource that uses the
 same file, even in the same `kustomization.yaml`, still has its references checked.
 A `spec.path` that points to a missing directory builds nothing and is not an error.

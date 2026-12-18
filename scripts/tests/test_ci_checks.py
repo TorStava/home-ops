@@ -827,7 +827,8 @@ def test_secret_keys_app_without_helmrelease(tmp_path):
 @pytest.mark.parametrize("spec_path", [None, ""], ids=["missing", "empty"])
 def test_secret_keys_ks_without_path_does_not_scope_names(tmp_path, spec_path):
     # Without a path the Kustomization is not treated as a consumer, so its substitute
-    # names cannot excuse a reference anywhere: the check fails closed.
+    # names cannot excuse a reference anywhere. Real pathless ones build another source;
+    # a pathless one on this repo's source is not modelled.
     manifests = {
         "apps/demo/app/ks.yaml": flux_ks("app", spec_path, substitute={"SECRET_NEW": "demo"}),
         "apps/demo/app/app/config.yaml": "x: ${SECRET_NEW}\n",
@@ -842,7 +843,10 @@ def test_secret_keys_ks_with_empty_or_missing_substitute(tmp_path, substitute):
     ks = flux_ks("app", "./kubernetes/app", substitute=substitute if substitute != "null" else None)
     if substitute == "null":
         ks += "  postBuild:\n    substitute: null\n    substituteFrom: [{kind: Secret, name: cluster-secrets}]\n"
-    manifests = {"ks.yaml": ks, "app/a.yaml": "x: ${SECRET_DOMAIN} ${SECRET_NOPE}\n"}
+    # A second Kustomization over the same path sets SECRET_NOPE locally, so the failure
+    # can only come from the one with the empty, absent or null substitute.
+    other = flux_ks("other", "./kubernetes/app", substitute={"SECRET_NOPE": "x"})
+    manifests = {"ks.yaml": ks, "other-ks.yaml": other, "app/a.yaml": "x: ${SECRET_DOMAIN} ${SECRET_NOPE}\n"}
     result = secret_keys(tmp_path, manifests)
     assert result.returncode == 1, result.stdout
     assert "SECRET_NOPE" in result.stdout and "SECRET_DOMAIN" not in result.stdout
