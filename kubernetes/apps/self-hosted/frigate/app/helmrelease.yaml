@@ -19,6 +19,11 @@ spec:
       *app :
         replicas: 1
         strategy: RollingUpdate
+        # One pod at a time: two pods must not share the SQLite database. Not Recreate: SSA rejects
+        # the type change while the defaulted rollingUpdate block is owned by another manager.
+        rollingUpdate:
+          surge: "0%"
+          unavailable: 1
         annotations:
           reloader.stakater.com/auto: 'true'
         containers:
@@ -31,6 +36,25 @@ spec:
             envFrom:
               - secretRef:
                   name: *app
+            probes:
+              startup:
+                enabled: true
+                type: HTTP
+                path: /api/version
+                port: 5000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /api/version
+                port: 5000
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /api/version
+                port: 5000
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             resources:
               requests:
                 cpu: 1000m

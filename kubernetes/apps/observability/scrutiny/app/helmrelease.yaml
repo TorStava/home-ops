@@ -62,6 +62,17 @@ spec:
               INFLUXD_BOLT_PATH: /var/lib/influxdb2/influxd.bolt
               INFLUXD_SQLITE_PATH: /var/lib/influxdb2/influxd.sqlite
               INFLUXD_ENGINE_PATH: /var/lib/influxdb2/engine
+            probes:
+              startup:
+                enabled: true
+                type: COMMAND
+                command: ["influx", "ping", "--host", "http://127.0.0.1:8086"]
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: COMMAND
+                command: ["influx", "ping", "--host", "http://127.0.0.1:8086"]
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
             securityContext: *securityContext
             resources:
               requests:
@@ -74,6 +85,17 @@ spec:
               repository: docker.io/library/python
               tag: 3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
             command: [python3, -B, /opt/metrics/metrics.py]
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 9090
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 9090
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
             securityContext:
               <<: *securityContext
               readOnlyRootFilesystem: true

@@ -31,6 +31,22 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           node:
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 5004
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 5004
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 5004
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             securityContext:
               allowPrivilegeEscalation: false
               capabilities: { drop: [ALL] }

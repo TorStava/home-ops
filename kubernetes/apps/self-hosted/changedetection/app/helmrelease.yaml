@@ -73,6 +73,17 @@ spec:
                 secretKeyRef:
                   name: browserless-secret
                   key: BROWSERLESS_TOKEN
+            probes:
+              startup:
+                enabled: true
+                type: COMMAND
+                command: ["python", "-c", "import socket; socket.create_connection(('127.0.0.1', 3001), 3).close()"]
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: COMMAND
+                command: ["python", "-c", "import socket; socket.create_connection(('127.0.0.1', 3001), 3).close()"]
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
             resources:
               requests:
                 cpu: 10m

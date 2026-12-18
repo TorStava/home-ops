@@ -37,6 +37,22 @@ spec:
               PUID: "568"
               PGID: "568"
               ffmpegPath: "/usr/local/bin/ffmpeg"
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 8265
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 8265
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 8265
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             resources:
               requests:
                 cpu: 200m

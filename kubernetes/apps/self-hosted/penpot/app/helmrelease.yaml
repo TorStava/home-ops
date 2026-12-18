@@ -51,6 +51,22 @@ spec:
             envFrom:
               - secretRef:
                   name: *app
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 8080
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 8080
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 8080
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
           backend:
             image:
               repository: penpotapp/backend
@@ -73,6 +89,22 @@ spec:
             envFrom:
               - secretRef:
                   name: *app
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 6060
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 6060
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: TCP
+                port: 6060
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
           exporter:
             image:
               repository: penpotapp/exporter
@@ -87,6 +119,17 @@ spec:
             envFrom:
               - secretRef:
                   name: *app
+            probes:
+              startup:
+                enabled: true
+                type: TCP
+                port: 6061
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
+              liveness:
+                enabled: true
+                type: TCP
+                port: 6061
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
     defaultPodOptions:
       securityContext:
         # The backend runs as uid/gid 1001; the zfs volume mounts root:root 0755.

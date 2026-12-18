@@ -46,6 +46,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Cluster node exporter](node-exporter.md): the standalone HelmRelease and the access it needs.
 - [Registry pull-through cache](registry-cache.md) covers rollout, verification and rollback.
 - [Seerr migration and rollback](seerr.md): the one-way Jellyseerr migration and how to roll back.
+- [Container probes](probes.md): which app-template containers have probes, the shared timings, and those left out.
 - [securityContext audit](security-context-audit.md): per-app pod and container context, what blocks hardening, and the apps hardened so far.
 - [Storage inventory](storage-inventory.md): every PVC with class, requested and used size, backup coverage, orphans and shrink candidates.
 - [Tools zone takedown](tools-takedown.md): take tools dark and restore them with `scripts/tools-takedown`; snapshots, held merges, exit codes.

@@ -36,6 +36,25 @@ spec:
             image:
               repository: ghcr.io/home-operations/it-tools
               tag: 2024.10.22@sha256:7f26ae8d7a4a58b8d70b685cba5cbaa54d7df876d9f8bae702207f45b06d9b7c
+            probes:
+              startup:
+                enabled: true
+                type: HTTP
+                path: /
+                port: 8080
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /
+                port: 8080
+                spec: { periodSeconds: 30, timeoutSeconds: 5, failureThreshold: 5 }
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /
+                port: 8080
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 3 }
             resources:
               requests:
                 cpu: 5m

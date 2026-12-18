@@ -6,7 +6,8 @@ added Unpackerr. The tables now cover **108 releases** (85 app-template and 23 u
 
 At the time of #1609, the full inventory counted **123 releases** (96 with app-template values and 27
 upstream). The script reads the manifests. Charts and images may supply additional defaults at runtime.
-Run it with PyYAML installed to see the current list and count.
+Run it with PyYAML installed to see the current list and count. The last column, `probes`, and the
+`--no-probes` filter are described in [Container probes](probes.md).
 
 ```sh
 python3 scripts/securitycontext-inventory.py
@@ -56,7 +57,7 @@ What a failed rollout does depends on the app. Do not assume the old pod keeps s
 | `default/echo` | `RollingUpdate` 25% surge, 25% unavailable (one pod: surge 1, unavailable 0) | readiness and liveness `GET /healthz` on 8080 | New pod stays `0/1`; the old pod keeps serving until it is Ready. |
 | `observability/blackbox-exporter` | same | readiness and liveness `GET /` on 9115 | Same: old pod keeps serving. |
 | `observability/redfish-exporter` | `RollingUpdate`, surge `0%`, unavailable 1 | readiness and liveness `GET /metrics` on 9610 | **The old pod is removed first.** A bad new pod is an outage of the exporter: `up == 0` for its target until a fix or rollback. |
-| `self-hosted/it-tools` | `RollingUpdate` 25% / 25% (surge 1, unavailable 0) | **none** (no liveness, readiness or startup probe in the Deployment) | The new pod counts as Ready as soon as its container runs, so the old pod is removed even if the app does not answer. A crash shows as `CrashLoopBackOff`; a running but broken app shows nothing in Kubernetes. |
+| `self-hosted/it-tools` | `RollingUpdate` 25% / 25% (surge 1, unavailable 0) | **none** at the time of #1372; since #1618 startup, readiness and liveness `GET /` on 8080 ([probes](probes.md)) | At #1372: the new pod counted as Ready as soon as its container ran, so the old pod was removed even if the app did not answer. Now the old pod keeps serving until the new one answers. |
 
 Signals: a blocked syscall or a non-root start failure shows as `CrashLoopBackOff` or `Error`. A refused
 `runAsNonRoot` shows as `CreateContainerConfigError` ("container has runAsNonRoot and image will run as
@@ -72,7 +73,7 @@ kubectl -n <ns> logs deploy/<app>
 flux get hr -n <ns> <app>
 ```
 
-`it-tools` has no probe, so test it over HTTP yourself and expect `200` (the static site returns its page on `/`):
+`it-tools` had no probe at the time of #1372 (it has since #1618); to test it over HTTP yourself, expect `200` (the static site returns its page on `/`):
 
 ```sh
 kubectl -n self-hosted port-forward deploy/it-tools 8080:8080 &    # note the PID, kill it afterwards

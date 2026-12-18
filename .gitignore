@@ -46,6 +46,7 @@ secret.yaml
 !/docs/trivy-operator.md
 !/docs/storage-inventory.md
 !/docs/security-context-audit.md
+!/docs/probes.md
 !/docs/apps.md
 !/docs/kubeconform.md
 !/docs/tools-takedown-state-table.md
