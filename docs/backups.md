@@ -58,6 +58,32 @@ VolSync on a bound claim needs the sources-only pattern above and a decision per
 - `immich-pet-tagger` (immich): 10Gi `/data` volume of the pet-tagger. Its content (generated state or
   re-creatable) needs the owner's call.
 
+## VolSync alerts
+
+Three alerts in `volsync-prometheusrule.yaml` (`kube-prometheus-stack`) watch the ReplicationSources. They read
+kube-state-metrics series built from each ReplicationSource's spec, metadata and status
+(`volsync_replicationsource_*`, defined in the `customResourceState` block of the kube-prometheus-stack
+HelmRelease). The mover alert also reads the `volsync-src-*` pod phase (`kube_pod_status_phase`). The stale and never-synced alerts skip sources
+without `spec.trigger.schedule` (manual triggers).
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `VolSyncMoverFailing` | the mover result is `Failed`, or a `volsync-src-*` pod keeps failing, for 30 minutes | warning |
+| `VolSyncBackupStale` | a scheduled source's last completed sync is over 26 hours old (for 15 minutes) | critical |
+| `VolSyncNeverSynced` | a scheduled source created over 48 hours ago has never completed a sync (for 15 minutes) | warning |
+
+`VolSyncBackupStale` needs a `status.lastSyncTime`, so a source that never synced is invisible to it;
+`VolSyncNeverSynced` covers that case and ages the source from its creation time. What to check:
+
+1. `kubectl -n <ns> describe replicationsource <name>`: `status.latestMoverStatus` holds the mover's last log lines.
+2. The `volsync-src-<name>-*` pod's logs. A restic "repository is already locked" (a stale lock, for example after
+   a reboot killed the mover) clears when `spec.restic.unlock` is set to a new string; the next sync removes it.
+3. For a source that never synced: the restic secret (`<app>-volsync-local-secret` or `<app>-volsync-remote-secret`) exists and its
+   ExternalSecret is synced, and the snapshot class and source claim exist.
+4. The VolSync controller logs in `volsync-system`.
+
+Fixtures: `scripts/tests/volsync-alerts.yaml` (see [alert rule tests](alert-rule-tests.md)).
+
 ## Adding the sources to an existing claim
 
 1. In the app's `kustomization.yaml`, add the three component resources and the `sourcePVC` patch as in
