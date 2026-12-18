@@ -12,7 +12,24 @@ When adding a private app in `self-hosted`, add its image pull Secret name to th
 
 After an RBAC change, confirm the operator stays running for at least six minutes, then check its logs for forbidden errors and confirm both report kinds appear. The workload controller watches SBOM and exposed-secret reports even while those scanners are disabled. The findings metrics collector lists infra-assessment and cluster-compliance reports on every scrape. These four report types need read-only access even when their scanners are disabled. Only `clusterconfigauditreports` among the cluster-scoped kinds is writable.
 
-If reports are missing, check `kubectl -n security logs deployment/trivy-operator` and `kubectl -n security get jobs` for database download errors, image registry authentication failures or scan timeouts.
+## Diagnosing a failed scan
+
+Check the operator and the image scan separately. Both run in `security`. Capture the Job logs promptly because the finished Job TTL is five minutes.
+
+1. Watch `kubectl -n security get jobs -w`. For a failed `scan-vulnerabilityreport-…` Job, run `kubectl -n security logs job/<job-name> --all-containers=true` and check the pod events for eviction. Registry denials, database errors and timeouts belong to the image scan. The scan pod has service account token automounting disabled and needs no cluster permissions.
+2. Check `kubectl -n security logs deploy/trivy-operator --since=10m` for `forbidden`. A denial on `clusterconfigauditreports.aquasecurity.github.io` comes from the operator's PersistentVolume audit. Check the operator's binding with the commands below. Expect `yes` for every check.
+
+```sh
+sa=system:serviceaccount:security:trivy-operator
+for verb in get list watch; do
+  kubectl auth can-i "$verb" persistentvolumes --as="$sa"
+done
+for verb in get list watch create update patch delete; do
+  kubectl auth can-i "$verb" clusterconfigauditreports.aquasecurity.github.io --as="$sa"
+done
+```
+
+After reconciliation, wait for a due scan to complete and check for a fresh `VulnerabilityReport` in `self-hosted`. Separately, confirm each PersistentVolume has a `ClusterConfigAuditReport` and the operator logs stay free of denials through a metrics scrape.
 
 ## Alert
 
