@@ -269,6 +269,59 @@ def test_markdown_doc_missing_from_index(tmp_path):
     assert "docs/a.md" not in result.stdout
 
 
+
+def adrs(root, names):
+    for name in names:
+        write(root, f"docs/adr/{name}", "# ADR\n")
+    return run_check(root, "check-adr-numbers.py")
+
+
+def test_adr_numbers_clean(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0002-b.md", "0003-c.md"])
+    assert result.returncode == 0, result.stdout
+    assert result.stdout == ""
+
+
+def test_adr_numbers_no_adrs(tmp_path):
+    assert run_check(tmp_path, "check-adr-numbers.py").returncode == 0
+
+
+def test_adr_duplicate_number(tmp_path):
+    result = adrs(tmp_path, ["0006-a.md", "0007-b.md", "0007-c.md", "0008-d.md"]
+                  + [f"000{n}-x.md" for n in range(1, 6)])
+    assert result.returncode == 1
+    assert result.stdout == ("duplicate ADR number 0007: "
+                             "docs/adr/0007-b.md, docs/adr/0007-c.md\n")
+
+
+def test_adr_skipped_number(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0002-b.md", "0005-e.md"])
+    assert result.returncode == 1
+    assert "skipped ADR number 0003: next is docs/adr/0005-e.md" in result.stdout
+    assert "skipped ADR number 0004: next is docs/adr/0005-e.md" in result.stdout
+
+
+def test_adr_skipped_number_names_next_adr(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0004-d.md", "0006-f.md"])
+    assert result.returncode == 1
+    assert result.stdout == (
+        "skipped ADR number 0002: next is docs/adr/0004-d.md\n"
+        "skipped ADR number 0003: next is docs/adr/0004-d.md\n"
+        "skipped ADR number 0005: next is docs/adr/0006-f.md\n")
+
+
+def test_adr_first_number_skipped(tmp_path):
+    result = adrs(tmp_path, ["0002-b.md"])
+    assert result.returncode == 1
+    assert "skipped ADR number 0001" in result.stdout
+
+
+@pytest.mark.parametrize("name", ["002-b.md", "00002-b.md", "0002.md", "0002_b.md"])
+def test_adr_malformed_number(tmp_path, name):
+    result = adrs(tmp_path, ["0001-a.md", name, "template.md"])
+    assert result.returncode == 1
+    assert result.stdout == f"docs/adr/{name}: name must be NNNN-title.md (four-digit number)\n"
+
 WORKFLOW_FIXTURE = """steps:
   - run: |
       cat <<'EOF' > fixture.yaml
