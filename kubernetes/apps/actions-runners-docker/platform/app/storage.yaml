@@ -1,0 +1,35 @@
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: arc-docker-work
+spec:
+  capacity:
+    storage: 20Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: builders-local
+  claimRef:
+    namespace: actions-runners-docker
+    name: arc-docker-work
+  local:
+    path: /var/mnt/builders/runners
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: builders-disk
+              operator: In
+              values: ['true']
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: arc-docker-work
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: builders-local
+  resources:
+    requests:
+      storage: 20Gi
+  volumeName: arc-docker-work

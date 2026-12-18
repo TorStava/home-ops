@@ -7,6 +7,7 @@ metadata:
   namespace: flux-system
 spec:
   dependsOn:
+    - name: builders
     - name: bitwarden
       namespace: external-secrets
   interval: 1h

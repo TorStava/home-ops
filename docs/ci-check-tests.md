@@ -37,6 +37,7 @@ checks; `task check -- --verbose` also prints the output of passing checks. The 
 | `authentik-blueprints` | `scripts/check-authentik-blueprints.py` | PyYAML |
 | `external-routes` | `scripts/check-external-routes.py` | PyYAML |
 | `markdown-links` | `scripts/check-markdown-links.py` | Python |
+| `adr-numbers` | `scripts/check-adr-numbers.py` | Python |
 | `cluster-secret-keys` | `scripts/check-cluster-secret-keys.py` | PyYAML, kubectl |
 | `wp-public-zone-safety` | `scripts/check-wp-public-zone-safety.py` | PyYAML, jq, curl |
 | `app-inventory` | `scripts/gen-app-inventory.py --check` | PyYAML |
@@ -60,3 +61,17 @@ Not covered: Flux Local (run it as `CLAUDE.md` shows), the YAML and shell lint w
 Markdown file whose target does not exist (fenced code and inline code are ignored), and
 when a file under `docs/` or `docs/adr/` is missing from the index in
 [README.md](README.md). A new doc gets its line in the index in the same PR.
+
+## ADR numbers
+
+`task check -- adr-numbers` runs it with the rest; alone it is `python3 scripts/check-adr-numbers.py`.
+
+`check-adr-numbers.py` needs only Python. ADRs are `docs/adr/NNNN-title.md`, numbered
+from 0001 without gaps. The check fails, naming the files, on two ADRs with the same
+number, on a skipped number, and on a file in `docs/adr/` whose name starts with digits
+but not in the four-digit form. The ADR Numbers workflow runs it for pull requests that
+change `docs/adr/`, and for pushes to `main`, so a clash that lands turns `main` red.
+Before opening an ADR PR, take the next free number on `main`. A check that passed
+before another PR merged the same number is stale: merge `main` and re-run it before
+this PR merges, and renumber yours (and its line in [README.md](README.md)) if it
+fails.

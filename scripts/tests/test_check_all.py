@@ -11,6 +11,7 @@ STUBBED = [
     "check-authentik-blueprints.py",
     "check-external-routes.py",
     "check-markdown-links.py",
+    "check-adr-numbers.py",
     "check-cluster-secret-keys.py",
     "check-wp-public-zone-safety.py",
     "gen-app-inventory.py",
@@ -101,3 +102,12 @@ def test_exception_in_a_check_is_a_fail_and_the_run_continues(tmp_path):
     result = run(script, "kubeconform", "markdown-links", path=path)
     assert lines(result) == ["PASS markdown-links", "FAIL kubeconform"]
     assert "Traceback" not in result.stderr
+
+
+def test_every_ci_check_script_has_an_entry():
+    """A scripts/check-*.py that CI runs but CHECKS lacks would let `task check` pass a failing PR."""
+    text = (SCRIPTS / "check-all.py").read_text()
+    for path in sorted(SCRIPTS.glob("check-*.py")):
+        if path.name in ("check-all.py", "check-kubeconform.py"):
+            continue  # kubeconform has its own step
+        assert path.name in text, f"{path.name} is not in CHECKS"

@@ -19,7 +19,7 @@ change). The tests therefore run against the real expression, not a copy.
 | Fixture | Rule manifest |
 | --- | --- |
 | `flux-alerts.yaml` | Flux readiness (kube-prometheus-stack) |
-| `volsync-alerts.yaml` | VolSync mover and stale backup (kube-prometheus-stack) |
+| `volsync-alerts.yaml` | VolSync mover, stale and never-synced backup (kube-prometheus-stack) |
 | `cnpg-backup-alerts.yaml` | CNPG base backup and WAL archive (kube-prometheus-stack) |
 | `cnpg-alerts.yaml` | CloudNativePG (database) |
 | `cloudflare-dns-alerts.yaml` | ExternalDNS sync |

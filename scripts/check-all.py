@@ -74,6 +74,7 @@ CHECKS = [
     Check("authentik-blueprints", [[PY, "scripts/check-authentik-blueprints.py"]]),
     Check("external-routes", [[PY, "scripts/check-external-routes.py"]]),
     Check("markdown-links", [[PY, "scripts/check-markdown-links.py"]], modules=[]),
+    Check("adr-numbers", [[PY, "scripts/check-adr-numbers.py"]], modules=[]),
     Check("cluster-secret-keys", [[PY, "scripts/check-cluster-secret-keys.py"]], tools=["kubectl"]),
     Check("wp-public-zone-safety", [[PY, "scripts/check-wp-public-zone-safety.py"]], tools=["jq", "curl"]),
     Check("app-inventory", [[PY, "scripts/gen-app-inventory.py", "--check"]]),

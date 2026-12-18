@@ -269,6 +269,59 @@ def test_markdown_doc_missing_from_index(tmp_path):
     assert "docs/a.md" not in result.stdout
 
 
+
+def adrs(root, names):
+    for name in names:
+        write(root, f"docs/adr/{name}", "# ADR\n")
+    return run_check(root, "check-adr-numbers.py")
+
+
+def test_adr_numbers_clean(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0002-b.md", "0003-c.md"])
+    assert result.returncode == 0, result.stdout
+    assert result.stdout == ""
+
+
+def test_adr_numbers_no_adrs(tmp_path):
+    assert run_check(tmp_path, "check-adr-numbers.py").returncode == 0
+
+
+def test_adr_duplicate_number(tmp_path):
+    result = adrs(tmp_path, ["0006-a.md", "0007-b.md", "0007-c.md", "0008-d.md"]
+                  + [f"000{n}-x.md" for n in range(1, 6)])
+    assert result.returncode == 1
+    assert result.stdout == ("duplicate ADR number 0007: "
+                             "docs/adr/0007-b.md, docs/adr/0007-c.md\n")
+
+
+def test_adr_skipped_number(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0002-b.md", "0005-e.md"])
+    assert result.returncode == 1
+    assert "skipped ADR number 0003: next is docs/adr/0005-e.md" in result.stdout
+    assert "skipped ADR number 0004: next is docs/adr/0005-e.md" in result.stdout
+
+
+def test_adr_skipped_number_names_next_adr(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0004-d.md", "0006-f.md"])
+    assert result.returncode == 1
+    assert result.stdout == (
+        "skipped ADR number 0002: next is docs/adr/0004-d.md\n"
+        "skipped ADR number 0003: next is docs/adr/0004-d.md\n"
+        "skipped ADR number 0005: next is docs/adr/0006-f.md\n")
+
+
+def test_adr_first_number_skipped(tmp_path):
+    result = adrs(tmp_path, ["0002-b.md"])
+    assert result.returncode == 1
+    assert "skipped ADR number 0001" in result.stdout
+
+
+@pytest.mark.parametrize("name", ["002-b.md", "00002-b.md", "0002.md", "0002_b.md"])
+def test_adr_malformed_number(tmp_path, name):
+    result = adrs(tmp_path, ["0001-a.md", name, "template.md"])
+    assert result.returncode == 1
+    assert result.stdout == f"docs/adr/{name}: name must be NNNN-title.md (four-digit number)\n"
+
 WORKFLOW_FIXTURE = """steps:
   - run: |
       cat <<'EOF' > fixture.yaml
@@ -340,9 +393,7 @@ def test_reserved_runner_url_cannot_also_be_listed_as_live(tmp_path):
     ("[{id: 3, docker: true, maxRunners: 0}]", 0),
     ("[{id: 3, docker: true, maxRunners: 4, dockerMaxRunners: 6}]", 0),
     ('[{id: 3, docker: true, dindCpuLimit: "6", dindMemoryLimit: 12Gi}]', 0),
-    ('[{id: 3, docker: true, hostDisk: true}]', 0),
-    ('[{id: 3, hostDisk: true}]', 1),
-    ('[{id: 3, docker: true, hostDisk: "yes"}]', 1),
+    ('[{id: 3, docker: true, hostDisk: true}]', 1),
     ('[{id: 3, dindCpuLimit: "6"}]', 1),
     ("[{id: 3, dindMemoryLimit: 12Gi}]", 1),
     ('[{id: 3, docker: true, dindCpuLimit: "0"}]', 1),
@@ -355,10 +406,10 @@ def test_reserved_runner_url_cannot_also_be_listed_as_live(tmp_path):
     ("[{id: 2}]", 1),  # migration requires its original URL and maximum
     ("[{id: 1, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1}]", 0),
     ("[{id: 2, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1}]", 1),
-    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}]", 0),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1}]", 0),
     ("[{id: org, url: '${RUNNERS_BR_ORG_URL}'}]", 1),
-    ("[{id: org, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}]", 1),
-    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 3, dockerMaxRunners: 1, hostDisk: true}]", 1),
+    ("[{id: org, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1, dockerMaxRunners: 1}]", 1),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 3, dockerMaxRunners: 1}]", 1),
     ("[{id: 3, url: '${RUNNERS_BR_ORG_URL}'}]", 1),
     ("[{id: 4}]", 1),  # no reserved key
     ("[{id: 3, docker: 'false'}]", 1),
@@ -380,11 +431,11 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
     ("{id: 19}", 0),                         # slot 2 pair + 28 paired + 2 plain + last
     ("{id: 19, docker: true}", 1),
     ("{id: 19, docker: true, disabled: true}", 0),
-    ("{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}", 0),  # Docker only
+    ("{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1}", 0),  # Docker only
 ])
 def test_runner_listener_budget(tmp_path, last, expected):
     slots = range(3, 20)
-    fixed = "{id: 2, url: '${RUNNERS_REPO_2_URL}', docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}"
+    fixed = "{id: 2, url: '${RUNNERS_REPO_2_URL}', docker: true, maxRunners: 1, dockerMaxRunners: 1}"
     entries = [fixed] + [f"{{id: {n}, docker: true}}" for n in range(3, 17)] + ["{id: 17}", "{id: 18}", last]
     write(tmp_path, "kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml",
           f"spec:\n  inputs: [{', '.join(entries)}]\n")

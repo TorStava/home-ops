@@ -10,6 +10,8 @@ spec:
     - name: actions-runners-docker-platform
     - name: actions-runners-controller
     - name: flux-operator
+    - name: openebs
+      namespace: openebs-system
   interval: 1h
   retryInterval: 2m
   path: ./kubernetes/apps/actions-runners/scale-sets/app
