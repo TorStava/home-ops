@@ -88,6 +88,63 @@ Rollback: revert the PR (or the single app's lines) and let Flux reconcile. Remo
 `HTTP_PORT: 80` and the Service `port`/`targetPort` lines. For an immediate stop while the revert is reviewed:
 `flux suspend hr -n <ns> <app>`, then `helm rollback <app> -n <ns>`.
 
+## Home automation, security, network, observability and default (#1611)
+
+Ten of 22 releases changed. The [inventory](../scripts/securitycontext-inventory.py) reports
+seccomp for the 12 releases with app-template values. To include upstream charts, compare the
+pinned Helm renders as well. Count a release once if any regular, init or Helm test container
+lacks `RuntimeDefault` at both pod and container level.
+
+| Namespace | Releases | Missing seccomp in app-template values | Missing seccomp in Helm renders |
+| --- | ---: | ---: | ---: |
+| home-automation | 2 | 2 → 0 | 2 → 0 |
+| security | 2 | Both upstream | 2 → 0 |
+| network | 6 | 3 → 0 | 3 → 0 |
+| observability | 11 | 2 → 0 | 3 → 0 |
+| default | 1 | 0 → 0 | 0 → 0 |
+
+The renders cover 50 container specs, including three VPA test hooks. All disable privilege
+escalation and 47 drop all capabilities. The inventory counts a drop on any container, so
+Pi-hole's exporter masks two exceptions. See the [exception notes](../scripts/kubeconform.allowlist)
+and [manifest tests](../scripts/tests/test_infrastructure_contexts.py). The counts exclude pods
+created later by operators. No rendered pod uses host networking or a privileged container.
+Users, groups, mounts, ports and filesystem modes stay unchanged.
+
+| Release | Decision |
+| --- | --- |
+| ESPHome | Add seccomp and disable escalation. Keep capabilities for Device Builder's raw ICMP probes until the pod's `ping_group_range` is verified to allow unprivileged ping. |
+| Node-RED | Add all three controls. The process already runs as a non-root user on port 1880. |
+| Authentik | Add seccomp to the server, worker and blueprint sync job. Disable escalation and drop all capabilities for the server, worker and database init client. Sync already has both restrictions. |
+| Trivy Operator | Add seccomp to the operator and its scan job configuration. The chart restricts both containers and the server already has all three controls. |
+| Cloudflare Tunnel, DNSCrypt Proxy, Alloy | Add seccomp only. All three already disable escalation and drop all capabilities. Alloy uses the pod network and Kubernetes API. |
+| Pi-hole | Add pod seccomp. Keep capabilities for gravity and ownership-preserving copies in init, and for startup ownership changes, user switching and DNS on port 53. The exporter already drops all capabilities. |
+| Gatus | Add pod seccomp and restrict the config watcher. It writes to the existing shared volume under the pod's non-root user. |
+| Goldilocks VPA | Add container seccomp to Helm test hooks only. The recommender already has all three controls. |
+| Both Cloudflare DNS releases, Pi-hole ExternalDNS | Leave unchanged. The ExternalDNS chart supplies all three controls. |
+| Echo, Blackbox Exporter, Redfish Exporter, Goldilocks, Scrutiny | Leave unchanged. All three controls are already explicit. |
+| Grafana, KEDA, kube-prometheus-stack, Loki | Leave unchanged. Rendered containers already have all three controls. The Prometheus and Alertmanager resources specify pod seccomp. Node exporter is disabled here and runs separately for host metrics. |
+
+### Rollout and rollback
+
+Plan for a DNS interruption when the single Pi-hole replica restarts. After Flux picks up the
+revision, check `flux get hr -n <namespace>` and reconcile pending changes with
+`flux reconcile hr -n <namespace> <release>`. A pod template change triggers a rollout. If an
+active controller still needs a restart after reconciliation, run
+`kubectl -n <namespace> rollout restart <kind>/<name>` once. Wait for each with
+`kubectl -n <namespace> rollout status <kind>/<name> --timeout=5m`. Check Ready counts, init
+completion, restarts and permission errors. Leave scaled-down workloads stopped.
+
+| Namespace | Controllers to check | Functional check |
+| --- | --- | --- |
+| home-automation | Deployments `esphome`, `node-red` | Check device status, a firmware compile and saved flows. |
+| security | Deployments `authentik-server`, `authentik-worker`, `trivy-operator` | Check sign-in and worker tasks, the next blueprint sync and the next scan job's pod profile and report. |
+| network | Deployments `dnscrypt-proxy`, `cloudflare-tunnel` and StatefulSet `pihole` | Check upstream resolution, TCP and UDP DNS through Pi-hole, gravity updates and a tunneled route. |
+| observability | DaemonSet `alloy` and Deployment `gatus` | Check fresh logs and discovered endpoints. No restart for VPA test hooks. |
+
+Echo and unchanged releases need no restart. If a check fails, revert the affected release's
+context changes and reconcile. For urgent recovery use the suspend and rollback steps above,
+then resume the release after the revert lands.
+
 ## Self-hosted follow-up (#1610)
 
 This pass adds pod-level `RuntimeDefault` to 17 of the 52 releases. It leaves users, groups,
