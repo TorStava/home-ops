@@ -1,6 +1,6 @@
 # Failures kubeconform reports on flux-local's render that are not defects. See docs/kubeconform.md.
 # Format: <Kind> <name-glob> <json-pointer>[ props=<a,b>]  # <reason>   (the reason is required)
-# `props=` pins the exact rejected property names at exactly that pointer; use it for any real defect.
+# Plain entries cover the whole subtree. The repository test pins the PushSecret selector below.
 
 # flux-local does not evaluate Flux's `${VAR/./-}` replacement.
 PushSecret lets-encrypt-tls /spec/selector/secret/name  # `${SECRET_DOMAIN/./-}-production-tls` is not expanded by flux-local

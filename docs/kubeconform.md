@@ -50,8 +50,7 @@ The copy needs a real `.git` directory (flux-local calls `git rev-parse`); in a 
 error is covered by a line, so a new kind of error on the same object still fails. A plain line covers
 its pointer and everything under it (used for render artifacts). A `props=` line covers only the
 "additional properties ... not allowed" error at exactly that pointer, and only when the rejected
-names are exactly the listed ones: a new typo in an allow-listed `securityContext` fails the PR. Use
-`props=` for every real defect.
+names are exactly the listed ones.
 
 Empty and comment-only YAML documents in the render, and the stray `Pulled:`/`Digest:` document
 flux-local emits for each OCI chart, are dropped before validation. A nonempty document with no `kind` is not: kubeconform reports it and the check fails. A line that no
@@ -60,7 +59,9 @@ real: fix it if so, and list it only when the render, not the manifest, is wrong
 
 The remaining exception is the `lets-encrypt-tls` PushSecret. Flux expands
 `${SECRET_DOMAIN/./-}` in the secret name, but flux-local leaves the expression in place.
-Keep the exception scoped to that selector until flux-local supports the replacement.
+`scripts/tests/test_kubeconform.py` pins this exact exception because a plain entry for a whole
+container would also hide errors in its `securityContext`. Remove the exception and update the
+test when flux-local supports the replacement.
 
 ## Fixture types
 

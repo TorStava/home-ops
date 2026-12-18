@@ -127,14 +127,17 @@ def test_props_entry_rejects_extra_error_on_same_resource(tmp_path, monkeypatch)
 
 
 def test_plain_entry_still_covers_subtree(tmp_path, monkeypatch):
-    allow = entries("ScaledObject * /spec/triggers/0/metadata/threshold  # why\n", tmp_path, monkeypatch)
-    assert kc.covered(allow, "ScaledObject", "x", "/spec/triggers/0/metadata/threshold", "got number, want string")
+    allow = entries("Deployment app /spec/template/spec/containers/0  # why\n", tmp_path, monkeypatch)
+    assert allowed(allow, invalid("'fsGroup', 'fsGroupChangePolicy'"))
 
 
-def test_repo_allowlist_does_not_mask_security_context_errors(monkeypatch):
+def test_repo_allowlist_only_exempts_pushsecret_selector(monkeypatch):
     monkeypatch.setattr(kc, "ALLOWLIST", SCRIPT.parent / "kubeconform.allowlist")
-    for entry in kc.load_allowlist():
-        assert "securityContext" not in entry["pointer"].split("/"), entry
+    # A plain ancestor pointer can hide securityContext errors without naming the field.
+    assert [
+        (entry["kind"], entry["name"], entry["pointer"], entry["props"])
+        for entry in kc.load_allowlist()
+    ] == [("PushSecret", "lets-encrypt-tls", "/spec/selector/secret/name", None)]
 
 
 def test_parent_validation_failed_entry_is_not_a_leaf(tmp_path, monkeypatch):
