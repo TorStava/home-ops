@@ -22,11 +22,17 @@ spec:
       *app :
         annotations:
           reloader.stakater.com/auto: "true"
+        pod:
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
         containers:
           app:
             image:
               repository: ghcr.io/esphome/esphome
               tag: 2026.10.1
+            securityContext:
+              allowPrivilegeEscalation: false
             probes:
               liveness: &probes
                 enabled: true
