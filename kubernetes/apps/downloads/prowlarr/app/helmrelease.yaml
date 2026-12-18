@@ -45,7 +45,7 @@ spec:
                 type: HTTP
                 path: /ping
                 port: 80
-                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 30 }
+                spec: { periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 90 }
               liveness:
                 enabled: true
                 type: HTTP

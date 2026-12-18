@@ -27,7 +27,7 @@ Every probe added in #1618 uses the same timings, so a slow start does not resta
 | liveness | 30 s | 5 s | 5 (about 2.5 min) | Restarts the container. |
 | readiness | 10 s | 5 s | 3 | Takes the pod out of its Services. |
 
-A slow start is a JVM or Elasticsearch, a database migration, or a model or index load at start.
+A slow start is a JVM or Elasticsearch, a database migration (Servarr and Seerr migrate before the health path answers), or a model or index load at start.
 
 The probe type follows what the app offers:
 
@@ -38,12 +38,14 @@ The probe type follows what the app offers:
 - **exec** for a sidecar that listens on `127.0.0.1` only, since the kubelet probes the pod address.
 
 A secondary container whose failure should not take the main app off its route gets startup and liveness but no
-readiness, so a sidecar problem restarts the sidecar and does not take the app off its route.
+readiness, so a sidecar problem restarts the sidecar and does not take the app off its route. The Penpot exporter
+follows this too: it shares a pod with the frontend and backend, so it has no readiness probe.
 bambu-studio `storage` is routed (Service port 8001 and its own HTTPRoute) but is left without readiness on purpose,
 so a storage fault does not drop the Studio UI.
 
-Frigate uses `strategy: Recreate`: with RollingUpdate and one replica, the readiness probe would keep the old pod
-running while the new one starts (up to 15 min), and both would write the same SQLite database and recordings.
+Frigate keeps `strategy: RollingUpdate` with `rollingUpdate: { surge: "0%", unavailable: 1 }`, so the old pod stops
+before the new one starts and the two never share the SQLite database and recordings. It is not `Recreate`: server-side
+apply rejects that type change while the defaulted `rollingUpdate` block is owned by another manager (see redfish-exporter).
 
 ## Probes added in #1618
 
@@ -51,11 +53,11 @@ running while the new one starts (up to 15 min), and both would write the same S
 | --- | --- | --- | --- | --- | --- |
 | `downloads/subgen` | app | TCP | 9000 | yes | yes |
 | `downloads/flaresolverr` | app | HTTP | `/health` on 8191 | yes | no |
-| `downloads/jellyseerr` | app | HTTP | `/api/v1/status` on 5055 | yes | no |
-| `downloads/lidarr` | app | HTTP | `/ping` on 80 | yes | no |
-| `downloads/prowlarr` | app | HTTP | `/ping` on 80 | yes | no |
-| `downloads/radarr`, `radarr-4k` | app | HTTP | `/ping` on 80 | yes | no |
-| `downloads/sonarr`, `sonarr-4k` | app | HTTP | `/ping` on 80 | yes | no |
+| `downloads/jellyseerr` | app | HTTP | `/api/v1/status` on 5055 | yes | yes |
+| `downloads/lidarr` | app | HTTP | `/ping` on 80 | yes | yes |
+| `downloads/prowlarr` | app | HTTP | `/ping` on 80 | yes | yes |
+| `downloads/radarr`, `radarr-4k` | app | HTTP | `/ping` on 80 | yes | yes |
+| `downloads/sonarr`, `sonarr-4k` | app | HTTP | `/ping` on 80 | yes | yes |
 | `downloads/tdarr` | app | TCP | 8265 | yes | yes |
 | `downloads/tdarr-inform` | node | TCP | 5004 | yes | no |
 | `downloads/tubearchivist` | app | TCP | 8000 | yes | yes |
@@ -86,7 +88,7 @@ running while the new one starts (up to 15 min), and both would write the same S
 | `self-hosted/mermaid` | app | HTTP | `/` on 8080 | yes | no |
 | `self-hosted/paperless` | gotenberg | HTTP | `/health` on 3000 | no | yes |
 | `self-hosted/paperless` | tika | TCP | 9998 | no | yes |
-| `self-hosted/penpot` | frontend, backend, exporter | TCP | 8080, 6060, 6061 | yes | backend and exporter |
+| `self-hosted/penpot` | frontend, backend, exporter | TCP | 8080, 6060, 6061 | frontend and backend | backend and exporter |
 | `self-hosted/tandoor` | main | TCP | 8888 | yes | yes |
 
 ## Left out
@@ -111,9 +113,11 @@ A new or changed probe rolls the pod. Check that it becomes Ready, and that noth
 
 ```sh
 kubectl get pods -A -o wide | grep -v -E 'Running|Completed'
+flux get hr -A --status-selector ready=false   # must be empty
 kubectl -n <namespace> describe pod <pod> | grep -A3 -E 'Liveness|Readiness|Startup|Unhealthy'
 ```
 
+A rejected HelmRelease upgrade leaves the old pod running and Ready, so only the `flux get hr` line shows it.
 A probe that fails shows as `Unhealthy` events. A wrong liveness probe restarts the container about
 every 2.5 minutes after start; fix the probe (or set `enabled: false` on it) rather than raising the
 thresholds further.
