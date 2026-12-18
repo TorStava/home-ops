@@ -8,7 +8,7 @@ A single-node home Kubernetes cluster (Talos Linux, Flux GitOps, Cilium), built 
 - `kubernetes/components/`: shared Kustomize components (`common`, `cnpg`, `dragonfly`, `gatus`, `keda`, `volsync`). Each has its own README or is small enough to read.
 - `kubernetes/flux/`: the cluster entry point (`cluster/ks.yaml`, `meta/`).
 - `talos/`, `bootstrap/`, `templates/`, `makejinja.toml`: node config, first install and the template renderer.
-- `scripts/`: CI checks (Authentik blueprints, routes on the public gateway) and bootstrap helpers.
+- `scripts/`: CI checks, generators and operator tools; [scripts/README.md](scripts/README.md) lists each with its workflow and local command.
 - `.taskfiles/` + `Taskfile.yaml`: operator tasks (`task --list`). `.mise.toml` pins the tools.
 
 ## How a change flows
