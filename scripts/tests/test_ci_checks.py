@@ -301,16 +301,26 @@ def test_adr_skipped_number(tmp_path):
     assert "skipped ADR number 0004: next is docs/adr/0005-e.md" in result.stdout
 
 
+def test_adr_skipped_number_names_next_adr(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0004-d.md", "0006-f.md"])
+    assert result.returncode == 1
+    assert result.stdout == (
+        "skipped ADR number 0002: next is docs/adr/0004-d.md\n"
+        "skipped ADR number 0003: next is docs/adr/0004-d.md\n"
+        "skipped ADR number 0005: next is docs/adr/0006-f.md\n")
+
+
 def test_adr_first_number_skipped(tmp_path):
     result = adrs(tmp_path, ["0002-b.md"])
     assert result.returncode == 1
     assert "skipped ADR number 0001" in result.stdout
 
 
-def test_adr_malformed_number(tmp_path):
-    result = adrs(tmp_path, ["0001-a.md", "002-b.md", "template.md"])
+@pytest.mark.parametrize("name", ["002-b.md", "00002-b.md", "0002.md", "0002_b.md"])
+def test_adr_malformed_number(tmp_path, name):
+    result = adrs(tmp_path, ["0001-a.md", name, "template.md"])
     assert result.returncode == 1
-    assert result.stdout == "docs/adr/002-b.md: name must be NNNN-title.md (four-digit number)\n"
+    assert result.stdout == f"docs/adr/{name}: name must be NNNN-title.md (four-digit number)\n"
 
 WORKFLOW_FIXTURE = """steps:
   - run: |
