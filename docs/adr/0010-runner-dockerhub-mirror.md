@@ -44,8 +44,12 @@ Why this is acceptable:
 
 - The mirror is anonymous. It can only hold content that any anonymous client could pull from Hub at fill
   time, and it never receives or forwards credentials. Private Hub pulls go direct to the origin.
-- Only Docker runner pods in `actions-runners-docker` can reach it (Cilium ingress), and the only clients
-  are CI jobs of the repositories that have a Docker scale set.
+- Cilium limits pod-to-pod ingress to the Docker runner pods in `actions-runners-docker`, and the intended
+  clients are CI jobs of the repositories that have a Docker scale set. Paths outside pod policy are
+  trusted: the cluster keeps Cilium's `allow-localhost` default, so the node itself, every `hostNetwork`
+  pod, `kubectl port-forward` and the API server's service proxy can also reach it. The same
+  trusted-path note is in the
+  [runner cache runbook](../runbooks/runner-cache.md#image-names-and-trust-boundary).
 - A digest pin already lets any client keep and reuse content it pulled once. A runner job could
   `docker save` the same image. The window adds availability, not new access.
 - Content can be withdrawn at once: the [operator guide](../registry-cache.md#purge-the-docker-hub-mirror)
