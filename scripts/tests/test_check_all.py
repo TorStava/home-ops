@@ -1,5 +1,6 @@
 """check-all.py: one line per check, keeps going after a failure, exit status from the results."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -73,3 +74,30 @@ def test_unknown_check_or_option_is_a_usage_error_before_any_check(tmp_path):
         assert result.returncode == 2
         assert lines(result) == []
         assert "Unknown: " + args[0] in result.stderr
+
+
+def test_missing_python_module_fails_with_the_install_hint(tmp_path):
+    script = fake_repo(tmp_path)
+    block = tmp_path / "block"
+    block.mkdir()
+    (block / "sitecustomize.py").write_text("import sys\nsys.modules['yaml'] = None\n")
+    result = subprocess.run([sys.executable, str(script), "external-routes", "markdown-links"],
+                            capture_output=True, text=True, check=False,
+                            env={**os.environ, "PYTHONPATH": str(block)})
+    assert result.returncode == 1
+    assert lines(result) == ["FAIL external-routes", "PASS markdown-links"]
+    assert "pip install pyyaml pytest" in result.stdout
+
+
+def test_exception_in_a_check_is_a_fail_and_the_run_continues(tmp_path):
+    script = fake_repo(tmp_path)  # Not a git work tree: kubeconform's `git ls-files` exits 128.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("docker", "kubeconform"):
+        (bin_dir / name).write_text("#!/bin/sh\nexit 0\n")
+        (bin_dir / name).chmod(0o755)
+    git = shutil.which("git")
+    path = f"{bin_dir}{os.pathsep}{Path(git).parent}"
+    result = run(script, "kubeconform", "markdown-links", path=path)
+    assert lines(result) == ["PASS markdown-links", "FAIL kubeconform"]
+    assert "Traceback" not in result.stderr

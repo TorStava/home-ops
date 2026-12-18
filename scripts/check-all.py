@@ -5,7 +5,8 @@ Usage: check-all.py [--strict] [--verbose] [CHECK ...]
 
 Every check runs, even after one fails. A failed check prints its output under its FAIL line.
 A check whose tool is missing (Docker for promtool and flux-local, kubeconform, node) is
-skipped with the reason; `--strict` counts a skip as a failure. Name checks to run only those.
+skipped with the reason; `--strict` counts a skip as a failure. A missing Python module (PyYAML,
+pytest) is a failure, never a skip, so a bare setup cannot pass. Name checks to run only those.
 
 Exit status: 0 when nothing failed, 1 when a check failed, 2 for a usage error.
 Not covered: Flux Local (run it as CLAUDE.md shows) and the YAML/shell lint workflow.
@@ -54,7 +55,7 @@ def kubeconform(log):
             ["git", "init", "-q"],
             ["git", "add", "-A"],
             ["git", "-c", "user.name=check", "-c", "user.email=check@example.com",
-             "commit", "-qm", "scratch", "--no-verify"],
+             "-c", "commit.gpgsign=false", "commit", "-qm", "scratch", "--no-verify"],
             [PY, "scripts/check-kubeconform.py", "fixture"],
             ["docker", "run", "--rm", "--user", f"{os.getuid()}", "-e", "HOME=/tmp",
              "-e", "GIT_CONFIG_COUNT=1", "-e", "GIT_CONFIG_KEY_0=safe.directory",
@@ -80,7 +81,7 @@ CHECKS = [
     Check("alert-rules", [[PY, "scripts/test-alert-rules.py"]], tools=["docker"]),
     Check("kubeconform", [], tools=["docker", "kubeconform", "git"], run=kubeconform),
     Check("script-tests", [[PY, "-m", "pytest", "-q", "scripts/tests"]],
-          tools=["kubectl"], modules=["yaml", "pytest"]),
+          tools=["kubectl", "jq", "curl"], modules=["yaml", "pytest"]),
     Check("runner-cache", [["node", "--test", "scripts/tests/runner-cache.mjs"]],
           tools=["node"], modules=[]),
 ]
@@ -104,9 +105,14 @@ def missing(check):
             return f"{tool} not found"
         if tool == "docker" and not docker_running():
             return "the Docker daemon is not reachable"
+    return None
+
+
+def missing_module(check):
+    """The first Python module the check needs that is not installed, or None."""
     for module in check.modules:
         if importlib.util.find_spec(module) is None:
-            return f"Python module {module} not installed (pip install pyyaml pytest)"
+            return module
     return None
 
 
@@ -134,7 +140,16 @@ def main(argv):
             skipped.append(check.name)
             continue
         log = []
-        ok = check.run(log) if check.run else all(execute(c, ROOT, log) for c in check.commands)
+        module = missing_module(check)
+        if module:
+            log.append(f"Python module {module} not installed (pip install pyyaml pytest)")
+            ok = False
+        else:
+            try:
+                ok = check.run(log) if check.run else all(execute(c, ROOT, log) for c in check.commands)
+            except (subprocess.CalledProcessError, OSError) as error:
+                log.append(f"{type(error).__name__}: {error}")
+                ok = False
         print(f"{'PASS' if ok else 'FAIL'} {check.name}", flush=True)
         output = "".join(log).rstrip()
         if output and (verbose or not ok):
