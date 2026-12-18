@@ -131,11 +131,10 @@ def test_plain_entry_still_covers_subtree(tmp_path, monkeypatch):
     assert kc.covered(allow, "ScaledObject", "x", "/spec/triggers/0/metadata/threshold", "got number, want string")
 
 
-def test_repo_allowlist_pins_every_securitycontext_entry():
-    for line in (SCRIPT.parent / "kubeconform.allowlist").read_text().splitlines():
-        spec_part = line.partition("#")[0].split()
-        if len(spec_part) >= 3 and spec_part[2].endswith("/securityContext"):
-            assert len(spec_part) == 4 and spec_part[3].startswith("props="), line
+def test_repo_allowlist_does_not_mask_security_context_errors(monkeypatch):
+    monkeypatch.setattr(kc, "ALLOWLIST", SCRIPT.parent / "kubeconform.allowlist")
+    for entry in kc.load_allowlist():
+        assert "securityContext" not in entry["pointer"].split("/"), entry
 
 
 def test_parent_validation_failed_entry_is_not_a_leaf(tmp_path, monkeypatch):

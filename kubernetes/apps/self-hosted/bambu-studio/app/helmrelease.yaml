@@ -30,18 +30,12 @@ spec:
               TZ: ${TIMEZONE}
               PUID: 1000
               PGID: 1000
-            securityContext:
-              fsGroup: 1000
-              fsGroupChangePolicy: OnRootMismatch
           storage:
             image:
               repository: pldubouilh/gossa
               tag: v1.1.2
             env:
               TIMEZONE: ${TIMEZONE}
-            securityContext:
-              fsGroup: 1000
-              fsGroupChangePolicy: OnRootMismatch
     service:
       bambu-studio:
         controller: bambu-studio

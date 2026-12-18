@@ -58,23 +58,26 @@ flux-local emits for each OCI chart, are dropped before validation. A nonempty d
 longer matches anything fails the check; delete it. To allow a new failure, first decide whether it is
 real: fix it if so, and list it only when the render, not the manifest, is wrong.
 
-Two groups are render artifacts, not defects:
+The remaining exception is the `lets-encrypt-tls` PushSecret. Flux expands
+`${SECRET_DOMAIN/./-}` in the secret name, but flux-local leaves the expression in place.
+Keep the exception scoped to that selector until flux-local supports the replacement.
 
-- flux-local drops the quotes around a substituted value (`'${SCALER_THRESHOLD}'` renders as a number),
-  and does not expand `${VAR/./-}`. Flux keeps the quotes, so the live object is valid. This is the
-  same limit `.claude/rules/cluster.md` describes for `kubectl apply --dry-run=server`.
-- The fixture leaves `CNPG_DISABLED_SERVICES` empty, where the live value is a list.
+## Fixture types
 
-## Known real findings, not fixed here
+The checker substitutes the fixture values into YAML text after flux-local has dropped the original
+quotes. Both fixture copies in the Flux Local workflow need inner quotes for KEDA trigger metadata
+and CNPG `max_connections`. For example, `SCALER_THRESHOLD: '"80"'` inserts `"80"` so the YAML
+parser reads a string. `CNPG_DISABLED_SERVICES` supplies the component's default list as YAML text.
+These fields now go through schema validation without exceptions.
 
-The check found real manifest mistakes that the cluster has lived with. Fixing them changes runtime
-behaviour, so each needs a live check and its own change:
+## Container security settings
 
-- `fsGroup` / `fsGroupChangePolicy` in a *container* `securityContext` (tdarr, tdarr-node, calibre,
-  bambu-studio, pgadmin's init container, pihole). Kubernetes ignores them there. Moving them to the
-  pod makes the kubelet chown the volumes.
-- `readOnlyRootFileSystem` (capital S) in dnscrypt-proxy and pihole is a typo for
-  `readOnlyRootFilesystem`, so the hardening is not applied. Correcting it turns read-only on; run the
-  image read-only first (see `.claude/rules/cluster.md`), and dnscrypt-proxy is on the DNS path.
+Kubernetes ignored the container-level `fsGroup` and `fsGroupChangePolicy` fields removed from
+Tdarr, Tdarr Node, Calibre, both Bambu Studio containers, the pgAdmin init container and the
+Pi-hole exporter. Existing pod settings are unchanged. Adding a pod-level group can change
+ownership on mounted volumes and needs a separate storage check.
 
-Remove the allow-list lines as each is fixed.
+The dnscrypt-proxy container and Pi-hole exporter still have writable root filesystems.
+Kubernetes ignored the removed `readOnlyRootFileSystem` spelling. Before enabling
+`readOnlyRootFilesystem`, compare writable and read-only startup with the same mounts and
+inspect writes as described in the [cluster rules](../.claude/rules/cluster.md).
