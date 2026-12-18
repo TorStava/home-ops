@@ -92,8 +92,10 @@ What it does, in order:
    count.
 
 If any step after the check fails, the task prints what is left paused and the command to run it again. Paused
-objects stay paused on purpose, so the app never starts on an empty volume. Fix the cause and rerun the same
-command; it starts again from the check.
+objects stay paused on purpose, so the app never starts on an empty volume. Fix the cause and run the command the
+task prints: it carries `replicas=<original count>`. Do not rerun your first command as it was: the task reads the
+current count, which is 0 once the app is scaled down, and the app would come back with no replicas. Or pass
+`replicas=N` yourself.
 
 The task's limits (also at the top of the Taskfile): the Flux Kustomization, HelmRelease, controller and claim are
 all named `<app>`; the app has one Deployment or StatefulSet and one backed-up claim. Apps with extra controllers
@@ -129,9 +131,7 @@ Every value must be non-empty before you go on.
 
    ```bash
    envsubst < .taskfiles/volsync/templates/list.tmpl.yaml | k apply -f -
-   k wait --for=condition=Complete "job/list-${app}-${repo}-${ts}" --timeout=5m
-   k logs "job/list-${app}-${repo}-${ts}"
-   k delete job "list-${app}-${repo}-${ts}"
+   bash .taskfiles/volsync/scripts/job.sh "list-${app}-${repo}-${ts}" "$ns" "$cluster" list 300
    ```
 
 2. **Stop everything that writes to the claim.** Note the replica count first, to restore it later:
@@ -156,10 +156,12 @@ Every value must be non-empty before you go on.
 
    ```bash
    envsubst < .taskfiles/volsync/templates/wipe.tmpl.yaml | k apply -f -
-   k wait --for=condition=Complete "job/wipe-${app}-${ts}" --timeout=2h
-   k logs "job/wipe-${app}-${ts}"        # "wiped"
-   k delete job "wipe-${app}-${ts}"
+   bash .taskfiles/volsync/scripts/job.sh "wipe-${app}-${ts}" "$ns" "$cluster" wipe 7200   # logs end with "wiped"
    ```
+
+   `job.sh` is what the task uses: it prints the logs, stops at once on a failed Job, and deletes a Job that has not
+   finished when the time runs out, so a stuck wipe cannot run later. Do not use `k wait` here: it never sees a
+   failed Job, and a Job that half-wiped the claim would only be found after the full timeout.
 
 4. **Restore.** Create the ReplicationDestination from the template and wait for its result:
 
@@ -170,6 +172,8 @@ Every value must be non-empty before you go on.
    k get replicationdestination "${app}-${ts}" -o jsonpath='{.status.latestMoverStatus.logs}{"\n"}'
    k delete replicationdestination "${app}-${ts}"
    ```
+
+   The `-w` watch does not end by itself: press Ctrl-C once RESULT shows a value.
 
    Read the logs before you go on. `No eligible snapshots found` means nothing was restored, even when the result
    says `Successful`: go back to step 1. Always delete the ReplicationDestination, also after a failure: a
