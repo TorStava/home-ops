@@ -123,15 +123,19 @@ def test_rootless_mirrors(docker_values, tmp_path):
         env={"HOME": str(tmp_path), "PATH": f"{tmp_path}:/usr/bin:/bin"}, text=True,
     )
     assert "containerd-snapshotter=true" in args.splitlines()
+    hub_mirror = "dockerhub-mirror.kube-system.svc.cluster.local:5000"
+    assert f"--registry-mirror=http://{hub_mirror}" in args.splitlines()
     config = tmp_path / ".config/docker"
     assert list((config / "certs.d").iterdir()) == [config / "certs.d" / origin]
-    cache = "http://runner-cache.runner-cache.svc.cluster.local"
+    cache = "runner-cache.runner-cache.svc.cluster.local"
     hosts = config / "certs.d" / origin / "hosts.toml"
     assert tomllib.loads(hosts.read_text()) == {
         "server": f"https://{origin}",
-        "host": {f"{cache}:5001/v2/mcr": {"capabilities": ["pull", "resolve"], "override_path": True}},
+        "host": {f"http://{cache}:5001/v2/mcr": {"capabilities": ["pull", "resolve"], "override_path": True}},
     }
-    assert json.loads((config / "daemon.json").read_text())["registry-mirrors"] == [f"{cache}:5000"]
+    assert json.loads((config / "daemon.json").read_text()) == {
+        "insecure-registries": [hub_mirror, f"{cache}:5000", f"{cache}:5001"],
+    }
 
 
 def storage_mi(value):

@@ -1,0 +1,97 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dockerhub-mirror
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dockerhub-mirror
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dockerhub-mirror
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      # Blobs live on the builders disk, not the system disk that etcd shares (#1703).
+      nodeSelector:
+        builders-disk: "true"
+      initContainers:
+        # The folder is made by hand on the mount and is root-owned at first; registry runs as 1000.
+        # FOWNER: on a later start the folder belongs to 1000, and chmod on it needs FOWNER.
+        - name: prepare-disk
+          image: docker.io/library/registry:3.1.4
+          command: [sh, -c, "chmod 0700 /disk/dockerhub-mirror && chown 1000:1000 /disk/dockerhub-mirror"]
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN, FOWNER]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+              ephemeral-storage: 16Mi
+            limits:
+              memory: 32Mi
+              ephemeral-storage: 64Mi
+          volumeMounts:
+            - name: disk
+              mountPath: /disk
+      containers:
+        - name: registry
+          image: docker.io/library/registry:3.1.4
+          args: [serve, /etc/registry-cache/config.yaml]
+          ports:
+            - name: registry
+              containerPort: 5000
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /v2/
+              port: registry
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+              ephemeral-storage: 64Mi
+            limits:
+              memory: 256Mi
+              ephemeral-storage: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/registry-cache
+              readOnly: true
+            - name: disk
+              mountPath: /var/lib/registry
+      volumes:
+        - name: config
+          configMap:
+            name: dockerhub-mirror-config
+        # Type Directory on a subfolder that exists only on the mounted builders disk: the bare mount
+        # point can exist on the system disk, so guarding it would not stop a fill of that disk.
+        # Created once by hand on the verified mount (see docs/registry-cache.md#storage).
+        - name: disk
+          hostPath:
+            path: /var/mnt/builders/dockerhub-mirror
+            type: Directory

@@ -1,0 +1,16 @@
+---
+version: 0.1
+log:
+  formatter: json
+storage:
+  filesystem:
+    rootdirectory: /var/lib/registry
+  delete:
+    enabled: true
+http:
+  addr: ":5000"
+proxy:
+  remoteurl: https://${RUNNERS_CACHE_DOCKER_DOMAIN}
+  trustedrealms:
+    - https://${RUNNERS_CACHE_AUTH_DOMAIN}
+  ttl: 72h
