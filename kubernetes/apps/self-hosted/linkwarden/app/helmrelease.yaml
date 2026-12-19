@@ -46,6 +46,9 @@ spec:
               NEXT_PUBLIC_AUTHENTIK_ENABLED: "true"
               AUTHENTIK_CUSTOM_NAME: "SSO"
               AUTHENTIK_ISSUER: "https://auth.${SECRET_DOMAIN}/application/o/${APP}"
+              # AI tagging on the local Ollama (CPU); no data leaves the cluster
+              NEXT_PUBLIC_OLLAMA_ENDPOINT_URL: http://ollama.self-hosted.svc.cluster.local:11434
+              OLLAMA_MODEL: gemma3:12b
             envFrom:
               - secretRef:
                   name: *app
