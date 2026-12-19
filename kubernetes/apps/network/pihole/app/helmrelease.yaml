@@ -22,6 +22,9 @@ spec:
   values:
     defaultPodOptions:
       hostUsers: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
 
     controllers:
       *app :

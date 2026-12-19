@@ -37,3 +37,6 @@ StatefulSet pihole /spec/template/spec/containers/0/securityContext props=fsGrou
 # downloads/tdarr: capabilities.drop — s6 starts as root to chown mounts and switch to the configured UID and GID.
 # downloads/tdarr/node: capabilities.drop — s6 starts as root to chown mounts and switch to the configured UID and GID.
 # downloads/tubearchivist: capabilities.add — root keeps DAC_OVERRIDE and FOWNER to write the 568-owned /youtube tree (files 640, directories 750).
+# home-automation/esphome: capabilities.drop — Device Builder uses raw ICMP unless the pod permits unprivileged ping for its group.
+# network/pihole: capabilities.drop — init runs gravity and preserves database ownership on the claim.
+# network/pihole: capabilities.drop — the DNS container manages ownership, switches users and binds port 53.
