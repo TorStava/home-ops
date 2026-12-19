@@ -1,0 +1,8 @@
+# Apps with a route on the internal, external or direct gateway and no Gatus check of their own (no gatus
+# component in ks.yaml, no ConfigMap labelled gatus.io/enabled in the app folder). One line per app:
+#   <namespace>/<app> <reason>
+# scripts/gen-app-inventory.py renders these into docs/apps.md and fails on a line for an app that
+# has a check or no route. `--gaps` prints the list; see docs/gatus.md.
+flux-system/flux-instance The route matches only the `/hook/` path prefix. The Gatus app's own `flux-webhook` check requests `/`, which the route does not match (the gateway answers `404`), so it proves the gateway and host, not the receiver. The receiver answers only a signed POST to its token path.
+music-assistant/music-assistant The internal gateway returns `503` for the host-network backend, so a check would be red on merge. Add `gatus/internal` with the route fix (#1639).
+observability/gatus Gatus cannot report its own outage; the kube-prometheus-stack default `TargetDown` rule covers its metrics scrape.
