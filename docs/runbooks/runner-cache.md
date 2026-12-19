@@ -319,8 +319,8 @@ map directly, inner 1000 maps to pod 65535, and 1001–65534 map directly.
 This keeps the runner and `nobody` mapped while excluding pod ID 0.
 
 Run this in a fresh Docker job on the runner. The daemon must see the
-same path on the shared work volume. Expect owner 1001 on both entries
-and group 1000 when the parent has the setgid bit.
+same path on the shared work volume. Expect `1001:1001` on both entries:
+the pod's `work` directory has no setgid bit and Docker pods set no `fsGroup`.
 
 ```sh
 set -eu

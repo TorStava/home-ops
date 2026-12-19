@@ -20,7 +20,7 @@ spec:
               The builders disk has had over 70% of its space in use for 15 minutes.
               Check that the runners-disk-cleanup CronJob in actions-runners-docker is running and
               succeeding, and look for stale pod directories under runners/ on the disk. See
-              docs/actions-runners.md, "Builders disk (hostDisk)".
+              docs/actions-runners.md, "Runner storage".
           labels:
             severity: warning
 
@@ -34,7 +34,7 @@ spec:
               The builders disk has had over 90% of its space in use for 15 minutes.
               Check that the runners-disk-cleanup CronJob in actions-runners-docker is running and
               succeeding, and look for stale pod directories under runners/ on the disk. See
-              docs/actions-runners.md, "Builders disk (hostDisk)".
+              docs/actions-runners.md, "Runner storage".
           labels:
             severity: critical
 
@@ -48,7 +48,7 @@ spec:
               The builders disk has had over 70% of its inodes in use for 15 minutes.
               Check that the runners-disk-cleanup CronJob in actions-runners-docker is running and
               succeeding, and look for stale pod directories under runners/ on the disk. See
-              docs/actions-runners.md, "Builders disk (hostDisk)".
+              docs/actions-runners.md, "Runner storage".
           labels:
             severity: warning
 
@@ -62,6 +62,6 @@ spec:
               The builders disk has had over 90% of its inodes in use for 15 minutes.
               Check that the runners-disk-cleanup CronJob in actions-runners-docker is running and
               succeeding, and look for stale pod directories under runners/ on the disk. See
-              docs/actions-runners.md, "Builders disk (hostDisk)".
+              docs/actions-runners.md, "Runner storage".
           labels:
             severity: critical

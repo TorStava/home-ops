@@ -8,8 +8,8 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | --- | --- | --- | --- | --- | --- | --- |
 | controller | actions-runners | — | — | no | no | flux-system/actions-runners-platform |
 | platform | actions-runners | — | — | no | no | external-secrets/bitwarden |
-| scale-sets | actions-runners | actions-runner | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-docker-platform, flux-system/actions-runners-platform, flux-system/flux-operator |
-| platform | actions-runners-docker | — | — | no | no | external-secrets/bitwarden |
+| scale-sets | actions-runners | actions-runner | — | no | no | flux-system/actions-runners-controller, flux-system/actions-runners-docker-platform, flux-system/actions-runners-platform, flux-system/flux-operator, openebs-system/openebs |
+| platform | actions-runners-docker | — | — | no | no | external-secrets/bitwarden, flux-system/builders |
 | platform | builders | — | — | no | no | — |
 | cert-manager | cert-manager | — | — | no | no | — |
 | cnpg | database | pgadmin4, plugin-barman-cloud | internal | yes | yes | database/cnpg-crds, openebs-system/openebs, volsync-system/volsync |
