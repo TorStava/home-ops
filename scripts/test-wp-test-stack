@@ -2,7 +2,7 @@
 # Integration test for scripts/wp-test-stack and the reaper, against a real cluster (docs/wp-test.md, "Tests").
 # Use a throwaway cluster that has the wp-test platform (namespace, RBAC) and an HTTPRoute CRD, and a kubeconfig for
 # the stack-manager ServiceAccount. It creates and removes stacks named wpt-test-*. Needs WP_TEST_DOMAIN (any
-# domain, e.g. example.test: nothing resolves it).
+# domain, e.g. example.test: nothing resolves it) and Docker for the plugin build.
 #   KUBECONFIG=... WP_TEST_DOMAIN=example.test scripts/test-wp-test-stack
 set -euo pipefail
 
@@ -59,9 +59,11 @@ check "reaper with the current UID removes the stack" bash -c "
 
 # 3. A full stack: real install (wp-cli sidecar has the database settings), seed twice, host prefix.
 mkdir -p "$work/plug/tests"
-printf '<?php\n/* Plugin Name: wpt */\n' >"$work/plug/plug.php"
+printf '{"repositories":[{"packagist.org":false}]}\n' >"$work/plug/composer.json"
+printf '<?php\n/* Plugin Name: wpt */\nrequire __DIR__ . "/vendor/autoload.php";\n' >"$work/plug/plug.php"
 printf "<?php\nwp_insert_post(['post_title' => 'Seeded post', 'post_status' => 'publish']);\n" >"$work/plug/tests/seed.php"
 check "full up installs WordPress and seeds" "$stack" up wpt-test-wp --ttl 20m --plugin "$work/plug" --seed-script tests/seed.php
+check "plugin requiring the Composer autoloader is active" "$stack" wp wpt-test-wp plugin is-active plug
 check "URL carries the wp- prefix" bash -c "[ \"\$('$stack' url wpt-test-wp)\" = 'https://wp-wpt-test-wp.$WP_TEST_DOMAIN' ]"
 check "the route hostname has the prefix" bash -c "kubectl -n '$ns' get httproute wpt-test-wp -o jsonpath='{.spec.hostnames[0]}' | grep -q '^wp-wpt-test-wp\\.'"
 check "wp-cli runs in the sidecar" "$stack" wp wpt-test-wp core is-installed
