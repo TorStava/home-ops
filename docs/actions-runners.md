@@ -9,14 +9,16 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | `k3s-runner` and `k3s-runner-2` (slots 1 and 2) | 1 each |
 | `k3s-runner-docker` (slot 2 Docker set, label kept) | 1 |
 | `k3s-runner-<id>` (slots 3, 9–24) | 1 each |
-| `k3s-runner-4`, `k3s-runner-5` | 4 each |
+| `k3s-runner-4` | 4 |
+| `k3s-runner-5` | 8 |
 | `k3s-runner-8` | 3 |
 | `k3s-runner-<id>-docker` (slots 3, 9, 12, 13, 14, 18) | 1 each |
-| `k3s-runner-4-docker`, `k3s-runner-5-docker` | 4 each |
+| `k3s-runner-4-docker` | 4 |
+| `k3s-runner-5-docker` | 8 |
 | `k3s-runner-8-docker` | 3 |
 | Organization slug in lowercase (Docker only) | 1 |
 
-Caps are 1 except slots 4, 5 and 8, raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
+Slot 5 was raised from 4 to 8 on 20 Dec 2026 because its CI queue reached 27 jobs behind four busy runners. Caps are 1 except slots 4, 5 and 8, raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
 CPU at 13–17% (128 CPUs) and the builders XFS disk at 440Gi free. etcd shares the system disk with other node
 data, so job checkouts and Docker data use [separate storage](#runner-storage). Keep other sets at one job
 until a loaded test shows that etcd latency holds. Roll back by reverting the cap commit if p99 exceeds 100 ms
@@ -45,9 +47,9 @@ workflow labels for those repositories.
 
 Ordinary ARC runners mount a 9Gi filesystem at `/home/runner/_work`, including the default tool cache.
 Kubernetes creates one PVC per runner pod using `openebs-zfs-16k` on `zfspv-pool`. ARC removes the pod
-when the job ends, and Kubernetes and OpenEBS reclaim the claim and its dataset. Allow up to 270Gi of
-scratch usage at the current caps (30 ordinary pods × 9Gi = 270Gi), plus space for existing datasets on the
-thin-provisioned pool. Docker pods use XFS, not this pool. The 270Gi stays well under the roughly 740Gi the pool had free.
+when the job ends, and Kubernetes and OpenEBS reclaim the claim and its dataset. Allow up to 306Gi of
+scratch usage at the current caps (34 ordinary pods × 9Gi = 306Gi), plus space for existing datasets on the
+thin-provisioned pool. Docker pods use XFS, not this pool. The 306Gi stays well under the roughly 740Gi the pool had free.
 
 Docker runners keep using XFS for their rootless overlayfs storage. All Docker sets mount the
 `arc-docker-work` claim, which binds to a static `builders-local` PV at the existing
@@ -269,9 +271,9 @@ adopted them with unchanged UIDs before retiring the old owner.
 ### Docker scale set
 
 > The quota and the job counts in this section were sized for the earlier caps of 4 and 6 runners per set.
-> At the current caps (19 Docker pods at most) they are an upper bound, not the current load.
+> At the current caps (23 Docker pods at most) they are an upper bound, not the current load.
 
-All eleven Docker sets (slots 2, 3, 4, 5, 8, 9, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slots 4 and 5 run up to 4 Docker pods and slot 8 up to 3, the rest 1, so at most 19 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare. The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
+All eleven Docker sets (slots 2, 3, 4, 5, 8, 9, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slot 5 runs up to 8 Docker pods, slot 4 up to 4 and slot 8 up to 3, the rest 1, so at most 23 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare. The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
 and two organization pods fit the [44-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
 with 10% headroom rounded up. Each pair below gives requests / limits for the runner and daemon combined.
 
