@@ -26,7 +26,7 @@ spec:
             image:
               repository: ghcr.io/mermaid-js/mermaid-live-editor
               # Upstream publishes no version tags; keep the pinned latest digest.
-              tag: latest@sha256:08669df51ff13fb14d46510e90c69eee6c8368bbd3459d76b74dd852b7ae2514
+              tag: latest@sha256:df9e420613948156f963dc741489dc1b70bcc7249e0c81d4cc19abe383389cd3
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: false
