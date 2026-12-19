@@ -12,6 +12,7 @@ on:
       - kubernetes/apps/downloads/**
       - kubernetes/apps/flux-system/flux-operator/**
       - kubernetes/apps/runner-cache/**
+      - kubernetes/apps/security/trivy-operator/**
       - docs/runbooks/runner-cache.md
       - kubernetes/apps/observability/scrutiny/app/metrics.py
       - .github/workflows/check-script-tests.yaml
