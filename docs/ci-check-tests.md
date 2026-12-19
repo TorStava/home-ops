@@ -14,15 +14,48 @@ Tests workflow runs them for pull requests that change files under `scripts/`
 or change the runner manifests or workflow itself. The runner test uses `kubectl kustomize`
 to compare generated chart and image versions with the controller and existing runner.
 
-To check the actual checkout after changing manifests, run:
+## Run every check before you push
 
-```sh
-python3 scripts/check-authentik-blueprints.py
-python3 scripts/check-external-routes.py
-python3 scripts/check-markdown-links.py
-python3 scripts/check-cluster-secret-keys.py
-python3 scripts/check-adr-numbers.py
+`task check` runs the checks CI runs against this checkout and prints one line per check:
+
+```text
+PASS authentik-blueprints
+FAIL external-routes
+    not allow-listed: kubernetes/apps/<ns>/<app>/httproute.yaml HTTPRoute/<name> spec
+SKIP alert-rules: the Docker daemon is not reachable
+...
+1 failed: external-routes
 ```
+
+It runs every check even after one fails, prints a failed check's output under its `FAIL` line, and
+exits 1 when any check failed. `task check -- external-routes markdown-links` runs only the named
+checks; `task check -- --verbose` also prints the output of passing checks. The runner is
+`scripts/check-all.py`; a new CI check gets its entry in its `CHECKS` list in the same PR.
+
+| Check | Runs | Needs |
+| --- | --- | --- |
+| `authentik-blueprints` | `scripts/check-authentik-blueprints.py` | PyYAML |
+| `external-routes` | `scripts/check-external-routes.py` | PyYAML |
+| `markdown-links` | `scripts/check-markdown-links.py` | Python |
+| `adr-numbers` | `scripts/check-adr-numbers.py` | Python |
+| `cluster-secret-keys` | `scripts/check-cluster-secret-keys.py` | PyYAML, kubectl |
+| `wp-public-zone-safety` | `scripts/check-wp-public-zone-safety.py` | PyYAML, jq, curl |
+| `app-inventory` | `scripts/gen-app-inventory.py --check` | PyYAML |
+| `tools-site` | `scripts/render-tools-site.py --check` | PyYAML |
+| `alert-rules` | `scripts/test-alert-rules.py` ([alert rule tests](alert-rule-tests.md)) | PyYAML, Docker |
+| `kubeconform` | flux-local render of a scratch copy, then `scripts/check-kubeconform.py` ([kubeconform](kubeconform.md)) | PyYAML, Docker, kubeconform, git |
+| `script-tests` | `python3 -m pytest -q scripts/tests` | PyYAML, pytest, kubectl, jq, curl; flux-operator CLI optional (without it the ResourceSet render test is skipped and the check still prints `PASS`) |
+| `runner-cache` | `node --test scripts/tests/runner-cache.mjs` | node |
+
+The tools are pinned in `.mise.toml`, except node (`runner-cache`) and Docker (`alert-rules`, `kubeconform`), which come from the system; PyYAML and pytest go into the repo's venv
+(`pip install pyyaml pytest` with mise active). A check whose tool is missing prints
+`SKIP <check>: <reason>` and does not fail the run; a missing Python module (PyYAML, pytest) is a
+`FAIL` with the `pip install` hint, so a bare setup cannot pass; `task check -- --strict` counts a skip as a
+failure. The `kubeconform` check copies the tracked and untracked (not ignored) files to a temporary
+directory (git signing is off for its scratch commit), so the CI fixture never touches your checkout; it takes a few minutes.
+
+Not covered: Flux Local (run it as `CLAUDE.md` shows), the YAML and shell lint workflow
+([CI lint checks](ci-lint.md)), and the image build and end-to-end workflows.
 
 `check-markdown-links.py` needs only Python. It fails on a relative link in a tracked
 Markdown file whose target does not exist (fenced code and inline code are ignored), and
@@ -30,6 +63,8 @@ when a file under `docs/` or `docs/adr/` is missing from the index in
 [README.md](README.md). A new doc gets its line in the index in the same PR.
 
 ## ADR numbers
+
+`task check -- adr-numbers` runs it with the rest; alone it is `python3 scripts/check-adr-numbers.py`.
 
 `check-adr-numbers.py` needs only Python. ADRs are `docs/adr/NNNN-title.md`, numbered
 from 0001 without gaps. The check fails, naming the files, on two ADRs with the same

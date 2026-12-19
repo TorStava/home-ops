@@ -54,3 +54,7 @@ secret.yaml
 !/docs/tools-hosting.md
 !/docs/design.md
 !/docs/actions-runners.md
+
+# Python
+__pycache__/
+*.pyc

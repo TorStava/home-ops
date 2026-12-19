@@ -29,6 +29,10 @@ tasks:
 
   default: task --list
 
+  check:
+    desc: Run the repo checks CI runs (one PASS/FAIL/SKIP line each; `task check -- --strict external-routes`)
+    cmd: python3 {{.SCRIPTS_DIR}}/check-all.py {{.CLI_ARGS}}
+
   test-alert-rules:
     desc: Unit-test the custom PrometheusRules with promtool
     cmd: python3 {{.SCRIPTS_DIR}}/test-alert-rules.py
