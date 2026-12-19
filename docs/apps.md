@@ -2,7 +2,7 @@
 
 Generated from app manifests; run `python3 scripts/gen-app-inventory.py` after changes (requires PyYAML). CI checks freshness with `--check`.
 
-One row per app directory, including infrastructure. Images are explicit HelmRelease values (names only); chart defaults and non-Helm workloads are not resolved. Gateways are declared internal/external parent references. VolSync and Gatus indicate components declared in Flux Kustomizations, not live status. Dependencies are Flux Kustomization names, qualified by namespace; they include infrastructure and app data stores. A dash means none found in these sources, not necessarily absent from the cluster. See [backups](backups.md) and [storage inventory](storage-inventory.md) for storage and backup details.
+One row per app directory, including infrastructure. Images are explicit HelmRelease values (names only); chart defaults and non-Helm workloads are not resolved. Gateways are declared internal/external/direct parent references. VolSync indicates the component declared in the Flux Kustomization; Gatus indicates the gatus component there or a ConfigMap labelled `gatus.io/enabled` in the app folder. Neither is live status. Dependencies are Flux Kustomization names, qualified by namespace; they include infrastructure and app data stores. A dash means none found in these sources, not necessarily absent from the cluster. See [backups](backups.md) and [storage inventory](storage-inventory.md) for storage and backup details.
 
 | App | Namespace | Image | Route gateway | VolSync | Gatus | Depends on |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | flux-operator | flux-system | — | — | no | no | — |
 | esphome | home-automation | esphome | internal | yes | yes | volsync-system/volsync |
 | node-red | home-automation | node-red | internal | yes | yes | volsync-system/volsync |
-| photos-direct | immich-direct | curl | — | no | no | kube-system/cilium-gateway, network/cloudflare-dns, self-hosted/immich |
+| photos-direct | immich-direct | curl | direct | no | yes | kube-system/cilium-gateway, network/cloudflare-dns, self-hosted/immich |
 | cilium | kube-system | — | external, internal | no | yes | cert-manager/cert-manager, kube-system/gateway-api-crds |
 | coredns | kube-system | coredns | — | no | no | — |
 | etcd-backup | kube-system | — | — | no | no | — |
@@ -81,7 +81,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | trivy-operator | security | trivy, trivy-operator | internal | no | yes | observability/kube-prometheus-stack |
 | actual | self-hosted | actual-server | internal | yes | yes | volsync-system/volsync |
 | affine | self-hosted | affine, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
-| afterword | self-hosted | afterword, curl, postgres-init | external | no | no | database/postgres-cluster |
+| afterword | self-hosted | afterword, curl, postgres-init | external | no | yes | database/postgres-cluster |
 | audiobookshelf | self-hosted | audiobookshelf | internal | yes | yes | volsync-system/volsync |
 | bambu-studio | self-hosted | bambustudio, gossa | internal | yes | yes | volsync-system/volsync |
 | bentopdf | self-hosted | bentopdf-simple | internal | no | yes | — |
@@ -120,18 +120,28 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | outline | self-hosted | outline, postgres-init | external | yes | yes | database/dragonfly-cluster, database/postgres-cluster, observability/keda, openebs-system/openebs, volsync-system/volsync |
 | paperless | self-hosted | gotenberg, paperless-ngx, postgres-init, tika | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, observability/keda, openebs-system/openebs, volsync-system/volsync |
 | penpot | self-hosted | backend, exporter, frontend, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, openebs-system/openebs, volsync-system/volsync |
-| slektly | self-hosted | slektly, slektly-api | external | no | no | database/cnpg-crds, openebs-system/openebs, self-hosted/postgres-slektly |
+| slektly | self-hosted | slektly, slektly-api | external | no | yes | database/cnpg-crds, openebs-system/openebs, self-hosted/postgres-slektly |
 | tandoor | self-hosted | postgres-init, recipes | internal | yes | yes | database/postgres-cluster, external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
-| turvis | self-hosted | curl, garage, rclone, turvis-keycloak, turvis-scheduler, turvis-web | external, internal | no | no | database/cnpg-crds, openebs-system/openebs, self-hosted/postgres-turvis, self-hosted/turvis-garage, self-hosted/turvis-keycloak, self-hosted/turvis-mail |
+| turvis | self-hosted | curl, garage, rclone, turvis-keycloak, turvis-scheduler, turvis-web | external, internal | no | yes | database/cnpg-crds, openebs-system/openebs, self-hosted/postgres-turvis, self-hosted/turvis-garage, self-hosted/turvis-keycloak, self-hosted/turvis-mail |
 | umami | self-hosted | postgres-init, umami | external | no | yes | database/postgres-cluster |
 | vikunja | self-hosted | postgres-init, vikunja | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
 | wallos | self-hosted | wallos | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
 | watchstate | self-hosted | watchstate | internal | yes | yes | volsync-system/volsync |
 | edge | tools | — | — | no | no | kube-system/cilium-gateway |
 | platform | tools | — | — | no | no | kube-system/cilium-gateway |
-| site | tools | nginx-unprivileged | external | no | no | flux-system/tools-platform |
-| tekstrens | tools | tekstrens | external | no | no | flux-system/tools-platform |
+| site | tools | nginx-unprivileged | external | no | yes | flux-system/tools-platform |
+| tekstrens | tools | tekstrens | external | no | yes | flux-system/tools-platform |
 | volsync | volsync-system | — | — | no | no | kube-system/snapshot-controller, openebs-system/openebs |
 | platform | wp-public | — | — | no | no | kube-system/cilium-gateway |
 | platform | wp-test | — | — | no | no | kube-system/cilium-gateway |
 | reaper | wp-test | — | — | no | no | flux-system/wp-test |
+
+## Gatus coverage
+
+Apps with a route on the internal, external or direct gateway and no Gatus check. Each has its reason in `scripts/gatus-coverage.exceptions`; an app without one needs a check (see [Gatus checks](gatus.md)). `python3 scripts/gen-app-inventory.py --gaps` prints this list.
+
+| App | Namespace | Route gateway | Why no check |
+| --- | --- | --- | --- |
+| flux-instance | flux-system | external | The route matches only the `/hook/` path prefix. The Gatus app's own `flux-webhook` check requests `/`, which the route does not match (the gateway answers `404`), so it proves the gateway and host, not the receiver. The receiver answers only a signed POST to its token path. |
+| music-assistant | music-assistant | internal | The internal gateway returns `503` for the host-network backend, so a check would be red on merge. Add `gatus/internal` with the route fix (#1639). |
+| gatus | observability | external | Gatus cannot report its own outage; the kube-prometheus-stack default `TargetDown` rule covers its metrics scrape. |
