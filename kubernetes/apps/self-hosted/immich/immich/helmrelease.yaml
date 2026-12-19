@@ -15,9 +15,11 @@ spec:
     ignore:
       - paths: [/spec/replicas]
   install:
+    disableSchemaValidation: true # chart schema $refs a remote URL; helm-controller refuses it
     remediation:
       retries: -1
   upgrade:
+    disableSchemaValidation: true
     cleanupOnFail: true
     remediation:
       retries: 3
