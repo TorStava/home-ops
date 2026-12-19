@@ -54,7 +54,6 @@ spec:
                 cpu: 25m
             securityContext:
               allowPrivilegeEscalation: false
-              readOnlyRootFileSystem: true
               capabilities: { drop: ['ALL'] }
     defaultPodOptions:
       hostUsers: false

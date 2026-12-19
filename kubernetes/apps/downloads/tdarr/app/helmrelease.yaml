@@ -45,8 +45,6 @@ spec:
               allowPrivilegeEscalation: false
               runAsUser: 0
               runAsGroup: 0
-              fsGroup: 568
-              fsGroupChangePolicy: OnRootMismatch
               capabilities:
                 add:
                   - CHOWN
