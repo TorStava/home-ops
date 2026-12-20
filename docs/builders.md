@@ -21,8 +21,8 @@ The `builders-work` PVC binds to the static local PV for its `work` subdirectory
 `builders-disk=true`. The external conductor mounts the claim at `/builders-disk` and sets
 `BUILDER_DISK_ROOT` to that path. The builder entrypoint creates a private per-pod directory there for the
 checkout, `TMPDIR` and tool caches, and removes it when the process exits. Use that wiring for new builder
-Job templates. The [ARC Docker work claim](actions-runners.md#runner-storage) uses a different directory and
-claim on the same disk.
+Job templates. The retained legacy [ARC Docker work claim](actions-runners.md#runner-storage) uses a different
+directory and claim on the same disk. New Docker runner scratch claims use the ZFS pool.
 
 To check a new builder Job, confirm the pod spec mounts `builders-work` at `/builders-disk`. Inside the
 running builder, use `findmnt -T "$PWD"`, `findmnt -T "$TMPDIR"` and

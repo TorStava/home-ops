@@ -14,3 +14,7 @@ spec:
     limits.memory: 632Gi
     requests.ephemeral-storage: 264Gi
     limits.ephemeral-storage: 836Gi
+    # 19 Docker jobs at current caps plus 10% rounded up = 21 scratch claims.
+    # Retain one 20Gi local claim for legacy cleanup and rollback.
+    persistentvolumeclaims: "22"
+    requests.storage: 419Gi
