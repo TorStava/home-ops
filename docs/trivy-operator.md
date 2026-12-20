@@ -57,6 +57,11 @@ Concurrency stays at one scan Job; do not raise it.
 
 ### Pre-resume admission probe
 
+Renovate requires manual review of every Trivy Operator image update. Before approving an
+update, check the new operator's generated scan Job labels, name prefix, volume names and mount
+paths against the admission policy and the probe below. Update both if the Job shape changes,
+and rerun the probe before resuming scans.
+
 The probe uses the same volume names, labels and mount paths as an image-scan Job. It needs no
 image pull or running pod. With Trivy suspended, run:
 
