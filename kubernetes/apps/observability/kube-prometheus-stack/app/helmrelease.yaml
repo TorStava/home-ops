@@ -129,6 +129,9 @@ spec:
           - apiGroups: ["volsync.backube"]
             resources: ["replicationsources"]
             verbs: ["list", "watch"]
+          - apiGroups: ["zfs.openebs.io"]
+            resources: ["zfsnodes"]
+            verbs: ["list", "watch"]
       customResourceState:
         enabled: true
         config:
@@ -206,6 +209,33 @@ spec:
                         labelName: result
                         path: [status, latestMoverStatus, result]
                         list: [Successful, Failed]
+              - groupVersionKind:
+                  group: zfs.openebs.io
+                  version: v1
+                  kind: ZFSNode
+                metricNamePrefix: openebs_zfs_pool
+                labelsFromPath:
+                  node: [metadata, name]
+                  object_namespace: [metadata, namespace]
+                metrics:
+                  - name: free_bytes
+                    help: Free capacity reported by OpenEBS for a ZFS pool
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [pools]
+                        labelsFromPath:
+                          pool: [name]
+                        valueFrom: [free]
+                  - name: used_bytes
+                    help: Used capacity reported by OpenEBS for a ZFS pool
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [pools]
+                        labelsFromPath:
+                          pool: [name]
+                        valueFrom: [used]
       prometheus:
         monitor:
           enabled: true

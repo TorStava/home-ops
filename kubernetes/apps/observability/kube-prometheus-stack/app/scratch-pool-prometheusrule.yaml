@@ -1,0 +1,38 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: scratch-pool-rules
+spec:
+  groups:
+    - name: scratch-pool.rules
+      rules:
+        # kube-state-metrics exports pool capacity from OpenEBS ZFSNode resources.
+        - alert: ScratchPoolSpaceHigh
+          expr: |
+            100 * openebs_zfs_pool_free_bytes{pool="zfspv-scratch"}
+            / (openebs_zfs_pool_free_bytes{pool="zfspv-scratch"} + openebs_zfs_pool_used_bytes{pool="zfspv-scratch"}) < 30
+          for: 15m
+          annotations:
+            summary: The ZFS scratch pool has less than 30% free space
+            description: >-
+              The zfspv-scratch pool has had less than 30% free space for 15 minutes.
+              Check active builds and runner jobs, and look for leftover scratch claims and datasets.
+              See docs/builders.md and docs/actions-runners.md, "Scratch pool".
+          labels:
+            severity: warning
+
+        - alert: ScratchPoolSpaceCritical
+          expr: |
+            100 * openebs_zfs_pool_free_bytes{pool="zfspv-scratch"}
+            / (openebs_zfs_pool_free_bytes{pool="zfspv-scratch"} + openebs_zfs_pool_used_bytes{pool="zfspv-scratch"}) < 10
+          for: 15m
+          annotations:
+            summary: The ZFS scratch pool has less than 10% free space
+            description: >-
+              The zfspv-scratch pool has had less than 10% free space for 15 minutes.
+              Check active builds and runner jobs, and look for leftover scratch claims and datasets.
+              See docs/builders.md and docs/actions-runners.md, "Scratch pool".
+          labels:
+            severity: critical
