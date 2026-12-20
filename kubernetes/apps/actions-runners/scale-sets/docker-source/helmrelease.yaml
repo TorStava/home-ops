@@ -69,7 +69,7 @@ spec:
               value: "1"
         hostUsers: false
         securityContext:
-          # Access the Docker socket without a recursive fsGroup change on the shared PVC.
+          # Access the Docker socket without changing the scratch directories' groups.
           supplementalGroups: [1000]
         initContainers:
           - name: prepare-disk
@@ -77,17 +77,9 @@ spec:
             command: ["sh", "-ec"]
             args:
               - |
-                dir="/disk/$POD_NAME"
-                mkdir -p "$dir/work" "$dir/docker"
-                chown 1001:1001 "$dir/work" /shared-externals
-                chown 1000:1000 "$dir/docker"
-                chmod 0711 "$dir"
-            env:
-              - &podName
-                name: POD_NAME
-                valueFrom:
-                  fieldRef:
-                    fieldPath: metadata.name
+                mkdir -p /disk/work /disk/docker
+                chown 1001:1001 /disk/work /shared-externals
+                chown 1000:1000 /disk/docker
             securityContext:
               runAsUser: 0
               allowPrivilegeEscalation: false
@@ -132,13 +124,12 @@ spec:
                 echo "docker not ready" >&2
                 exit 1
             env:
-              - *podName
               - name: DOCKER_HOST
                 value: unix:///runner-docker/docker.sock
             securityContext: *runnerSecurity
             volumeMounts:
               - &socketMount {name: docker-socket, mountPath: /runner-docker}
-              - &workMount {name: work, mountPath: /home/runner/_work, subPathExpr: "$(POD_NAME)/work"}
+              - &workMount {name: work, mountPath: /home/runner/_work, subPath: work}
               - &externalsMount {name: externals, mountPath: /home/runner/externals, readOnly: true}
             resources:
               requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 2Gi}
@@ -177,7 +168,6 @@ spec:
                 exec dockerd-entrypoint.sh dockerd --feature containerd-snapshotter=true --group=0 --host=unix:///runner-docker/docker.sock
                 '
             env:
-              - *podName
               - {name: XDG_RUNTIME_DIR, value: /runner-docker}
               - {name: DOCKERD_ROOTLESS_ROOTLESSKIT_NET, value: pasta}
               - {name: DOCKERD_ROOTLESS_ROOTLESSKIT_MTU, value: "65520"}
@@ -194,33 +184,21 @@ spec:
               - *socketMount
               - *workMount
               - *externalsMount
-              - {name: work, mountPath: /home/rootless/.local/share/docker, subPathExpr: "$(POD_NAME)/docker"}
+              - {name: work, mountPath: /home/rootless/.local/share/docker, subPath: docker}
             resources:
               requests: {cpu: 100m, memory: 1Gi, ephemeral-storage: 4Gi}
               limits: {cpu: "2", memory: 6Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
-          - name: disk-heartbeat
-            image: *dindImage
-            # No -e: a failed touch (ENOSPC) must not end the heartbeat, or cleanup removes a live pod's work.
-            command: ["sh", "-c", "while :; do touch /disk/.alive || :; sleep 60; done"]
-            env:
-              - *podName
-            securityContext:
-              runAsUser: 0
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop: [ALL]
-              seccompProfile:
-                type: RuntimeDefault
-            volumeMounts:
-              - {name: work, mountPath: /disk, subPathExpr: "$(POD_NAME)"}
-            resources:
-              requests: {cpu: 5m, memory: 8Mi, ephemeral-storage: 16Mi}
-              limits: {cpu: 50m, memory: 32Mi, ephemeral-storage: 64Mi}
         volumes:
           - name: docker-socket
             emptyDir: {}
           - name: work
-            persistentVolumeClaim:
-              claimName: arc-docker-work
+            ephemeral:
+              volumeClaimTemplate:
+                spec:
+                  accessModes: [ReadWriteOnce]
+                  storageClassName: openebs-zfs-xfs-16k
+                  resources:
+                    requests:
+                      storage: 19Gi
           - name: externals
             emptyDir: {}

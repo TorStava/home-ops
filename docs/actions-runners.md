@@ -44,69 +44,76 @@ workflow labels for those repositories.
 ## Runner storage
 
 Ordinary ARC runners mount a 9Gi filesystem at `/home/runner/_work`, including the default tool cache.
-Kubernetes creates one PVC per runner pod using `openebs-zfs-16k` on `zfspv-pool`. ARC removes the pod
-when the job ends, and Kubernetes and OpenEBS reclaim the claim and its dataset. Allow up to 270Gi of
-scratch usage at the current caps (30 ordinary pods × 9Gi = 270Gi), plus space for existing datasets on the
-thin-provisioned pool. Docker pods use XFS, not this pool. The 270Gi stays well under the roughly 740Gi the pool had free.
+Kubernetes creates one PVC per runner pod using `openebs-zfs-16k`. Its ZFS dataset has a 16 KiB record size.
 
-Docker runners keep using XFS for their rootless overlayfs storage. All Docker sets mount the
-`arc-docker-work` claim, which binds to a static `builders-local` PV at the existing
-`/var/mnt/builders/runners` path on the node labeled `builders-disk=true`. The PVC is separate from the
-[conductor's builders-work claim](builders.md#dedicated-work-disk). Check that the existing runners
-directory is on the XFS mount and unavailable on the underlying filesystem if the disk is absent.
-The local PV does not create the directory. Its 20Gi binding capacity does not limit writes.
+Each Docker runner gets a 19Gi generic ephemeral claim (`<pod>-work`) on `openebs-zfs-xfs-16k`.
+OpenEBS creates a ZFS block volume with a 16 KiB `volblocksize` and formats it as XFS, preserving the
+filesystem used by rootless Docker's overlayfs snapshotter and supporting the pod's idmapped mounts.
+The 16 KiB record size applies to the ordinary runner dataset. Both classes use `zfspv-pool` and reclaim
+policy `Delete`. ARC removes the pod when the job ends, Kubernetes deletes the owned PVC, and OpenEBS
+reclaims the volume.
 
-Each Docker pod gets `<pod>/work` and `<pod>/docker` subdirectories. The runner and daemon share
-`/home/runner/_work` through the work subdirectory. Only the daemon mounts its data root at
-`/home/rootless/.local/share/docker`. The `prepare-disk` init container assigns ownership inside the pod's
-user namespace and prepares the emptyDir for `copy-externals`. The runner has supplemental GID 1000 for the
-socket. The pod omits `fsGroup` to avoid changing group ownership recursively on other pods' directories.
-Only the init container and the cleanup Job mount the claim's root. The heartbeat sidecar mounts its own
-pod directory and touches `.alive` every minute.
+Within its claim, each Docker pod shares the `work` subdirectory between the runner and daemon at
+`/home/runner/_work`. Only the daemon mounts the `docker` subdirectory at `/home/rootless/.local/share/docker`.
+The `prepare-disk` init container assigns ownership inside the pod's user namespace and prepares the
+emptyDir for `copy-externals`. The runner has supplemental GID 1000 for the socket. Both directories share
+the 19Gi capacity, so a job that fills the volume must reduce its checkout or image/build cache usage.
 
-The CronJob `runners-disk-cleanup` in `actions-runners-docker` runs every 30 minutes. It removes a pod directory when
-its `.alive` file (or the directory, if there is none) has not changed for 30 minutes.
+Budget up to 631Gi of scratch space at the current caps (30 ordinary pods × 9Gi = 270Gi, plus 19 Docker pods ×
+19Gi = 361Gi). The Docker namespace quota allows 21 ephemeral claims (399Gi) for pods and lingering claims,
+plus the retained 20Gi local claim (22 PVCs and 419Gi total requested storage). With 21 Docker claims and
+30 ordinary claims, the pool needs up to 669Gi for runner scratch alone. The previously recorded pool free
+space was roughly 740Gi. Both classes are thin-provisioned, so confirm **current usable space** and app
+volume growth before rollout or any cap raise. Include outstanding claims until their volumes are reclaimed.
 
 PVC writes are outside ephemeral-storage limits and quota. Container writable layers, logs, and the Docker
-socket and externals emptyDirs still use the system disk. Watch free space and inodes of the builders volume.
-The alerts `BuildersDiskSpaceHigh` and `BuildersDiskInodesHigh` (warning, over
-70% for 15 minutes) and `BuildersDiskSpaceCritical` and `BuildersDiskInodesCritical` (critical, over 90%) come from the
-standalone node-exporter metrics of the `/var/mnt/builders` mount.
+socket and externals emptyDirs still use the system disk. A Docker job retains 6Gi ephemeral-storage requests
+and 19Gi limits for these paths, excluding init containers which fit inside that budget. The existing quota
+of 264Gi requested and 836Gi limited covers the current caps and the legacy cleanup job.
 
-When one fires: check that the `runners-disk-cleanup` CronJob runs and its last Job succeeded, then list
-`runners/` on the disk for pod directories of pods that no longer exist (a stale `.alive` file keeps a directory for 30
-minutes; an older one is left over). Remove those, or run the job by hand. Many inodes with little space means a
-build left a large tree of small files (for example `node_modules`) in a live pod.
+The previous Docker scratch claim `arc-docker-work` and its static `builders-local` PV remain on the existing
+XFS runners directory, available to finish old jobs and for rollback. The `runners-disk-cleanup` CronJob still
+cleans only that claim's old pod directories every 30 minutes using their `.alive` heartbeat. New pods have no
+heartbeat sidecar and their PVCs are outside the cleanup job's mount. The builders conductor's separate
+[builders-work claim](builders.md#dedicated-work-disk) continues using the dedicated disk. The alerts
+`BuildersDiskSpaceHigh`, `BuildersDiskInodesHigh`, `BuildersDiskSpaceCritical` and `BuildersDiskInodesCritical`
+cover the builders disk. When one fires, check the cleanup job's last run and any old runner directories and
+check live builder disk usage.
 
 ### Storage rollout and rollback
 
-1. Before rollout, confirm the existing XFS path and node label, and check that the OpenEBS ZFS CSI driver
-   is Ready and the pool has headroom. Confirm which device backs the install disk's EPHEMERAL (`/var`)
-   partition, for example with `talosctl get mountstatus` or `findmnt /host/var` in a node debug pod; `sdX`
-   letters can change across reboots, so use that device below as `<install-disk>`.
+1. Before rollout, confirm the OpenEBS ZFS CSI driver is Ready, the pool has enough usable space for the
+   budget above and app growth, and record the 30-minute baseline in steps 4 and 5. Check that the retained
+   local claim is Bound and the old runners directory is on the dedicated XFS mount for rollback.
+   Identify the device behind the system disk's EPHEMERAL (`/var`) partition using `talosctl get mountstatus`
+   or `findmnt /host/var` in a node debug pod. Use that device as `<install-disk>` in the queries.
    Schedule the change when runner jobs have drained so ARC can replace its runner templates between jobs.
-2. After reconciliation, verify `arc-docker-work` is Bound. Run a plain job and verify its claim binds to
-   `openebs-zfs-16k`, `/home/runner/_work` is writable, and its claim disappears after the pod is removed.
-3. Run a Docker job and verify the two scratch mounts point to XFS on the builders disk. Check `docker info`
-   for the overlayfs snapshotter and verify a cold pull, a bind-mounted write as UID 1001, and an Actions
-   `container:` job. Check that the cleanup CronJob succeeds and that current pod directories survive it.
+2. After reconciliation, verify that `openebs-zfs-xfs-16k` is present. Run a plain job and verify its claim binds
+   to `openebs-zfs-16k`, `/home/runner/_work` is writable, and its claim disappears after the pod is removed.
+3. Run a Docker job and check its `<pod>-work` PVC is Bound to `openebs-zfs-xfs-16k` with a pod owner reference.
+   Verify both scratch mounts are XFS on that claim, and `docker info` reports the overlayfs snapshotter.
+   Perform a cold pull, a bind-mounted write and cleanup as UID 1001, an Actions `container:` job, and a
+   representative Docker suite from slot 5 within the 19Gi capacity. Check that the claim, PV and ZVOL are
+   reclaimed after the job and that the legacy cleanup CronJob still succeeds against its old claim.
 4. Compare equivalent CI load before and after for 30 minutes. Scope
    `rate(node_disk_written_bytes_total{device="<install-disk>"}[5m]) / 1e6` to the cluster node's single node-exporter
    target. Check `histogram_quantile(0.99, sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))`
-   against the 100 ms ceiling. Expect fewer write bytes on the install disk when ordinary runner jobs are
-   active. The actual reduction depends on checkout and build size.
-5. `zfspv-pool` is the data pool, which also holds the app and CNPG volumes, so watch it under the same load.
-   List its member devices with `zpool status zfspv-pool` on the node (Talos: a debug pod with the ZFS tools), and
-   record a 30-minute baseline before rollout of the average write latency per member device,
+   against the 100 ms ceiling. Moving the historical Docker scratch workload off the system disk was expected to
+   divert roughly 8 MB/s under that load. The prior XFS move already diverted those paths. Under comparable load
+   from the current configuration, expect similar system-disk writes with the scratch writes moving from the
+   builders disk to the ZFS pool. Investigate residual system-disk activity separately.
+5. `zfspv-pool` also holds app and CNPG volumes. List its member devices with `zpool status zfspv-pool` on the
+   node (Talos: a debug pod with the ZFS tools), and compare the average write latency per member device,
    `rate(node_disk_write_time_seconds_total{device="<member>"}[5m]) / rate(node_disk_writes_completed_total{device="<member>"}[5m])`,
-   and of node IO pressure, `rate(node_pressure_io_stalled_seconds_total[5m])`, both on the node's node-exporter target.
-   Roll back (below) if, under CI load, the member write latency stays above twice its baseline and above 20 ms for
-   15 minutes, if IO stall exceeds 0.20 for 15 minutes, or if a CNPG cluster reports replication or backup
-   lag that it did not have at baseline.
+   and node IO pressure, `rate(node_pressure_io_stalled_seconds_total[5m])`, on the node's node-exporter target.
+   Roll back if, under CI load, member write latency stays above twice its baseline and above 20 ms for
+   15 minutes, IO stall exceeds 0.20 for 15 minutes, or a CNPG cluster reports new replication or backup lag.
+   Also roll back if provisioning, rootless Docker startup or job storage fails, or etcd WAL fsync p99 exceeds
+   100 ms for 15 minutes under load.
 
-To roll back, revert the storage commit in Git. New Docker pods and the cleanup CronJob use their previous
-hostPath on the same XFS directory, and new ordinary pods use their writable layer again. The static PV and
-claim are retained by the platform Kustomization. Existing ordinary scratch claims follow their pod lifecycle.
+To roll back, drain Docker jobs and revert the storage commit in Git. New Docker pods mount the retained
+`arc-docker-work` claim with the prior pod subdirectories and heartbeat cleanup. Existing ephemeral claims
+are reclaimed with their pods. Keep the retained local claim and cleanup job until the rollout is accepted.
 
 ## Runner image: what is in it, how to add a tool
 
@@ -288,7 +295,8 @@ Only `k3s-runner-5-docker` uses `dindCpuLimit: "6"` and `dindMemoryLimit: 12Gi`
 to reduce throttling during database and web tests. Either override can be set
 on a `docker: true` input using quoted whole CPUs or whole Gi of memory.
 Removing an override restores the [pod spec source](../kubernetes/apps/actions-runners/scale-sets/docker-source/helmrelease.yaml)
-default. Daemon requests stay at 100m CPU and 1Gi. Recalculate the quota with
+default. Daemon requests stay at 100m CPU and 1Gi. Check PVC count, requested storage and ZFS pool headroom
+(see [runner storage](#runner-storage)) before raising caps. Recalculate the quota with
 10% headroom whenever a limit changes.
 
 Each daemon also needs one TUN slot. The [device plugin](../kubernetes/apps/kube-system/generic-device-plugin/app/helmrelease.yaml)
@@ -355,8 +363,8 @@ creates directories, so they are group-writable (`775`) for group 1000, or
 `chown -R 1001:1001` the output as the last step in that container. See
 [checking bind mounts](runbooks/runner-cache.md#check-bind-mount-ownership).
 
-The Docker socket is pod-local and the scratch mounts are per-pod subdirectories of the
-[Docker work claim](#runner-storage). The runner gets no service-account token. ARC needs the App
+The Docker socket is pod-local and both scratch mounts use subdirectories of the
+[per-pod Docker work claim](#runner-storage). The runner gets no service-account token. ARC needs the App
 credential Secret in the namespace and creates a short-lived registration Secret per runner; no
 other Secrets are supplied to the job containers. The existing controller and its listener run in
 `actions-runners`. The nested mapping covers IDs 0–65534, including the unprivileged account used by package tools.

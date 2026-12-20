@@ -57,8 +57,7 @@ def named(items, *names):
     return [by_name[name] for name in names]
 
 
-def test_docker_job_mounts(docker_values):
-    pod = docker_values["template"]["spec"]
+def assert_docker_job_mounts(pod):
     runner, daemon = named(pod["containers"], "runner", "dind")
     daemon_mounts = {m["mountPath"]: m for m in daemon["volumeMounts"]}
     for mount in runner["volumeMounts"]:
@@ -66,14 +65,19 @@ def test_docker_job_mounts(docker_values):
     assert daemon_mounts == {
         "/home/rootless/.local/share/docker": {
             "name": "work", "mountPath": "/home/rootless/.local/share/docker",
-            "subPathExpr": "$(POD_NAME)/docker",
+            "subPath": "docker",
         },
     }
     work, = [m for m in runner["volumeMounts"] if m["mountPath"] == "/home/runner/_work"]
-    assert work["subPathExpr"] == "$(POD_NAME)/work"
+    assert work["subPath"] == "work"
     work_volume, = named(pod["volumes"], "work")
-    assert work_volume["persistentVolumeClaim"]["claimName"] == "arc-docker-work"
-    # A pod-level fsGroup would recursively retag directories on the shared local PV.
+    assert work_volume["ephemeral"]["volumeClaimTemplate"]["spec"] == {
+        "accessModes": ["ReadWriteOnce"],
+        "storageClassName": "openebs-zfs-xfs-16k",
+        "resources": {"requests": {"storage": "19Gi"}},
+    }
+    assert pod["hostUsers"] is False
+    # Keep the runner and daemon's distinct directory owners and socket group.
     assert "fsGroup" not in pod["securityContext"]
     assert pod["securityContext"]["supplementalGroups"] == [1000]
     externals, = [m for m in runner["volumeMounts"] if m["mountPath"] == "/home/runner/externals"]
@@ -81,14 +85,26 @@ def test_docker_job_mounts(docker_values):
     init, = named(pod["initContainers"], "copy-externals")
     assert init["image"] == runner["image"]
     assert init["volumeMounts"][0]["name"] == externals["name"]
+    prepare, = named(pod["initContainers"], "prepare-disk")
+    assert {"name": "work", "mountPath": "/disk"} in prepare["volumeMounts"]
+    assert "chown 1001:1001 /disk/work /shared-externals" in prepare["args"][0]
+    assert "chown 1000:1000 /disk/docker" in prepare["args"][0]
+    assert {c["name"] for c in pod["containers"]} == {"runner", "dind"}
 
 
-def test_disk_heartbeat_survives_a_failed_touch(docker_values):
-    # A stale .alive lets runners-disk-cleanup delete a live pod's work.
-    beat, = named(docker_values["template"]["spec"]["containers"], "disk-heartbeat")
-    shell, flags, script = beat["command"]
-    assert shell == "sh" and "e" not in flags.lstrip("-")
-    assert "touch /disk/.alive || :" in script
+def test_docker_job_mounts(docker_values):
+    assert_docker_job_mounts(docker_values["template"]["spec"])
+
+
+def test_docker_storage_class():
+    storage_classes = RUNNERS.parent / "openebs-system/openebs/app/zfs-storageclass.yaml"
+    docker_class, = [s for s in yaml.safe_load_all(storage_classes.read_text())
+                     if s["metadata"]["name"] == "openebs-zfs-xfs-16k"]
+    assert docker_class["provisioner"] == "zfs.csi.openebs.io"
+    assert docker_class["parameters"]["poolname"] == "zfspv-pool"
+    assert docker_class["parameters"]["fstype"] == "xfs"
+    assert docker_class["parameters"]["volblocksize"] == "16k"
+    assert docker_class["reclaimPolicy"] == "Delete"
 
 
 def test_rootless_runner_ids(docker_values, tmp_path):
@@ -180,18 +196,34 @@ def test_dind_limits(slots, docker_values):
 def test_docker_headroom(slots, docker_values):
     quota = yaml.safe_load((DOCKER / "platform/app/quota.yaml").read_text())["spec"]["hard"]
     runner, daemon = [c["resources"]["limits"] for c in named(docker_values["template"]["spec"]["containers"], "runner", "dind")]
-    cpu = memory_mi = 0
+    cpu = memory_mi = total_jobs = 0
     for slot in slots:
         org = slot["id"] == "org"
         if slot.get("disabled") or not (slot.get("docker") or org):
             continue
         jobs = slot.get("dockerMaxRunners", slot.get("maxRunners", 2))
+        total_jobs += jobs
         runner_memory = "16Gi" if org else runner["memory"]
         cpu += jobs * (int(runner["cpu"]) + int(slot.get("dindCpuLimit", daemon["cpu"])))
         daemon_memory = slot.get("dindMemoryLimit", daemon["memory"])
         memory_mi += jobs * (storage_mi(runner_memory) + storage_mi(daemon_memory))
     assert int(quota["limits.cpu"]) * 10 >= cpu * 11
     assert storage_mi(quota["limits.memory"]) * 10 >= memory_mi * 11
+    # Include the retained 20Gi local claim and allow 10% extra per-pod claims.
+    pod = docker_values["template"]["spec"]
+    work, = named(pod["volumes"], "work")
+    size = work["ephemeral"]["volumeClaimTemplate"]["spec"]["resources"]["requests"]["storage"]
+    claims = int(quota["persistentvolumeclaims"]) - 1
+    assert claims * 10 >= total_jobs * 11
+    assert storage_mi(quota["requests.storage"]) >= claims * storage_mi(size) + storage_mi("20Gi")
+    # Kubernetes charges the larger of regular-container sum and init-container max.
+    cleanup = yaml.safe_load((DOCKER / "platform/app/runners-disk-cleanup.yaml").read_text())
+    cleanup_resources = cleanup["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["resources"]
+    for kind in ("requests", "limits"):
+        regular = sum(storage_mi(c["resources"][kind]["ephemeral-storage"]) for c in pod["containers"])
+        init = max(storage_mi(c["resources"][kind]["ephemeral-storage"]) for c in pod["initContainers"])
+        total = total_jobs * max(regular, init) + storage_mi(cleanup_resources[kind]["ephemeral-storage"])
+        assert storage_mi(quota[f"{kind}.ephemeral-storage"]) * 10 >= total * 11
 
 
 def test_docker_tun_capacity():
@@ -204,7 +236,7 @@ def test_docker_tun_capacity():
     assert device["groups"][0]["count"] >= int(quota["pods"]) + 1
 
 
-def test_docker_storage_is_prebound_and_shared_with_cleanup():
+def test_legacy_docker_storage_is_retained_for_cleanup_and_rollback():
     platform = DOCKER / "platform/app"
     pv, pvc = yaml.safe_load_all((platform / "storage.yaml").read_text())
     assert pv["spec"]["local"]["path"] == "/var/mnt/builders/runners"
@@ -283,11 +315,9 @@ def test_generated_runner_storage(slots):
         for container in pod["containers"]:
             paths = [m["mountPath"] for m in container.get("volumeMounts", [])]
             assert len(paths) == len(set(paths)), (where, container["name"])
-            pod_names = [e for e in container.get("env", []) if e["name"] == "POD_NAME"]
-            assert len(pod_names) == 1, (where, container["name"])
+            assert not any(e["name"] == "POD_NAME" for e in container.get("env", [])), (where, container["name"])
         names = [v["name"] for v in pod["volumes"]]
         assert len(names) == len(set(names)), where
-        work, = named(pod["volumes"], "work")
-        assert work["persistentVolumeClaim"]["claimName"] == "arc-docker-work", where
+        assert_docker_job_mounts(pod)
         assert not any("hostPath" in volume for volume in pod["volumes"]), where
     assert "k3s-runner-docker" in {r["metadata"]["name"] for r in docker}

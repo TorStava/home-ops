@@ -1,4 +1,5 @@
 ---
+# Legacy Docker scratch claim, retained for old pods, cleanup and rollback.
 apiVersion: v1
 kind: PersistentVolume
 metadata:

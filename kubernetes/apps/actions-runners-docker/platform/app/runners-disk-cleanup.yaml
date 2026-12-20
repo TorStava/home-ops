@@ -1,5 +1,6 @@
 ---
-# Removes per-pod directories that Docker runner pods leave on the builders disk (home-ops#1703).
+# Legacy local claim only: removes directories left by old runner pods and supports rollback.
+# New Docker runner pods use generic ephemeral PVCs, reclaimed with their pods.
 # A running pod touches <pod>/.alive every minute (sidecar disk-heartbeat). A directory goes when
 # .alive is older than 30 minutes, or, when it was never written, when the directory itself is.
 apiVersion: batch/v1
