@@ -18,7 +18,7 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | `k3s-runner-8-docker` | 3 |
 | Organization slug in lowercase (Docker only) | 1 |
 
-The slot 5 Docker set was raised from 4 to 8 on 20 Dec 2026 because its CI queue reached 27 jobs behind four busy runners. Caps are 1 except slots 4, 5 and 8, raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
+The slot 5 Docker set was raised from 4 to 8 on 20 Dec 2026 under a separate waiver, to clear a CI queue of 27 jobs behind four busy runners. Its loaded test is a post-merge check: watch etcd WAL fsync p99 for 15 minutes with eight runners busy, and revert that change on any breach above 100 ms or any `BuildersDisk*` alert. The 10 ms baseline and the 15-minute rule below belong to the earlier raise of slots 4, 5 and 8. Caps are 1 except slots 4, 5 and 8, raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
 CPU at 13–17% (128 CPUs) and the builders XFS disk at 440Gi free. etcd shares the system disk with other node
 data, so job checkouts and Docker data use [separate storage](#runner-storage). Keep other sets at one job
 until a loaded test shows that etcd latency holds. Roll back by reverting the cap commit if p99 exceeds 100 ms
