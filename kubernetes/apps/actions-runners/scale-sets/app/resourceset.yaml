@@ -15,7 +15,7 @@ spec:
     - { id: 2, url: "${RUNNERS_REPO_2_URL}", docker: true, maxRunners: 1, dockerMaxRunners: 1 }
     - { id: 3, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
     - { id: 4, docker: true, maxRunners: 4, dockerMaxRunners: 4 }
-    - { id: 5, docker: true, maxRunners: 4, dockerMaxRunners: 4, dindCpuLimit: "6", dindMemoryLimit: 12Gi }
+    - { id: 5, docker: true, maxRunners: 4, dockerMaxRunners: 8, dindCpuLimit: "6", dindMemoryLimit: 12Gi }
     # Slots 6 and 7 duplicate the first two URLs. Keep their original labels.
     - { id: 8, docker: true, maxRunners: 3, dockerMaxRunners: 3 }
     - { id: 9, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
