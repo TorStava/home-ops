@@ -5,6 +5,8 @@ kind: HelmRelease
 metadata:
   name: trivy-operator
 spec:
+  # Keep the existing operational suspend until the storage change is verified and a resume is approved.
+  suspend: true
   interval: 1h
   chart:
     spec:
@@ -23,6 +25,29 @@ spec:
     remediation:
       strategy: rollback
       retries: 3
+  postRenderers:
+    - kustomize:
+        patches:
+          # Chart 0.39.0 hardcodes the server's /tmp volume. Keep the existing mount and data PVC.
+          - target:
+              kind: StatefulSet
+              name: trivy-server
+            patch: |
+              - op: test
+                path: /spec/template/spec/volumes/0/name
+                value: tmp-data
+              - op: replace
+                path: /spec/template/spec/volumes/0
+                value:
+                  name: tmp-data
+                  ephemeral:
+                    volumeClaimTemplate:
+                      spec:
+                        accessModes: [ReadWriteOnce]
+                        storageClassName: openebs-zfs-16k
+                        resources:
+                          requests:
+                            storage: 5Gi
   values:
     fullnameOverride: trivy-operator
     targetNamespaces: self-hosted
@@ -32,6 +57,19 @@ spec:
       registry: docker.io
       repository: aquasec/trivy-operator
       tag: "0.37.0@sha256:4dfe61ed257069e865b695f4bf9b7a03c858507aa14a281358902c7716048a46"
+    # The config audit policy bundle is unpacked into the operator's /tmp.
+    podSecurityContext:
+      fsGroup: 10000
+    volumes:
+      - name: cache-policies
+        ephemeral:
+          volumeClaimTemplate:
+            spec:
+              accessModes: [ReadWriteOnce]
+              storageClassName: openebs-zfs-16k
+              resources:
+                requests:
+                  storage: 1Gi
     resources:
       requests:
         cpu: 50m
@@ -64,12 +102,12 @@ spec:
       # In client mode the server owns the vulnerability database, but Trivy v0.77.0 still
       # downloads the Java database inside the scan container on the first JAR it finds, then
       # removes and re-extracts the directory. Without a volume that is a per-scan write to the
-      # chart's /tmp emptyDir on the system disk that also holds etcd, and two containers of one
+      # chart's /tmp on the system disk that also holds etcd, and two containers of one
       # pod (Paperless: gotenberg and tika) would do it at once. java-db.yaml is a PVC on the data
       # pool mounted here, so the database (1.5 GiB extracted) persists and is fetched about every
-      # 3 days (home-ops#1702). Each refresh still stages about 1.9 GiB of download in the scan
-      # container's /tmp on the system disk (tarball plus go-getter's copy), and a refresh while
-      # two containers find JARs can overlap: see docs/trivy-operator.md.
+      # 3 days (home-ops#1702). The scan-scratch admission policy moves the staged download
+      # (about 1.9 GiB per refreshing container) and scan results to per-pod ZFS claims.
+      # A refresh while two containers find JARs can still overlap (#1737).
       scanJobCustomVolumes:
         - name: trivy-java-db
           persistentVolumeClaim:
