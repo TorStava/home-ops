@@ -49,6 +49,33 @@ spec:
               # AI tagging on the local Ollama (CPU); no data leaves the cluster
               NEXT_PUBLIC_OLLAMA_ENDPOINT_URL: http://ollama.self-hosted.svc.cluster.local:11434
               OLLAMA_MODEL: gemma3:12b
+              TEXT_CONTENT_LIMIT: "6000"
+              DISABLE_NEW_SSO_USERS: "true"
+              MEILI_HOST: http://linkwarden-meilisearch.self-hosted.svc.cluster.local:7700
+              # Tagging prompts ({{text}} = page text, {{tags}} = tag list); the
+              # doubled braces are escaped so Helm leaves them for Linkwarden
+              AI_GENERATE_TAGS_PROMPT: |-
+                Read the page text below and reply with 3 to 5 specific topic tags.
+                Ignore cookie notices, consent banners, navigation menus, footers and other boilerplate.
+                Prefer concrete subjects (a product, technique, place or field) and avoid generic words such as Technology, Video, Article or Website.
+                Reply with the tags only, comma separated.
+
+                {{`{{text}}`}}
+              AI_EXISTING_TAGS_PROMPT: |-
+                Read the page text below and choose 3 to 5 topic tags.
+                Reuse a tag from this list whenever it fits the content: {{`{{tags}}`}}
+                Add a new, specific tag only when none fits.
+                Ignore cookie notices, consent banners, navigation menus, footers and other boilerplate, and avoid generic words such as Technology, Video, Article or Website.
+                Reply with the tags only, comma separated.
+
+                {{`{{text}}`}}
+              AI_PREDEFINED_TAGS_PROMPT: |-
+                Read the page text below and choose 3 to 5 tags, using only tags from this list: {{`{{tags}}`}}
+                Pick the tags that match the main topic of the page, and none if nothing fits.
+                Ignore cookie notices, consent banners, navigation menus, footers and other boilerplate.
+                Reply with the chosen tags only, comma separated.
+
+                {{`{{text}}`}}
             envFrom:
               - secretRef:
                   name: *app
@@ -67,11 +94,61 @@ spec:
             resources:
               requests:
                 cpu: 10m
+                memory: 512Mi
+              limits:
+                memory: 2Gi
+      meilisearch:
+        annotations:
+          reloader.stakater.com/auto: "true"
+        pod:
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
+            fsGroup: 1000
+            fsGroupChangePolicy: OnRootMismatch
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+        containers:
+          app:
+            image:
+              repository: docker.io/getmeili/meilisearch
+              tag: v1.60.1@sha256:886ac790377daf1aa13a837c59591bd763c3d4917c22e098fa86d684dfdba9e3
+            args:
+              - /bin/meilisearch
+              - --upgrade-db
+            env:
+              MEILI_NO_ANALYTICS: "true"
+              MEILI_MASTER_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: *app
+                    key: MEILI_MASTER_KEY
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
+            resources:
+              requests:
+                cpu: 10m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
     service:
       app:
+        # keep the name `linkwarden`: the homepage widget and Gatus use it
+        forceRename: *app
+        controller: *app
+        primary: true
         ports:
           http:
             port: *port
+      meilisearch:
+        controller: meilisearch
+        ports:
+          http:
+            port: 7700
     route:
       app:
         hostnames: ["{{ .Release.Name }}.${SECRET_DOMAIN}"]
@@ -79,6 +156,10 @@ spec:
           - name: internal
             namespace: kube-system
             sectionName: https
+        rules:
+          - backendRefs:
+              - identifier: app
+                port: http
         annotations:
           gethomepage.dev/enabled: 'true'
           gethomepage.dev/group: Documents
@@ -91,6 +172,14 @@ spec:
     persistence:
       data:
         existingClaim: *app
-        globalMounts:
-          - path: /data/data
-            subPath: data
+        advancedMounts:
+          *app :
+            app:
+              - path: /data/data
+                subPath: data
+      meilisearch:
+        existingClaim: linkwarden-meilisearch
+        advancedMounts:
+          meilisearch:
+            app:
+              - path: /meili_data

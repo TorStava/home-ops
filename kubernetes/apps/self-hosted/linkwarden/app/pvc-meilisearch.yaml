@@ -1,0 +1,12 @@
+---
+# Search index only: rebuildable from the database, so no VolSync backup
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: linkwarden-meilisearch
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: openebs-zfs-128k

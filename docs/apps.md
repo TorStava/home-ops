@@ -111,7 +111,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | karakeep | self-hosted | karakeep, karakeep-chrome, meilisearch | internal | yes | yes | volsync-system/volsync |
 | kavita | self-hosted | kavita | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | komga | self-hosted | komga | internal | yes | yes | external-secrets/bitwarden, observability/keda, openebs-system/openebs, volsync-system/volsync |
-| linkwarden | self-hosted | linkwarden, postgres-init | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
+| linkwarden | self-hosted | linkwarden, linkwarden-meilisearch, postgres-init | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
 | localai | self-hosted | localai | internal | yes | yes | volsync-system/volsync |
 | mermaid | self-hosted | mermaid-live-editor | internal | no | yes | — |
 | n8n | self-hosted | n8n, postgres-init | internal | yes | yes | database/postgres-cluster, observability/keda, openebs-system/openebs, volsync-system/volsync |
