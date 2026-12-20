@@ -49,31 +49,29 @@ spec:
               # AI tagging on the local Ollama (CPU); no data leaves the cluster
               NEXT_PUBLIC_OLLAMA_ENDPOINT_URL: http://ollama.self-hosted.svc.cluster.local:11434
               OLLAMA_MODEL: gemma3:12b
-              TEXT_CONTENT_LIMIT: "6000"
               DISABLE_NEW_SSO_USERS: "true"
               MEILI_HOST: http://linkwarden-meilisearch.self-hosted.svc.cluster.local:7700
               # Tagging prompts ({{text}} = page text, {{tags}} = tag list); the
               # doubled braces are escaped so Helm leaves them for Linkwarden
               AI_GENERATE_TAGS_PROMPT: |-
-                Read the page text below and reply with 3 to 5 specific topic tags.
+                Read the page text below and pick 3 to 5 specific topic tags.
                 Ignore cookie notices, consent banners, navigation menus, footers and other boilerplate.
                 Prefer concrete subjects (a product, technique, place or field) and avoid generic words such as Technology, Video, Article or Website.
-                Reply with the tags only, comma separated.
+                Output only a JSON array of strings, for example ["tag1","tag2"], with no other text. Output [] if nothing fits.
 
                 {{`{{text}}`}}
               AI_EXISTING_TAGS_PROMPT: |-
-                Read the page text below and choose 3 to 5 topic tags.
-                Reuse a tag from this list whenever it fits the content: {{`{{tags}}`}}
-                Add a new, specific tag only when none fits.
-                Ignore cookie notices, consent banners, navigation menus, footers and other boilerplate, and avoid generic words such as Technology, Video, Article or Website.
-                Reply with the tags only, comma separated.
+                Read the page text below and choose 3 to 5 tags from this list: {{`{{tags}}`}}
+                Use each tag exactly as written in the list, with the same spelling and letter case. Never invent, translate or alter a tag; any tag not in the list is discarded.
+                Ignore cookie notices, consent banners, navigation menus, footers and other boilerplate.
+                Output only a JSON array of strings, for example ["tag1","tag2"], with no other text. Output [] if no tag in the list fits.
 
                 {{`{{text}}`}}
               AI_PREDEFINED_TAGS_PROMPT: |-
                 Read the page text below and choose 3 to 5 tags, using only tags from this list: {{`{{tags}}`}}
-                Pick the tags that match the main topic of the page, and none if nothing fits.
+                Use each tag exactly as written in the list, with the same spelling and letter case. Never invent, translate or alter a tag; any tag not in the list is discarded.
                 Ignore cookie notices, consent banners, navigation menus, footers and other boilerplate.
-                Reply with the chosen tags only, comma separated.
+                Output only a JSON array of strings, for example ["tag1","tag2"], with no other text. Output [] if no tag in the list fits.
 
                 {{`{{text}}`}}
             envFrom:
