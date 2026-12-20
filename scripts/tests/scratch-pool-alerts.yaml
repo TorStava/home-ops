@@ -1,0 +1,78 @@
+# promtool fixtures for scratch-pool-prometheusrule.yaml; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # 75% used, then 95% used, then back at the 70% warning boundary.
+      - series: 'openebs_zfs_pool_used_bytes{pool="zfspv-scratch",node="node",object_namespace="openebs-system"}'
+        values: '75x20 95x20 70x20'
+      - series: 'openebs_zfs_pool_free_bytes{pool="zfspv-scratch",node="node",object_namespace="openebs-system"}'
+        values: '25x20 5x20 30x20'
+      # A full data pool must never trigger scratch alerts.
+      - series: 'openebs_zfs_pool_used_bytes{pool="zfspv-pool",node="node",object_namespace="openebs-system"}'
+        values: '100x60'
+      - series: 'openebs_zfs_pool_free_bytes{pool="zfspv-pool",node="node",object_namespace="openebs-system"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ScratchPoolSpaceHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ScratchPoolSpaceHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, pool: zfspv-scratch, node: node, object_namespace: openebs-system}
+            exp_annotations:
+              summary: The ZFS scratch pool has less than 30% free space
+              description: >-
+                The zfspv-scratch pool has had less than 30% free space for 15 minutes.
+                Check active builds and runner jobs, and look for leftover scratch claims and datasets.
+                See docs/builders.md and docs/actions-runners.md, "Scratch pool".
+      - eval_time: 30m
+        alertname: ScratchPoolSpaceCritical
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: ScratchPoolSpaceCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, pool: zfspv-scratch, node: node, object_namespace: openebs-system}
+            exp_annotations:
+              summary: The ZFS scratch pool has less than 10% free space
+              description: >-
+                The zfspv-scratch pool has had less than 10% free space for 15 minutes.
+                Check active builds and runner jobs, and look for leftover scratch claims and datasets.
+                See docs/builders.md and docs/actions-runners.md, "Scratch pool".
+      - eval_time: 50m
+        alertname: ScratchPoolSpaceHigh
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: ScratchPoolSpaceCritical
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      # Scratch metrics go stale at 6m, then recover. The data pool stays present.
+      - series: 'openebs_zfs_pool_used_bytes{pool="zfspv-scratch",node="node",object_namespace="openebs-system"}'
+        values: '50x5 stale _x19 50x5'
+      - series: 'openebs_zfs_pool_free_bytes{pool="zfspv-scratch",node="node",object_namespace="openebs-system"}'
+        values: '50x5 stale _x19 50x5'
+      - series: 'openebs_zfs_pool_free_bytes{pool="zfspv-pool",node="node",object_namespace="openebs-system"}'
+        values: '50x31'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ScratchPoolMetricsMissing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ScratchPoolMetricsMissing
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: ScratchPoolMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, pool: zfspv-scratch}
+            exp_annotations:
+              summary: The ZFS scratch pool capacity metric is missing
+              description: >-
+                The zfspv-scratch pool free space metric has been missing for 15 minutes.
+                Check pool import and health, OpenEBS ZFSNode discovery, and kube-state-metrics access and configuration.
+                See docs/builders.md and docs/actions-runners.md, "Scratch pool".
+      - eval_time: 30m
+        alertname: ScratchPoolMetricsMissing
+        exp_alerts: []

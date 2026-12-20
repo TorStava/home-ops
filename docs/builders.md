@@ -14,6 +14,32 @@ The policy denies ingress and allows DNS, HTTPS and reads from the [runner image
 
 Before merge, provision the `BUILDERS_*_DOMAIN` keys in the cluster-wide secret and verify they are present in the live `cluster-secrets` Secret. Use the corresponding service hostname without a wildcard. For mise, Node.js, Sigstore, PyPI and the PyPI file host, use the same values as the matching `RUNNERS_*_DOMAIN` keys. The policy adds subdomain patterns where needed. The GitHub content key is the separate content delivery domain; the Docker CDN key is its blob delivery hostname. The policy remains ineffective until these values are present and reconciliation succeeds.
 
+## Scratch pool
+
+Dedicated ZFS-backed build and runner scratch lives on `zfspv-scratch`, a mirror of two disks
+with ashift 12, LZ4 compression, atime disabled, xattr set to `sa` and a legacy mountpoint.
+Use `openebs-zfs-16k-scratch` (16k record size) or `openebs-zfs-128k-scratch` (128k record size)
+for rebuildable scratch PVCs. Both classes are thin-provisioned with a Delete reclaim policy.
+Keep application and CNPG data on the data pool. Changing the workload storage class is a separate rollout.
+
+Check the pool with `zpool status zfspv-scratch` on the node using the ZFS tools, and use
+`zpool list zfspv-scratch` for raw pool size. For the capacity used by the alerts, run
+`zfs list -p -o name,used,available zfspv-scratch`, which reports used and available bytes with the
+slop reserve accounted for. The `ScratchPoolSpaceHigh` (below 30% free) and
+`ScratchPoolSpaceCritical` (below 10% free) alerts fire after 15 minutes. Kube-state-metrics exports
+`openebs_zfs_pool_free_bytes` and `openebs_zfs_pool_used_bytes` from the OpenEBS `ZFSNode` resource.
+After reconciliation, check that both metrics are present with `pool="zfspv-scratch"` in Prometheus
+and compare them with the `zfs list` values. `ScratchPoolMetricsMissing` warns when the scratch pool
+free space metric has been absent for 15 minutes. Check pool import and health, OpenEBS discovery
+and kube-state-metrics access and configuration.
+
+If the scratch pool needs to be rolled back or rebuilt, drain builder and runner jobs, revert the
+workload storage changes and delete the disposable scratch claims. Wait for their PVs and datasets
+to be reclaimed. Verify the pool contains only rebuildable data, then destroy and recreate
+`zfspv-scratch` with the same mirror and properties on the two intended disks. Verify its health,
+capacity and OpenEBS discovery before resuming the scratch workloads. Recreate scratch through
+the Jobs and PVCs that use it.
+
 ## Dedicated work disk
 
 The Talos user volume `builders` mounts the XFS partition on the dedicated disk at `/var/mnt/builders`.

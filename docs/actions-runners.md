@@ -26,7 +26,8 @@ for 15 minutes. New inputs still default to two runners per set. Set `maxRunners
 
 Raise one cap at a time, in Git. The 17 Dec 2026 raise of slots 4, 5 and 8 together was a one-off waiver by Tor. The loaded test below is its post-merge check. Run a loaded test with the new cap first. The etcd WAL fsync p99 must stay
 under 100 ms for 15 minutes while the jobs run, and none of the `BuildersDisk*` alerts may fire. Also check
-host load, free space and [node capacity](#limits-and-isolation). Jobs queue below the cap until then.
+the `ScratchPoolSpace*` alerts, host load, free space and [node capacity](#limits-and-isolation). Jobs queue
+below the cap until then.
 
 Slots 6 and 7 are deliberately unused. Their URL keys duplicate slots 1 and 2
 respectively. Keep both marked entries and CI placeholders, and use the original
@@ -40,6 +41,27 @@ workflow labels for those repositories.
 | `kubernetes/apps/actions-runners/controller/` | the ARC controller HelmRelease |
 | `kubernetes/apps/actions-runners/scale-sets/` | ResourceSet for ordinary sets, optional Docker sets and the organization set |
 | `kubernetes/apps/actions-runners-docker/` | Docker platform and two separate App credentials |
+
+## Scratch pool
+
+The dedicated ZFS pool for builder and runner scratch is `zfspv-scratch`, mirrored across two disks.
+Use `openebs-zfs-16k-scratch` or `openebs-zfs-128k-scratch` for rebuildable workspace and cache PVCs.
+Both classes reclaim their datasets on claim deletion. Application and CNPG data belong on the data
+pool. Workload migration to the scratch classes is a separate rollout from creating the StorageClasses.
+
+Check `zpool status zfspv-scratch` on the node with the ZFS tools and use `zpool list zfspv-scratch`
+for raw pool size. Use `zfs list -p -o name,used,available zfspv-scratch` for the used and available
+bytes reported by OpenEBS and used by the alerts. ZFS available space accounts for the slop reserve.
+`ScratchPoolSpaceHigh` warns below 30% free and `ScratchPoolSpaceCritical` fires below 10% free, each
+after 15 minutes. The metrics come from OpenEBS `ZFSNode` pool usage and free space exported by
+kube-state-metrics. Check for leftover runner claims and datasets when space is low.
+`ScratchPoolMetricsMissing` warns when the scratch pool free space metric has been absent for 15 minutes.
+Check pool import and health, OpenEBS discovery and kube-state-metrics access and configuration.
+
+Scratch is rebuildable. To roll back the pool, drain runner jobs and builder Jobs, revert the workload
+storage changes, delete the disposable scratch claims and wait for their PVs to be reclaimed. Check
+that the pool contains only disposable data before destroying and recreating it. The pool settings and
+recovery checks are in [Builder scratch pool](builders.md#scratch-pool).
 
 ## Runner storage
 
