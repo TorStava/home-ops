@@ -78,7 +78,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | zot | runner-cache | — | — | no | no | — |
 | scrutiny-collector | scrutiny-collector | scrutiny | — | no | no | observability/scrutiny |
 | authentik | security | postgres-init | external | no | yes | database/postgres-cluster, openebs-system/openebs |
-| trivy-operator | security | trivy, trivy-operator | internal | no | yes | observability/kube-prometheus-stack |
+| trivy-operator | security | trivy, trivy-operator | internal | no | yes | observability/kube-prometheus-stack, openebs-system/openebs, security/trivy-operator-scratch |
 | actual | self-hosted | actual-server | internal | yes | yes | volsync-system/volsync |
 | affine | self-hosted | affine, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
 | afterword | self-hosted | afterword, curl, postgres-init | external | no | yes | database/postgres-cluster |

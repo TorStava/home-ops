@@ -1,0 +1,58 @@
+---
+# Operator v0.37.0 appends custom volumes/mounts to the generated Job. It cannot override
+# the existing tmp and scanresult emptyDirs through Helm values. Kubernetes 1.36 supports
+# native mutation at Job creation, before the pod template becomes immutable.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: trivy-scan-scratch
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: security
+    objectSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: trivy-operator
+        vulnerabilityReport.scanner: Trivy
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["jobs"]
+  matchConditions:
+    - name: scan-job
+      expression: object.metadata.name.startsWith('scan-vulnerabilityreport-')
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          object.spec.template.spec.volumes.filter(v, v.name in ['tmp', 'scanresult'] && has(v.emptyDir)).map(v,
+            JSONPatch{
+              op: 'replace',
+              path: '/spec/template/spec/volumes/' + string(object.spec.template.spec.volumes.map(w, w.name).indexOf(v.name)),
+              value: Object.spec.template.spec.volumes{
+                name: v.name,
+                ephemeral: Object.spec.template.spec.volumes.ephemeral{
+                  volumeClaimTemplate: Object.spec.template.spec.volumes.ephemeral.volumeClaimTemplate{
+                    spec: Object.spec.template.spec.volumes.ephemeral.volumeClaimTemplate.spec{
+                      accessModes: ['ReadWriteOnce'],
+                      storageClassName: 'openebs-zfs-16k',
+                      resources: Object.spec.template.spec.volumes.ephemeral.volumeClaimTemplate.spec.resources{
+                        requests: {'storage': v.name == 'tmp' ? '20Gi' : '2Gi'}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          )
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: trivy-scan-scratch
+spec:
+  policyName: trivy-scan-scratch

@@ -85,6 +85,9 @@
         "/volsync/",
         "/keda/",
         "/openebs/",
+        // Scan scratch admission depends on the Job labels, name prefix and volume names.
+        // Check them on operator updates and rerun the probe in docs/trivy-operator.md.
+        "/trivy-operator/",
       ],
       automerge: false,
     },

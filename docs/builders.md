@@ -31,6 +31,98 @@ Check unexpected writes to the system disk against the Job template and cache en
 
 The claim is ReadWriteOnce: multiple pods on the same node can use it, but it is a shared filesystem, not isolated Job storage. Use unique Job directories, clean them after completion and do not share it across mutually untrusted Jobs. Persistent data survives Jobs and claim deletion; back up anything valuable and clean it deliberately. The 8Gi PV capacity is a binding declaration, not an enforced size limit: the filesystem can fill the disk, and namespace ephemeral-storage quota does not count these writes. Monitor both free space and inodes. Container writable layers, logs and any remaining emptyDirs still use the system disk. Verify workload permissions and concurrency before moving production builds; do not assume per-Job 8Gi limits remain in force.
 
+### Remaining builder scratch (conductor change)
+
+The current entrypoint puts the checkout, `TMPDIR`, `XDG_CACHE_HOME` and npm, Yarn, pip, uv,
+Composer, Go and Cargo caches on `builders-work`. A check in a builder pod found `/tmp`, `/var/tmp`
+and `/home/builder` on the writable container layer. Tools can bypass `TMPDIR` or write directly to
+their home directory, including agent sessions, mise installations, package stores and tool state.
+An `emptyDir` without `medium: Memory` also writes to the system disk.
+
+Job templates and the builder entrypoint are owned by the external conductor. Relay the following
+changes to its owner for builder, reviewer and test Jobs that use the builder image. The existing
+`builders-work` claim and resource limits support this wiring.
+
+1. Keep `BUILDER_DISK_ROOT=/builders-disk`, and set `BUILDER_POD` from `metadata.name` in both
+   the init and builder containers. Keep the claim mounted at `/builders-disk` in both. Use the
+   same builder image and UID/GID for the init container as for the builder. The init container
+   prepares the unique Job directory once, before kubelet mounts its subdirectories. Run it with
+   the existing baseline-compliant security context and without the agent credential mounts.
+
+   ```sh
+   set -eu
+   umask 077
+   work="/builders-disk/${BUILDER_POD:?}"
+   mkdir -m 700 -- "$work"
+   trap 'rm -rf -- "$work"' EXIT
+   mkdir -m 700 -- "$work/home"
+   mkdir -m 1777 -- "$work/fixed-tmp" "$work/var-tmp"
+   cp -a /home/builder/. "$work/home/"
+   trap - EXIT
+   ```
+
+   Copying the unmounted image home preserves its shell, Git and preinstalled tool configuration.
+   The init container must fail if the directory already exists, so it cannot adopt another Job's
+   files. Give the init container explicit requests of 50m CPU, 64Mi memory and 16Mi ephemeral
+   storage and limits of 100m CPU, 256Mi memory and 64Mi ephemeral storage, within the existing
+   builder quota.
+
+2. Add these mounts to the main container alongside its existing `builders-work` mount (called
+   `work` in this example). Replace any existing disk-backed emptyDir at these mount paths. Keep
+   Secret and ConfigMap mounts read-only at their existing paths.
+
+   ```yaml
+   env:
+     - name: BUILDER_POD
+       valueFrom:
+         fieldRef:
+           fieldPath: metadata.name
+     - name: BUILDER_DISK_ROOT
+       value: /builders-disk
+   volumeMounts:
+     - name: work
+       mountPath: /builders-disk
+     - name: work
+       mountPath: /home/builder
+       subPathExpr: $(BUILDER_POD)/home
+     - name: work
+       mountPath: /tmp
+       subPathExpr: $(BUILDER_POD)/fixed-tmp
+     - name: work
+       mountPath: /var/tmp
+       subPathExpr: $(BUILDER_POD)/var-tmp
+   ```
+
+   The pod-level `volumes` entry for `work` continues to be `persistentVolumeClaim:
+   {claimName: builders-work}`.
+
+3. In `cluster-builder`, replace the initial `mkdir -m 700 -- "$WORK"` with a check that
+   `"$WORK/home"`, `"$WORK/fixed-tmp"` and `"$WORK/var-tmp"` exist and are writable, failing if
+   preparation is missing. Keep `HOME=/home/builder`, create `"$WORK/tmp"` and `"$WORK/cache"`,
+   and export `TMPDIR="$WORK/tmp"`, `XDG_CACHE_HOME="$WORK/cache"` and the existing package cache
+   variables before any clone, authentication setup or tool execution. Keep the EXIT and TERM
+   cleanup of the entire `$WORK` directory (including the timing wrapper's cleanup) after the
+   agent exits. If a pod is killed before cleanup, remove its directory only after verifying
+   that the pod is gone and no process can still use the mounts; the home can contain credentials.
+
+4. Check the Job template for any other disk-backed scratch emptyDirs. Replace each with its
+   own private subdirectory of `builders-work`, prepared by the same init container and mounted
+   with `subPathExpr`, or a per-pod generic ephemeral PVC using `openebs-zfs-16k` if isolation or a
+   capacity limit is required. Avoid mounting over system directories with preinstalled binaries.
+   Retain the current ephemeral-storage limits for logs and residual writable-layer use. PVC
+   scratch usage is outside those limits. Avoid setting a pod-level `fsGroup` on the shared claim,
+   which can recursively change other Jobs' directory ownership.
+
+Before enabling the new template, run a disposable Job with the same image and mounts. In addition
+to the checks above, run `findmnt -T /tmp`, `findmnt -T /var/tmp` and `findmnt -T "$HOME"` and write
+and remove a file in each directory. Confirm the CLI can authenticate, clone and run a representative
+build and that tool installations and agent sessions land on the work disk. Check two concurrent
+Jobs have separate directories and both directories disappear after their pods finish. Watch free
+space and inode use on the work disk, system-disk write rate and etcd WAL fsync p99 during builds.
+The node's container images, container logs and any writes elsewhere in the writable layer still
+use the system disk. Reverting the conductor template and entrypoint together restores the old
+wiring for new Jobs.
+
 ### Initial disk provisioning
 
 1. On the operator workstation, with the SOPS key available, run `talhelper genconfig --dry-run --out-dir <private-temp-dir>` in `talos/`. Capture any output privately: it can contain generated secrets. Inspect the generated configuration and selector without publishing secrets. This dry run is required before any apply; delete temporary output according to local practice.
