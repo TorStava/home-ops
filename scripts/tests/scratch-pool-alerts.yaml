@@ -47,3 +47,32 @@ tests:
       - eval_time: 50m
         alertname: ScratchPoolSpaceCritical
         exp_alerts: []
+  - interval: 1m
+    input_series:
+      # Scratch metrics go stale at 6m, then recover. The data pool stays present.
+      - series: 'openebs_zfs_pool_used_bytes{pool="zfspv-scratch",node="node",object_namespace="openebs-system"}'
+        values: '50x5 stale _x19 50x5'
+      - series: 'openebs_zfs_pool_free_bytes{pool="zfspv-scratch",node="node",object_namespace="openebs-system"}'
+        values: '50x5 stale _x19 50x5'
+      - series: 'openebs_zfs_pool_free_bytes{pool="zfspv-pool",node="node",object_namespace="openebs-system"}'
+        values: '50x31'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ScratchPoolMetricsMissing
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ScratchPoolMetricsMissing
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: ScratchPoolMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, pool: zfspv-scratch}
+            exp_annotations:
+              summary: The ZFS scratch pool capacity metric is missing
+              description: >-
+                The zfspv-scratch pool free space metric has been missing for 15 minutes.
+                Check pool import and health, OpenEBS ZFSNode discovery, and kube-state-metrics access and configuration.
+                See docs/builders.md and docs/actions-runners.md, "Scratch pool".
+      - eval_time: 30m
+        alertname: ScratchPoolMetricsMissing
+        exp_alerts: []

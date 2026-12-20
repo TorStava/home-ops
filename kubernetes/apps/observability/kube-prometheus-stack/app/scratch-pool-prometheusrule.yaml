@@ -36,3 +36,15 @@ spec:
               See docs/builders.md and docs/actions-runners.md, "Scratch pool".
           labels:
             severity: critical
+
+        - alert: ScratchPoolMetricsMissing
+          expr: absent(openebs_zfs_pool_free_bytes{pool="zfspv-scratch"})
+          for: 15m
+          annotations:
+            summary: The ZFS scratch pool capacity metric is missing
+            description: >-
+              The zfspv-scratch pool free space metric has been missing for 15 minutes.
+              Check pool import and health, OpenEBS ZFSNode discovery, and kube-state-metrics access and configuration.
+              See docs/builders.md and docs/actions-runners.md, "Scratch pool".
+          labels:
+            severity: warning

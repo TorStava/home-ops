@@ -49,10 +49,14 @@ Use `openebs-zfs-16k-scratch` or `openebs-zfs-128k-scratch` for rebuildable work
 Both classes reclaim their datasets on claim deletion. Application and CNPG data belong on the data
 pool. Workload migration to the scratch classes is a separate rollout from creating the StorageClasses.
 
-Check `zpool status zfspv-scratch` on the node with the ZFS tools, and use `zpool list zfspv-scratch`
-to check capacity. `ScratchPoolSpaceHigh` warns below 30% free and `ScratchPoolSpaceCritical` fires
-below 10% free, each after 15 minutes. The metrics come from OpenEBS `ZFSNode` pool usage and free space
-exported by kube-state-metrics. Check for leftover runner claims and datasets when space is low.
+Check `zpool status zfspv-scratch` on the node with the ZFS tools and use `zpool list zfspv-scratch`
+for raw pool size. Use `zfs list -p -o name,used,available zfspv-scratch` for the used and available
+bytes reported by OpenEBS and used by the alerts. ZFS available space accounts for the slop reserve.
+`ScratchPoolSpaceHigh` warns below 30% free and `ScratchPoolSpaceCritical` fires below 10% free, each
+after 15 minutes. The metrics come from OpenEBS `ZFSNode` pool usage and free space exported by
+kube-state-metrics. Check for leftover runner claims and datasets when space is low.
+`ScratchPoolMetricsMissing` warns when the scratch pool free space metric has been absent for 15 minutes.
+Check pool import and health, OpenEBS discovery and kube-state-metrics access and configuration.
 
 Scratch is rebuildable. To roll back the pool, drain runner jobs and builder Jobs, revert the workload
 storage changes, delete the disposable scratch claims and wait for their PVs to be reclaimed. Check

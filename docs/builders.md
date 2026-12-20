@@ -22,13 +22,16 @@ Use `openebs-zfs-16k-scratch` (16k record size) or `openebs-zfs-128k-scratch` (1
 for rebuildable scratch PVCs. Both classes are thin-provisioned with a Delete reclaim policy.
 Keep application and CNPG data on the data pool. Changing the workload storage class is a separate rollout.
 
-Check the pool with `zpool status zfspv-scratch` on the node using the ZFS tools, and check capacity
-with `zpool list zfspv-scratch`. The `ScratchPoolSpaceHigh` (below 30% free) and
+Check the pool with `zpool status zfspv-scratch` on the node using the ZFS tools, and use
+`zpool list zfspv-scratch` for raw pool size. For the capacity used by the alerts, run
+`zfs list -p -o name,used,available zfspv-scratch`, which reports used and available bytes with the
+slop reserve accounted for. The `ScratchPoolSpaceHigh` (below 30% free) and
 `ScratchPoolSpaceCritical` (below 10% free) alerts fire after 15 minutes. Kube-state-metrics exports
 `openebs_zfs_pool_free_bytes` and `openebs_zfs_pool_used_bytes` from the OpenEBS `ZFSNode` resource.
 After reconciliation, check that both metrics are present with `pool="zfspv-scratch"` in Prometheus
-and compare them with `zfs list -p -o name,used,available zfspv-scratch`, which reports the capacity
-values used by OpenEBS.
+and compare them with the `zfs list` values. `ScratchPoolMetricsMissing` warns when the scratch pool
+free space metric has been absent for 15 minutes. Check pool import and health, OpenEBS discovery
+and kube-state-metrics access and configuration.
 
 If the scratch pool needs to be rolled back or rebuilt, drain builder and runner jobs, revert the
 workload storage changes and delete the disposable scratch claims. Wait for their PVs and datasets
