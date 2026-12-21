@@ -81,3 +81,58 @@ def test_apply_same_owner_keeps_art(tmp_path):
     (dest / "Drawing" / "poster.jpg").write_bytes(b"p")
     _apply(src, dest)
     assert (dest / "Drawing" / "poster.jpg").read_bytes() == b"p"
+
+
+def test_apply_only_matching_nothing_keeps_art(tmp_path):
+    src = tmp_path / "video"
+    _mk(src, "English/Drawing/1.mp4")
+    _mk(src, "German/Drawing/1.mp4")
+    dest = tmp_path / "plex"
+    _apply(src, dest)
+    (dest / "Drawing" / "poster.jpg").write_bytes(b"p")
+    import argparse
+    pc.cmd_apply(argparse.Namespace(src=str(src), dest=str(dest), prune=False, only="NoSuchCourse",
+                                    genre=None, exclude=["English"]))
+    assert (dest / "Drawing" / "poster.jpg").exists()
+
+
+def test_show_keys_matches_by_mirror_folder():
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(
+        '<MediaContainer>'
+        '<Directory ratingKey="1" title="Drawing"><Location path="/x/_plex/courses-english/Drawing"/></Directory>'
+        '<Directory ratingKey="2" title="Drawing"><Location path="/x/_plex/courses-video/Drawing"/></Directory>'
+        '</MediaContainer>')
+    assert pc.show_keys(root, "/mnt/tank/library/_plex/courses-video/") == {"Drawing": "2"}
+    assert pc.show_keys(root, "/a/courses-english") == {"Drawing": "1"}
+
+
+def test_apply_fresh_install_without_dest_parent(tmp_path):
+    src = tmp_path / "video"
+    _mk(src, "English/Course A/1.mp4")
+    dest = tmp_path / "library" / "_plex" / "courses-english"
+    _apply(src / "English", dest)
+    assert (dest / pc.MANIFEST).exists()
+
+
+def test_apply_tab_in_filename_survives_repeated_runs(tmp_path):
+    src = tmp_path / "video"
+    _mk(src, "German/Course/1 a\tb.mp4")
+    dest = tmp_path / "plex"
+    for _ in range(3):
+        _apply(src, dest)
+    (dest / "Course" / "poster.jpg").write_bytes(b"p")
+    _apply(src, dest)
+    assert (dest / "Course" / "poster.jpg").exists()
+    rows = (dest / pc.MANIFEST).read_text().splitlines()
+    assert all(r.count("\t") == 1 for r in rows)
+
+
+def test_plan_exclude(tmp_path):
+    import argparse
+    src = tmp_path / "video"
+    _mk(src, "English/Course A/1.mp4")
+    _mk(src, "German/Course B/1.mp4")
+    pc.cmd_plan(argparse.Namespace(src=str(src), from_list=None, out=str(tmp_path / "o"), exclude=["English"]))
+    review = (tmp_path / "o" / "review.tsv").read_text()
+    assert "Course B" in review and "Course A" not in review

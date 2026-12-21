@@ -233,6 +233,11 @@ def exclude_paths(rel_files, excludes):
     return [f for f in rel_files if not any(f == e or f.startswith(e + "/") for e in ex)]
 
 
+def esc(s):
+    """Manifest fields are tab separated, one row per line: escape both in a file name."""
+    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
+
+
 def drop_reassigned_art(dest, shows):
     """Remove poster/fanart of a show directory whose lessons now come from another course.
 
@@ -242,7 +247,7 @@ def drop_reassigned_art(dest, shows):
     """
     try:
         with open(os.path.join(dest, MANIFEST)) as fh:
-            old = [l.rstrip("\n").split("\t") for l in fh if "\t" in l]
+            old = [l.rstrip("\n").split("\t", 1) for l in fh if "\t" in l]
     except FileNotFoundError:
         return
     for sh in shows:
@@ -291,6 +296,10 @@ def episode_nfo(title, s, e, rel):
 def cmd_plan(a):
     files = [l.rstrip("\n").removeprefix("./") for l in open(a.from_list)] if a.from_list else walk(a.src)
     files = [f for f in files if is_video(os.path.basename(f))]
+    try:
+        files = exclude_paths(files, a.exclude)
+    except ValueError as err:
+        sys.exit(str(err))
     shows = make_plan(files)
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "mapping.tsv"), "w") as m:
@@ -313,7 +322,10 @@ def cmd_apply(a):
     src, dest = os.path.abspath(a.src), os.path.abspath(a.dest)
     if dest.startswith(src + os.sep) or src.startswith(dest + os.sep):
         sys.exit("DEST must not be inside SRC (or vice versa)")
-    if os.stat(src).st_dev != os.stat(os.path.dirname(dest.rstrip("/")) or "/").st_dev:
+    anc = dest
+    while not os.path.exists(anc):  # a fresh install has no _plex parent yet
+        anc = os.path.dirname(anc)
+    if os.stat(src).st_dev != os.stat(anc).st_dev:
         sys.exit("SRC and DEST must be on the same filesystem/dataset for hardlinks")
     if a.only and a.prune:
         sys.exit("--prune cannot be combined with --only (it would remove every other course)")
@@ -323,12 +335,12 @@ def cmd_apply(a):
         sys.exit(str(err))
     os.makedirs(dest, exist_ok=True)  # an empty plan (everything excluded) still needs its DEST
     shows = make_plan(files)
-    drop_reassigned_art(dest, shows)
     if a.genre:  # one category for the whole tree (language courses sit under per-language folders)
         for sh in shows:
             sh["subject"] = a.genre
     if a.only:
         shows = [sh for sh in shows if re.search(a.only, sh["src"], re.I)]
+    drop_reassigned_art(dest, shows)  # after --only: a pilot must not touch shows it skips
     listdir = functools.lru_cache(maxsize=4096)(os.listdir)
     wanted, texts, keep, made, kept = {}, {}, set(), 0, 0
     for sh in shows:
@@ -377,7 +389,7 @@ def cmd_apply(a):
         written += 1
     if not a.only:
         with open(os.path.join(dest, MANIFEST), "w") as m:
-            m.writelines(f"{t}\t{r}\n" for t, r in sorted(wanted.items()))
+            m.writelines(f"{esc(t)}\t{esc(r)}\n" for t, r in sorted(wanted.items()))
     pruned = 0
     if a.prune:  # only ever removes files inside DEST that the plan no longer wants
         for root, dirs, files in os.walk(dest, topdown=False):
@@ -494,7 +506,7 @@ def cmd_posters(a):
     dest = Dest(a.dest, a.host)
     shows = collections.defaultdict(list)
     for line in dest.read(MANIFEST).splitlines():
-        tgt = line.split("\t")[0]
+        tgt = line.split("\t")[0]  # escaped, but only the show folder is used
         if is_video(os.path.basename(tgt)):
             shows[tgt.split("/")[0]].append(tgt)
     shows = {s: t for s, t in shows.items() if not a.only or re.search(a.only, s, re.I)}
@@ -538,12 +550,29 @@ def cmd_posters(a):
                 print(f"  failed: {show}: {e}", file=sys.stderr)
     print("made: " + "  ".join(f"{k}: {v}" for k, v in made.items()))
     if a.plex:
-        plex_update(a.plex, a.plex_section, changed)
+        plex_update(a.plex, a.plex_section, changed, a.dest)
     if made["failed"]:
         sys.exit(1)
 
 
-def plex_update(url, section, changed):
+def show_keys(root, mirror):
+    """show folder name -> ratingKey, for the shows whose Location is inside this mirror.
+
+    Both mirrors can hold a show with the same title (e.g. "Drawing"), so a title
+    alone is ambiguous. Plex sees the library under its own mount path, so match on
+    the last two components of the Location: <mirror folder name>/<show folder>.
+    """
+    base = os.path.basename(mirror.rstrip("/"))
+    keys = {}
+    for d in root.iter("Directory"):
+        for loc in d.iter("Location"):
+            parts = loc.get("path", "").rstrip("/").split("/")
+            if len(parts) >= 2 and parts[-2] == base:
+                keys[parts[-1]] = d.get("ratingKey")
+    return keys
+
+
+def plex_update(url, section, changed, mirror=""):
     """Scan the library (new lessons, new shows), and reload art for shows Plex already has.
 
     A plain scan only reads artwork for shows it creates; a show that gets a
@@ -556,8 +585,7 @@ def plex_update(url, section, changed):
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.read()
 
-    keys = {d.get("title"): d.get("ratingKey")
-            for d in ET.fromstring(call(f"/library/sections/{section}/all")).iter("Directory")}
+    keys = show_keys(ET.fromstring(call(f"/library/sections/{section}/all")), mirror)
     refreshed = [s for s in changed if s in keys]
     for show in refreshed:
         call(f"/library/metadata/{keys[show]}/refresh?force=1", "PUT")
@@ -572,6 +600,8 @@ def main():
     pp.add_argument("src")
     pp.add_argument("--from-list", help="file of relative video paths (skips walking SRC)")
     pp.add_argument("--out", default=".")
+    pp.add_argument("--exclude", action="append", metavar="DIR",
+                    help="folder under SRC to leave out (repeatable); as for apply")
     ap = sp.add_parser("apply")
     ap.add_argument("src")
     ap.add_argument("dest")

@@ -74,10 +74,11 @@ to be run by hand after adding a course.
 ## Run by hand (on mimir)
 
 ```sh
-V=/mnt/library/courses/video
-python3 plex_courses.py plan  $V --out /tmp/plan    # dry run: mapping.tsv + review.tsv
-python3 plex_courses.py apply $V /mnt/library/_plex/courses-video --prune --genre Language --exclude English
-python3 plex_courses.py apply $V/English /mnt/library/_plex/courses-english --prune
+V=/mnt/tank/library/courses/video   # the dataset path on TrueNAS; the pod sees it as /mnt/library
+python3 plex_courses.py plan  $V --exclude English --out /tmp/plan-lang     # dry run, language mirror
+python3 plex_courses.py plan  $V/English --out /tmp/plan-english            # dry run, English mirror
+python3 plex_courses.py apply $V /mnt/tank/library/_plex/courses-video --prune --genre Language --exclude English
+python3 plex_courses.py apply $V/English /mnt/tank/library/_plex/courses-english --prune
 python3 plex_courses.py apply ... --only 'SOLIDWORKS'   # pilot a few courses (no --prune)
 ```
 
@@ -89,7 +90,7 @@ machine that has it; it reads and writes the mirror over ssh/sftp:
 
 ```sh
 PLEX_TOKEN=$(cat ~/.config/secrets/plex.token) python3 plex_courses.py posters \
-  /mnt/library/_plex/courses-video --host mimir --plex http://192.168.1.21:32400   # --force remakes all
+  /mnt/tank/library/_plex/courses-video --host mimir --plex http://192.168.1.21:32400   # --force remakes all
 ```
 
 Run it once per mirror (`courses-video`, `courses-english`).
