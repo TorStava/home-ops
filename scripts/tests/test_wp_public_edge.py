@@ -165,6 +165,74 @@ def test_apply_fails_when_put_fails(tmp_path):
     assert run(tmp_path, ["apply"], routes, API).returncode != 0
 
 
+# --- diff -------------------------------------------------------------------
+
+def test_diff_lists_current_rules_and_previews_apply(tmp_path):
+    token = "fake-api-token"
+    current = [
+        {"ref": "other-one", "action": "skip", "expression": "true", "id": "opaque", "description": token},
+        {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false", "version": "1"},
+    ]
+    rate = [{"ref": "other-two", "action": "block", "expression": "true", "ratelimit": {}}]
+    routes = {
+        GET_C: [[200, json.dumps({"success": True, "result": {"rules": current}})]],
+        GET_R: [[200, json.dumps({"success": True, "result": {"rules": rate}})]],
+    }
+    r = run(tmp_path, ["diff"], routes, {**API, "CLOUDFLARE_API_TOKEN": token})
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {
+        "http_request_firewall_custom": {
+            "rules": [{"ref": "other-one", "action": "skip", "expression": "true"},
+                      {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false"}],
+            "apply": {"ref": "wp-public-block-xmlrpc", "operation": "replace", "other_rules_kept": 1},
+        },
+        "http_ratelimit": {
+            "rules": [{"ref": "other-two", "action": "block", "expression": "true"}],
+            "apply": {"ref": "wp-public-login-limit", "operation": "add", "other_rules_kept": 1},
+        },
+    }
+    assert token not in r.stdout + r.stderr
+    assert not (tmp_path / "puts").exists()
+    assert json.loads((tmp_path / "cfg.json.state").read_text()) == {
+        GET_C + "@api.cloudflare.com": 1, GET_R + "@api.cloudflare.com": 1,
+    }
+
+
+def test_diff_handles_missing_and_empty_entrypoints(tmp_path):
+    r = run(tmp_path, ["diff"], {GET_C: [[404, ""]], GET_R: [[200, ruleset()]]}, API)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == {
+        "http_request_firewall_custom": {
+            "rules": [],
+            "apply": {"ref": "wp-public-block-xmlrpc", "operation": "add", "other_rules_kept": 0},
+        },
+        "http_ratelimit": {
+            "rules": [],
+            "apply": {"ref": "wp-public-login-limit", "operation": "add", "other_rules_kept": 0},
+        },
+    }
+    assert not (tmp_path / "puts").exists()
+
+
+def test_diff_aborts_on_failed_reads(tmp_path):
+    token = "fake-api-token"
+    for phase in (GET_C, GET_R):
+        for status in (200, 403, 429, 500):
+            routes = {GET_C: [[200, ruleset()]], GET_R: [[200, ruleset()]],
+                      phase: [[status, json.dumps({"success": False, "message": token})]]}
+            r = run(tmp_path, ["diff"], routes, {**API, "CLOUDFLARE_API_TOKEN": token})
+            assert r.returncode != 0
+            assert "reading" in r.stderr and f"HTTP {status}" in r.stderr
+            assert r.stdout == ""
+            assert token not in r.stdout + r.stderr
+            assert not (tmp_path / "puts").exists()
+            expected = {GET_C + "@api.cloudflare.com": 1}
+            if phase == GET_R:
+                expected[GET_R + "@api.cloudflare.com"] = 1
+            assert json.loads((tmp_path / "cfg.json.state").read_text()) == expected
+            (tmp_path / "cfg.json.state").unlink()
+
+
 # --- hosts ------------------------------------------------------------------
 
 def test_hosts_validation_for_every_command(tmp_path):
@@ -172,7 +240,7 @@ def test_hosts_validation_for_every_command(tmp_path):
            "wptest-a.example.com wptest-a.example.com", "wptest-b.example.com wptest-a.example.com",
            "wptest-a.example.com wptest-b.example.org", "wptest-a.example.com other.example.com",
            "wptest-a.example.com wptest-b.example.com;x", "wptest-a wptest-b"]
-    for cmd in ("plan", "apply", "verify"):
+    for cmd in ("plan", "diff", "apply", "verify"):
         for hosts in bad:
             r = run(tmp_path, [cmd], {}, {**API, "WP_PUBLIC_HOSTS": hosts})
             assert r.returncode != 0, (cmd, hosts)

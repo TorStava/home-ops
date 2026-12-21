@@ -85,6 +85,7 @@ probes the live sites:
 
     export WP_PUBLIC_HOSTS="wptest-a.<zone> wptest-b.<zone>"   # exactly these two names, same zone
     scripts/wp-public-edge plan                    # print the two rules
+    CLOUDFLARE_ZONE_ID=... CLOUDFLARE_API_TOKEN=... scripts/wp-public-edge diff  # dry run: read current rules and preview add/replace and kept counts
     CLOUDFLARE_ZONE_ID=... CLOUDFLARE_API_TOKEN=... scripts/wp-public-edge apply
     # publish the routes (tunnel entries, CNAMEs), wait until the sites answer
     scripts/wp-public-edge verify                  # blocks the caller's IP for 10 minutes
