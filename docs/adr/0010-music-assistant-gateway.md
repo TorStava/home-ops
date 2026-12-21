@@ -16,10 +16,16 @@ and the proxy opens a normal connection to the existing Service on TCP
 8095. Forward WebSocket upgrades on the same path. Keep the Music Assistant
 Deployment and LoadBalancer Service in their existing HelmRelease.
 
+Use one nginx worker to fit the proxy's memory budget. Disable request
+access logs and limit error logging to critical errors to avoid recording
+preview tokens or OAuth callback parameters in Loki. Monitor the route
+with the shared internal Gatus component.
+
 This confines the workaround to Music Assistant. The cluster gateway and
 host policy require no changes.
 
 ## Verification
 
 Follow the [post-merge checks](../music-assistant.md#internal-gateway) for
-the internal URL, WebSocket, player discovery and playback.
+the HTTPRoute conditions, internal URL, Gatus, WebSocket, player discovery
+and playback.

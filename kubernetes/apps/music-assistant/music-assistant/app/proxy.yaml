@@ -60,24 +60,42 @@ spec:
     configMaps:
       proxy:
         data:
-          default.conf: |
-            map $http_upgrade $connection_upgrade {
-                default upgrade;
-                ''      close;
+          nginx.conf: |
+            worker_processes 1;
+            pid /tmp/nginx.pid;
+            # Preview tokens and OAuth callback parameters can appear in request URLs.
+            error_log stderr crit;
+
+            events {
+                worker_connections 1024;
             }
 
-            server {
-                listen 8080;
+            http {
+                access_log off;
+                client_body_temp_path /tmp/client_temp;
+                proxy_temp_path /tmp/proxy_temp;
+                fastcgi_temp_path /tmp/fastcgi_temp;
+                uwsgi_temp_path /tmp/uwsgi_temp;
+                scgi_temp_path /tmp/scgi_temp;
 
-                location / {
-                    proxy_pass http://music-assistant:8095;
-                    proxy_http_version 1.1;
-                    proxy_set_header Host $http_host;
-                    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
-                    proxy_set_header Upgrade $http_upgrade;
-                    proxy_set_header Connection $connection_upgrade;
-                    proxy_read_timeout 1h;
-                    proxy_buffering off;
+                map $http_upgrade $connection_upgrade {
+                    default upgrade;
+                    ''      close;
+                }
+
+                server {
+                    listen 8080;
+
+                    location / {
+                        proxy_pass http://music-assistant:8095;
+                        proxy_http_version 1.1;
+                        proxy_set_header Host $http_host;
+                        proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+                        proxy_set_header Upgrade $http_upgrade;
+                        proxy_set_header Connection $connection_upgrade;
+                        proxy_read_timeout 1h;
+                        proxy_buffering off;
+                    }
                 }
             }
     persistence:
@@ -85,7 +103,8 @@ spec:
         type: configMap
         identifier: proxy
         globalMounts:
-          - path: /etc/nginx/conf.d
+          - path: /etc/nginx/nginx.conf
+            subPath: nginx.conf
             readOnly: true
       tmp:
         type: emptyDir
