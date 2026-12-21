@@ -1,6 +1,7 @@
 # plex-courses
 
-Presents the video courses in `tank/data/tutorials` to Plex as a **TV Shows**
+Presents the video courses in `library/courses/video` (English ones in its
+`English` subfolder) to Plex as a **TV Shows**
 library, so lessons play in order with "next lesson", On Deck and per-course
 progress. This replaces an "Other Videos" library, which sorts correctly but
 plays every file as a separate movie.
@@ -14,9 +15,10 @@ plays every file as a separate movie.
 The order comes from a natural sort, so `2.` comes before `10.`. A one-video
 folder whose siblings are also one-video folders is a lesson, not a section.
 
-**The originals are never touched.** `apply` builds a mirror at
-`tank/data/tutorials-plex` out of hardlinks, so it uses no extra space and
-must be on the same dataset.
+**The originals are never touched.** `apply` builds two mirrors,
+`library/_plex/courses-video` (everything but `English`) and
+`library/_plex/courses-english`, out of hardlinks, so they use no extra space
+and must be on the same dataset as the courses.
 
 Mirror files use bare names: `<Course>/Season 04/s04e12.mp4`. Lesson names
 caused three problems when they were in the filename:
@@ -53,8 +55,11 @@ and only "Other Videos" libraries use landscape tiles (rejected: no play-next).
 ## Nightly job
 
 `kubernetes/apps/downloads/plex-courses` runs everything at 04:00 as a
-CronJob. It runs `apply --prune`, then `posters --plex`, which also has Plex
-scan the library and force-refresh the shows that got new art. Nothing needs
+CronJob. It runs `apply --prune` for both mirrors (the first with
+`--exclude English`), then `posters --plex` for each, which also has Plex
+scan the library and force-refresh the shows that got new art. Both `apply`
+steps run first, so a poster or Plex failure cannot leave a mirror pruned and
+not rebuilt. Nothing needs
 to be run by hand after adding a course.
 
 - The script is mounted from this folder through a ConfigMap, so a change
@@ -62,19 +67,21 @@ to be run by hand after adding a course.
 - It uses python:alpine plus a static ffmpeg build (with DejaVu fonts)
   mounted as a Kubernetes image volume. That image is not tracked by
   Renovate.
-- `tank/data` is mounted over NFS, which squashes every client to `apps`
+- `library` is mounted over NFS, which squashes every client to `apps`
   (568). The job sets `umask 002` so `tor` can still run it by hand.
 - The Plex token comes from the Bitwarden item `plex`.
 
 ## Run by hand (on mimir)
 
 ```sh
-python3 plex_courses.py plan  /mnt/tank/data/tutorials --out /tmp/plan    # dry run: mapping.tsv + review.tsv
-python3 plex_courses.py apply /mnt/tank/data/tutorials /mnt/tank/data/tutorials-plex --prune
+V=/mnt/library/courses/video
+python3 plex_courses.py plan  $V --out /tmp/plan    # dry run: mapping.tsv + review.tsv
+python3 plex_courses.py apply $V /mnt/library/_plex/courses-video --prune --genre Language --exclude English
+python3 plex_courses.py apply $V/English /mnt/library/_plex/courses-english --prune
 python3 plex_courses.py apply ... --only 'SOLIDWORKS'   # pilot a few courses (no --prune)
 ```
 
-Re-run `apply --prune` after adding, renaming or removing courses. It is
+Re-run both `apply --prune` commands after adding, renaming or removing courses. It is
 idempotent and only ever deletes inside the mirror.
 
 Then make posters and fanart for new courses. TrueNAS has no ffmpeg, so run this on a
@@ -82,8 +89,10 @@ machine that has it; it reads and writes the mirror over ssh/sftp:
 
 ```sh
 PLEX_TOKEN=$(cat ~/.config/secrets/plex.token) python3 plex_courses.py posters \
-  /mnt/tank/data/tutorials-plex --host mimir --plex http://192.168.1.21:32400   # --force remakes all
+  /mnt/library/_plex/courses-video --host mimir --plex http://192.168.1.21:32400   # --force remakes all
 ```
+
+Run it once per mirror (`courses-video`, `courses-english`).
 
 A plain Plex scan picks up art only for shows it creates. Shows that get new
 art later need a forced refresh, which `--plex` does for exactly those shows.
@@ -100,7 +109,13 @@ art later need a forced refresh, which `--plex` does for exactly those shows.
     their own subject folders as genre.
   The Plex app must mount the `library` dataset so both paths exist.
   `apply --exclude DIR` (repeatable) leaves a folder under SRC out; with
-  `--prune` its shows are removed from DEST on the next run.
+  `--prune` its shows are removed from DEST on the next run. The path may be
+  written `English`, `./English` or `English/`; one that leaves SRC (`..`) is
+  an error. If a show name passes to another course once a folder is excluded,
+  its old poster and fanart are dropped and made again by `posters`.
+- After the first run with these paths, remove the old Plex library folder
+  (the former `tutorials-plex` mirror) from the Courses library in Plex, then
+  empty the trash, so shows are not listed twice.
 
 ## Known limits
 

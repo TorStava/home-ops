@@ -18,6 +18,7 @@ import collections
 import concurrent.futures
 import functools
 import os
+import posixpath
 import re
 import shlex
 import subprocess
@@ -221,8 +222,37 @@ def walk(src):
 
 def exclude_paths(rel_files, excludes):
     """Drop files under any excluded folder (paths relative to SRC)."""
-    ex = [e.strip("/") for e in excludes or [] if e.strip("/")]
+    ex = []
+    for e in excludes or []:
+        n = posixpath.normpath(e.strip()).strip("/") if e.strip("/ ") else ""
+        if n in ("", "."):
+            continue
+        if n == ".." or n.startswith("../"):
+            raise ValueError(f"--exclude {e!r} must stay inside SRC")
+        ex.append(n)
     return [f for f in rel_files if not any(f == e or f.startswith(e + "/") for e in ex)]
+
+
+def drop_reassigned_art(dest, shows):
+    """Remove poster/fanart of a show directory whose lessons now come from another course.
+
+    Excluding a folder can hand a show name (e.g. "Drawing") to a different course
+    with the same title; the old art belongs to the previous owner. Ownership comes
+    from the previous manifest: a directory with old entries, none from the new source.
+    """
+    try:
+        with open(os.path.join(dest, MANIFEST)) as fh:
+            old = [l.rstrip("\n").split("\t") for l in fh if "\t" in l]
+    except FileNotFoundError:
+        return
+    for sh in shows:
+        mine = [r for t, r in old if t.startswith(sh["name"] + "/")]
+        if mine and not any(r.startswith(sh["src"] + "/") for r in mine):
+            d = os.path.join(dest, sh["name"])
+            if os.path.isdir(d):
+                for f in os.listdir(d):
+                    if f.lower().startswith(("poster.", "fanart.")):
+                        os.unlink(os.path.join(d, f))
 
 
 def course_cover(src, show):
@@ -287,8 +317,13 @@ def cmd_apply(a):
         sys.exit("SRC and DEST must be on the same filesystem/dataset for hardlinks")
     if a.only and a.prune:
         sys.exit("--prune cannot be combined with --only (it would remove every other course)")
-    files = exclude_paths(walk(src), a.exclude)
+    try:
+        files = exclude_paths(walk(src), a.exclude)
+    except ValueError as err:
+        sys.exit(str(err))
+    os.makedirs(dest, exist_ok=True)  # an empty plan (everything excluded) still needs its DEST
     shows = make_plan(files)
+    drop_reassigned_art(dest, shows)
     if a.genre:  # one category for the whole tree (language courses sit under per-language folders)
         for sh in shows:
             sh["subject"] = a.genre

@@ -43,8 +43,8 @@ spec:
               - >-
                 umask 002 &&
                 python3 /app/plex_courses.py apply /mnt/library/courses/video /mnt/library/_plex/courses-video --prune --genre Language --exclude English &&
-                python3 /app/plex_courses.py posters /mnt/library/_plex/courses-video --plex http://${PLEX_IP}:32400 &&
                 python3 /app/plex_courses.py apply /mnt/library/courses/video/English /mnt/library/_plex/courses-english --prune &&
+                python3 /app/plex_courses.py posters /mnt/library/_plex/courses-video --plex http://${PLEX_IP}:32400 &&
                 python3 /app/plex_courses.py posters /mnt/library/_plex/courses-english --plex http://${PLEX_IP}:32400
             env:
               # static ffmpeg + DejaVu fonts come from the image volume below
