@@ -68,7 +68,7 @@ spec:
               INFERENCE_JOB_TIMEOUT_SEC: "300"
               INFERENCE_FETCH_TIMEOUT_SEC: "600"
               INFERENCE_NUM_WORKERS: "2"
-              OLLAMA_KEEP_ALIVE: "-1"
+              OLLAMA_KEEP_ALIVE: "-1m"
               INFERENCE_LANG: english
               INFERENCE_ENABLE_AUTO_SUMMARIZATION: "false"
               CRAWLER_NUM_WORKERS: "3"
