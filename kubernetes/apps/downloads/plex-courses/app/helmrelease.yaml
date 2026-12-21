@@ -42,10 +42,10 @@ spec:
               # umask: keep files group-writable for manual runs as tor (NFS squashes us to apps)
               - >-
                 umask 002 &&
-                python3 /app/plex_courses.py apply /mnt/data/tutorials /mnt/data/tutorials-plex --prune &&
-                python3 /app/plex_courses.py posters /mnt/data/tutorials-plex --plex http://${PLEX_IP}:32400 &&
-                python3 /app/plex_courses.py apply /mnt/library/courses/video /mnt/library/_plex/courses-video --prune --genre Language &&
-                python3 /app/plex_courses.py posters /mnt/library/_plex/courses-video --plex http://${PLEX_IP}:32400
+                python3 /app/plex_courses.py apply /mnt/library/courses/video /mnt/library/_plex/courses-video --prune --genre Language --exclude English &&
+                python3 /app/plex_courses.py apply /mnt/library/courses/video/English /mnt/library/_plex/courses-english --prune &&
+                python3 /app/plex_courses.py posters /mnt/library/_plex/courses-video --plex http://${PLEX_IP}:32400 &&
+                python3 /app/plex_courses.py posters /mnt/library/_plex/courses-english --plex http://${PLEX_IP}:32400
             env:
               # static ffmpeg + DejaVu fonts come from the image volume below
               PATH: /opt/ffmpeg:/usr/local/bin:/usr/bin:/bin
@@ -82,16 +82,10 @@ spec:
           - path: /app/plex_courses.py
             subPath: plex_courses.py
             readOnly: true
-      data:
-        # hardlinks need tutorials/ and tutorials-plex/ on one mount (same ZFS dataset)
-        type: nfs
-        server: ${NAS_IP}
-        path: ${NAS_PATH}/data
-        globalMounts:
-          - path: /mnt/data
       library:
-        # language video courses (tank/library/courses/video, reorg 2026-10); their mirror sits in the
-        # same dataset at _plex/courses-video because hardlinks can't cross datasets
+        # video courses (library/courses/video, with the English ones under English/); their mirrors
+        # sit in the same dataset at _plex/courses-video and _plex/courses-english because hardlinks
+        # can't cross datasets
         type: nfs
         server: ${NAS_IP}
         path: ${NAS_PATH}/library
