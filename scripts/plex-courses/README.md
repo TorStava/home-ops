@@ -92,8 +92,15 @@ art later need a forced refresh, which `--plex` does for exactly those shows.
 
 - Type **TV Shows**, scanner **Plex TV Series**, agent **Plex NFO Series**,
   advanced setting **Use season titles** on
-- Folder: `/mnt/data/tutorials-plex`. The TrueNAS Plex app mounts
-  `/mnt/tank/data` as `/mnt/data`.
+- Folders, one per mirror, both added to the same Courses library (the
+  nightly CronJob builds them in the `library` dataset):
+  - `_plex/courses-video`: language courses, genre `Language`. The run passes
+    `--exclude English`, so the English courses never appear here.
+  - `_plex/courses-english`: the courses under `courses/video/English`, with
+    their own subject folders as genre.
+  The Plex app must mount the `library` dataset so both paths exist.
+  `apply --exclude DIR` (repeatable) leaves a folder under SRC out; with
+  `--prune` its shows are removed from DEST on the next run.
 
 ## Known limits
 

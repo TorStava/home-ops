@@ -7,7 +7,7 @@ never modified: `apply` only creates hardlinks (same ZFS dataset required)
 under DEST, plus a manifest and a tvshow.nfo per show.
 
   plan  SRC [--from-list FILE] [--out DIR]   dry run: mapping.tsv + review.tsv
-  apply SRC DEST [--prune | --only REGEX]    create/refresh the hardlink tree
+  apply SRC DEST [--prune | --only REGEX] [--exclude DIR]  create/refresh the hardlink tree
   posters DEST [--host HOST] [--force]       poster.jpg + fanart.jpg where missing
 
 Stdlib only; plan/apply run on TrueNAS SCALE's python3. `posters` needs
@@ -219,6 +219,12 @@ def walk(src):
     return out
 
 
+def exclude_paths(rel_files, excludes):
+    """Drop files under any excluded folder (paths relative to SRC)."""
+    ex = [e.strip("/") for e in excludes or [] if e.strip("/")]
+    return [f for f in rel_files if not any(f == e or f.startswith(e + "/") for e in ex)]
+
+
 def course_cover(src, show):
     """A cover image at the course root (or inside its "Get your files here" wrapper)."""
     if show["kind"] != "course":
@@ -281,7 +287,8 @@ def cmd_apply(a):
         sys.exit("SRC and DEST must be on the same filesystem/dataset for hardlinks")
     if a.only and a.prune:
         sys.exit("--prune cannot be combined with --only (it would remove every other course)")
-    shows = make_plan(walk(src))
+    files = exclude_paths(walk(src), a.exclude)
+    shows = make_plan(files)
     if a.genre:  # one category for the whole tree (language courses sit under per-language folders)
         for sh in shows:
             sh["subject"] = a.genre
@@ -535,6 +542,8 @@ def main():
     ap.add_argument("dest")
     ap.add_argument("--prune", action="store_true")
     ap.add_argument("--only", help="regex on the course's source folder (pilot runs)")
+    ap.add_argument("--exclude", action="append", metavar="DIR",
+                    help="folder under SRC to leave out (repeatable); with --prune its shows are removed from DEST")
     ap.add_argument("--genre", help="genre for every show (default: the top-level subject folder)")
     po = sp.add_parser("posters")
     po.add_argument("dest")
