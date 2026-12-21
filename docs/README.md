@@ -40,7 +40,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Headlamp](headlamp.md) covers Authentik sign-in and first-run Kubernetes API setup.
 - [Immich metrics](immich-metrics.md): what the Immich metrics endpoints expose and how they are scraped.
 - [Linkwarden AI tagging](linkwarden-ai.md): automatic tags, added without approval, from the in-cluster Ollama, model and switch-on steps.
-- [Karakeep AI tagging](karakeep-ai.md): tagging through in-cluster Ollama, schema fallback, import settings to lower, regenerating tags.
+- [Karakeep AI tagging](runbooks/karakeep-ai.md): tagging through in-cluster Ollama, schema fallback, import settings to lower, regenerating tags.
 - [Immich direct upload](immich-direct.md): a second address for large phone uploads that bypasses Cloudflare.
 - [Immich metrics targets](immich-metrics.md): the two metrics ports the ServiceMonitor scrapes.
 - [Logs: backup of Loki's volume](logs-backup.md): VolSync schedules and restic repositories for Loki.
