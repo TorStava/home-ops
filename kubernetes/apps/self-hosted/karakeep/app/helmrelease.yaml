@@ -56,9 +56,32 @@ spec:
               OAUTH_AUTO_REDIRECT: "true"
               DISABLE_NEW_RELEASE_CHECK: "true"
               COREPACK_INTEGRITY_KEYS: "0"
+              AUTH_TRUSTED_ORIGINS: https://karakeep.${SECRET_DOMAIN}
+              LOG_LEVEL: info
+              # AI tagging through the in-cluster Ollama; embeddings are not enabled yet
+              OLLAMA_BASE_URL: http://ollama.self-hosted.svc.cluster.local:11434
+              INFERENCE_TEXT_MODEL: gemma3:12b
+              INFERENCE_IMAGE_MODEL: gemma3:12b
+              # switch to "json" if tags come back empty
+              INFERENCE_OUTPUT_SCHEMA: structured
+              INFERENCE_CONTEXT_LENGTH: "8192"
+              INFERENCE_JOB_TIMEOUT_SEC: "300"
+              INFERENCE_FETCH_TIMEOUT_SEC: "600"
+              INFERENCE_NUM_WORKERS: "2"
+              OLLAMA_KEEP_ALIVE: "-1"
+              INFERENCE_LANG: english
+              INFERENCE_ENABLE_AUTO_SUMMARIZATION: "false"
+              CRAWLER_NUM_WORKERS: "3"
+              # lower after the Linkwarden import
+              CRAWLER_JOB_TIMEOUT_SEC: "120"
             envFrom:
               - secretRef:
                   name: *app
+            resources:
+              requests:
+                memory: 768Mi
+              limits:
+                memory: 2Gi
       chrome:
         annotations:
           reloader.stakater.com/auto: "true"
@@ -80,6 +103,11 @@ spec:
               capabilities:
                 drop:
                   - ALL
+            resources:
+              requests:
+                memory: 768Mi
+              limits:
+                memory: 2Gi
       meilisearch:
         annotations:
           reloader.stakater.com/auto: "true"
@@ -101,6 +129,11 @@ spec:
             envFrom:
               - secretRef:
                   name: *app
+            resources:
+              requests:
+                memory: 256Mi
+              limits:
+                memory: 1Gi
     persistence:
       data:
         existingClaim: *app

@@ -30,7 +30,7 @@ spec:
             env:
               OLLAMA_HOST: 0.0.0.0
               OLLAMA_ORIGINS: "*"
-              OLLAMA_LOG_LEVEL: debug
+              OLLAMA_LOG_LEVEL: info
               OLLAMA_MODELS: &pvc /models
               OLLAMA_LOAD_TIMEOUT: 10m
               OLLAMA_KEEP_ALIVE: -1
@@ -56,6 +56,7 @@ spec:
             resources:
               requests:
                 cpu: 10m
+                memory: 16Gi
     defaultPodOptions:
       securityContext:
         seccompProfile:
