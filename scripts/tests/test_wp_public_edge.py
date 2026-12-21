@@ -23,6 +23,7 @@ while i < len(a):
     elif x == "-D": hdr = a[i + 1]; i += 1
     elif x == "-w": wfmt = a[i + 1]; i += 1
     elif x == "--data": data = a[i + 1]; i += 1
+    elif x == "--data-binary" and a[i + 1] == "@-": data = sys.stdin.read(); i += 1
     elif x in ("-H", "--max-time"): i += 1
     elif x.startswith("https://"): url = x
     i += 1
@@ -99,6 +100,14 @@ def put_ok(n):
     return [[200, json.dumps({"success": True, "result": {"rules": [{}] * n}})]]
 
 
+def large_rules():
+    # Each phase alone exceeds Linux's per-argument limit (128 KiB).
+    rules = [{"ref": f"other-{i}", "action": "block", "expression": 'http.request.uri.path eq "/' + "x" * 3600 + '"'}
+             for i in range(36)]
+    assert len(json.dumps(rules).encode()) > 128 * 1024
+    return rules
+
+
 # --- apply ------------------------------------------------------------------
 
 def test_apply_aborts_on_read_error_without_put(tmp_path):
@@ -146,23 +155,40 @@ def test_apply_creates_when_entrypoint_missing(tmp_path):
 
 
 def test_apply_keeps_unrelated_rules_and_replaces_own(tmp_path):
+    skip = {"ref": "other-skip", "action": "skip", "expression": "true", "action_parameters": {"ruleset": "current"}}
+    current = json.loads(ruleset("other-one", "wp-public-block-xmlrpc"))
+    current["result"]["rules"].append(skip)
     routes = {
-        GET_C: [[200, ruleset("other-one", "wp-public-block-xmlrpc")]],
+        GET_C: [[200, json.dumps(current)]],
         GET_R: [[200, ruleset("other-two")]],
-        PUT_C: put_ok(2),
+        PUT_C: put_ok(3),
         PUT_R: put_ok(2),
     }
     r = run(tmp_path, ["apply"], routes, API)
     assert r.returncode == 0, r.stderr
     first, second = [json.loads(x) for x in (tmp_path / "puts").read_text().splitlines()]
-    assert [x["ref"] for x in first["rules"]] == ["other-one", "wp-public-block-xmlrpc"]
+    assert [x["ref"] for x in first["rules"]] == ["other-one", "wp-public-block-xmlrpc", "other-skip"]
     assert [x["ref"] for x in second["rules"]] == ["other-two", "wp-public-login-limit"]
     assert "version" not in first["rules"][0]
+    assert first["rules"][1]["description"] == "wp-public: block xmlrpc"
+    assert first["rules"][2] == skip
 
 
 def test_apply_fails_when_put_fails(tmp_path):
     routes = {GET_C: [[404, ""]], PUT_C: [[400, '{"success":false}']]}
     assert run(tmp_path, ["apply"], routes, API).returncode != 0
+
+
+def test_apply_large_rulesets(tmp_path):
+    rules = large_rules()
+    body = json.dumps({"success": True, "result": {"rules": rules}})
+    routes = {GET_C: [[200, body]], GET_R: [[200, body]], PUT_C: put_ok(37), PUT_R: put_ok(37)}
+    r = run(tmp_path, ["apply"], routes, API)
+    assert r.returncode == 0, r.stderr
+    first, second = [json.loads(line)["rules"] for line in (tmp_path / "puts").read_text().splitlines()]
+    assert first[:-1] == second[:-1] == rules
+    assert first[-1]["ref"] == "wp-public-block-xmlrpc"
+    assert second[-1]["ref"] == "wp-public-login-limit"
 
 
 # --- diff -------------------------------------------------------------------
@@ -171,7 +197,10 @@ def test_diff_lists_current_rules_and_previews_apply(tmp_path):
     token = "fake-api-token"
     current = [
         {"ref": "other-one", "action": "skip", "expression": "true", "id": "opaque", "description": token},
+        {"ref": "other-block", "action": "block", "expression": "true"},
         {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false", "version": "1"},
+        {"ref": "other-skip", "action": "skip", "expression": "true"},
+        {"ref": "other-last", "action": "block", "expression": "true"},
     ]
     rate = [{"ref": "other-two", "action": "block", "expression": "true", "ratelimit": {}}]
     routes = {
@@ -183,15 +212,39 @@ def test_diff_lists_current_rules_and_previews_apply(tmp_path):
     assert json.loads(r.stdout) == {
         "http_request_firewall_custom": {
             "rules": [{"ref": "other-one", "action": "skip", "expression": "true"},
-                      {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false"}],
-            "apply": {"ref": "wp-public-block-xmlrpc", "operation": "replace", "other_rules_kept": 1},
+                      {"ref": "other-block", "action": "block", "expression": "true"},
+                      {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false"},
+                      {"ref": "other-skip", "action": "skip", "expression": "true"},
+                      {"ref": "other-last", "action": "block", "expression": "true"}],
+            "apply": {"ref": "wp-public-block-xmlrpc", "operation": "replace", "other_rules_kept": 4,
+                      "current_position": 3, "resulting_position": 3,
+                      "warnings": ["Skip rule at position 1 may affect rule evaluation. Review its scope before applying.",
+                                   "Earlier rule at position 2 (block) may shadow the owned rule.",
+                                   "Skip rule at position 4 may affect rule evaluation. Review its scope before applying."]},
         },
         "http_ratelimit": {
             "rules": [{"ref": "other-two", "action": "block", "expression": "true"}],
-            "apply": {"ref": "wp-public-login-limit", "operation": "add", "other_rules_kept": 1},
+            "apply": {"ref": "wp-public-login-limit", "operation": "add", "other_rules_kept": 1,
+                      "current_position": None, "resulting_position": 2,
+                      "warnings": ["Earlier rule at position 1 (block) may shadow the owned rule."]},
         },
     }
     assert token not in r.stdout + r.stderr
+    assert not (tmp_path / "puts").exists()
+    assert json.loads((tmp_path / "cfg.json.state").read_text()) == {
+        GET_C + "@api.cloudflare.com": 1, GET_R + "@api.cloudflare.com": 1,
+    }
+
+
+def test_diff_large_rulesets(tmp_path):
+    rules = large_rules()
+    body = json.dumps({"success": True, "result": {"rules": rules}})
+    r = run(tmp_path, ["diff"], {GET_C: [[200, body]], GET_R: [[200, body]]}, API)
+    assert r.returncode == 0, r.stderr
+    for phase in json.loads(r.stdout).values():
+        assert phase["rules"] == rules
+        assert phase["apply"]["other_rules_kept"] == len(rules)
+        assert phase["apply"]["resulting_position"] == len(rules) + 1
     assert not (tmp_path / "puts").exists()
     assert json.loads((tmp_path / "cfg.json.state").read_text()) == {
         GET_C + "@api.cloudflare.com": 1, GET_R + "@api.cloudflare.com": 1,
@@ -204,11 +257,13 @@ def test_diff_handles_missing_and_empty_entrypoints(tmp_path):
     assert json.loads(r.stdout) == {
         "http_request_firewall_custom": {
             "rules": [],
-            "apply": {"ref": "wp-public-block-xmlrpc", "operation": "add", "other_rules_kept": 0},
+            "apply": {"ref": "wp-public-block-xmlrpc", "operation": "add", "other_rules_kept": 0,
+                      "current_position": None, "resulting_position": 1, "warnings": []},
         },
         "http_ratelimit": {
             "rules": [],
-            "apply": {"ref": "wp-public-login-limit", "operation": "add", "other_rules_kept": 0},
+            "apply": {"ref": "wp-public-login-limit", "operation": "add", "other_rules_kept": 0,
+                      "current_position": None, "resulting_position": 1, "warnings": []},
         },
     }
     assert not (tmp_path / "puts").exists()

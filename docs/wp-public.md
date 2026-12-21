@@ -85,10 +85,17 @@ probes the live sites:
 
     export WP_PUBLIC_HOSTS="wptest-a.<zone> wptest-b.<zone>"   # exactly these two names, same zone
     scripts/wp-public-edge plan                    # print the two rules
-    CLOUDFLARE_ZONE_ID=... CLOUDFLARE_API_TOKEN=... scripts/wp-public-edge diff  # dry run: read current rules and preview add/replace and kept counts
+    CLOUDFLARE_ZONE_ID=... CLOUDFLARE_API_TOKEN=... scripts/wp-public-edge diff  # dry run: inspect rules, positions and warnings
     CLOUDFLARE_ZONE_ID=... CLOUDFLARE_API_TOKEN=... scripts/wp-public-edge apply
     # publish the routes (tunnel entries, CNAMEs), wait until the sites answer
     scripts/wp-public-edge verify                  # blocks the caller's IP for 10 minutes
+
+`diff` reads only the two phase entrypoints. Its JSON preview reports the current rules in order, the add or
+replace operation, the number of other rules kept, and the one-based `current_position` and `resulting_position`
+of each owned rule. A missing owned rule has a `null` current position and is appended at the end of its phase.
+`apply` replaces existing owned rules in place, preserving the order of the other rules. Review the `warnings`
+array before applying. Every other skip rule and any earlier non-log rule are flagged based on action and position.
+Review their expression overlap, scope and effect on rule evaluation manually.
 
 The login limit counts per IP and Cloudflare data centre, not per hostname: both test hosts share one counter and
 one 10 minute mitigation. `verify` therefore runs in a fixed order. (1) Baselines on both hosts, before anything is
