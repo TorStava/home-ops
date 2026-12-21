@@ -119,13 +119,15 @@ spec:
 kind: HelmRelease
 spec:
   values:
-    image: example.com/worker@sha256:abcdef
+    containers:
+      - image: example.com/worker@sha256:abcdef
+      - image: example.com/sidecar@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ---
 kind: HelmRelease
 spec: null
 ''',
     })
-    assert '| sample | demo | helper, worker | — | no | no | — |' in inventory.inventory(tmp_path)
+    assert '| sample | demo | helper, sidecar, worker | — | no | no | — |' in inventory.inventory(tmp_path)
 
 
 def test_inventory_ignores_sops_files(tmp_path):

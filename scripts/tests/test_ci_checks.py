@@ -643,9 +643,13 @@ def test_secret_keys_disabled_and_enabled_generators_in_same_build(tmp_path):
     assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/app/config.txt" in result.stdout
 
 
-@pytest.mark.parametrize("third_local_value", [False, True], ids=["missing-key", "local-key"])
-def test_secret_keys_disabled_generator_and_two_enabled_consumers(tmp_path, third_local_value):
-    manifests = shared_generator_input(SHARED_GENERATOR, "KEY=${SECRET_NEW}\n", local_value=True)
+@pytest.mark.parametrize("second_local_value, third_local_value", [
+    (True, False),
+    (False, True),
+    (True, True),
+], ids=["second-only", "third-only", "both"])
+def test_secret_keys_disabled_generator_and_two_enabled_consumers(tmp_path, second_local_value, third_local_value):
+    manifests = shared_generator_input(SHARED_GENERATOR, "KEY=${SECRET_NEW}\n", local_value=second_local_value)
     manifests["third/kustomization.yaml"] = """configMapGenerator:
   - name: variables
     envs: [../shared/nested/config.yaml]
@@ -655,8 +659,9 @@ def test_secret_keys_disabled_generator_and_two_enabled_consumers(tmp_path, thir
         manifests["ks.yaml"] += "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n"
 
     result = secret_keys(tmp_path, manifests)
-    assert result.returncode == (0 if third_local_value else 1), result.stdout
-    if not third_local_value:
+    all_local = second_local_value and third_local_value
+    assert result.returncode == (0 if all_local else 1), result.stdout
+    if not all_local:
         assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout
 
 
