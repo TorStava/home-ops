@@ -479,6 +479,15 @@ def test_secret_keys_per_kustomization_substitute(tmp_path):
     assert result.returncode == 0, result.stdout
 
 
+@pytest.mark.parametrize("path", ["", "  path: null\n", "  path: ''\n"],
+                         ids=["absent", "null", "empty"])
+def test_secret_keys_kustomization_without_path_cannot_supply_a_key(tmp_path, path):
+    ks = f"kind: Kustomization\nspec:\n{path}  postBuild:\n    substitute:\n      SECRET_NEW: demo\n"
+    result = secret_keys(tmp_path, {"ks.yaml": ks, "app/config.yaml": SHARED_CONFIG})
+    assert result.returncode == 1, result.stdout
+    assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/app/config.yaml" in result.stdout
+
+
 def test_secret_keys_substitute_is_scoped_to_its_kustomization(tmp_path):
     ks = """kind: Kustomization
 spec:
@@ -612,6 +621,42 @@ def test_secret_keys_shared_disabled_generator_input(tmp_path, enabled_use, extr
         assert result.returncode == 0, result.stdout
     else:
         assert result.returncode == 1, result.stdout
+        assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout
+
+
+def test_secret_keys_disabled_and_enabled_generators_in_same_build(tmp_path):
+    manifests = {
+        "ks.yaml": "kind: Kustomization\nspec:\n  path: ./kubernetes/app\n",
+        "app/kustomization.yaml": """configMapGenerator:
+  - name: literal
+    files: [config.txt]
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+  - name: substituted
+    files: [config.txt]
+""",
+        "app/config.txt": "${SECRET_NEW}\n",
+    }
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 1, result.stdout
+    assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/app/config.txt" in result.stdout
+
+
+@pytest.mark.parametrize("third_local_value", [False, True], ids=["missing-key", "local-key"])
+def test_secret_keys_disabled_generator_and_two_enabled_consumers(tmp_path, third_local_value):
+    manifests = shared_generator_input(SHARED_GENERATOR, "KEY=${SECRET_NEW}\n", local_value=True)
+    manifests["third/kustomization.yaml"] = """configMapGenerator:
+  - name: variables
+    envs: [../shared/nested/config.yaml]
+"""
+    manifests["ks.yaml"] += "---\nkind: Kustomization\nspec:\n  path: ./kubernetes/third\n"
+    if third_local_value:
+        manifests["ks.yaml"] += "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n"
+
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == (0 if third_local_value else 1), result.stdout
+    if not third_local_value:
         assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout
 
 

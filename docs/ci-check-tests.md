@@ -8,8 +8,12 @@ python3 -m pytest -q scripts/tests
 
 The workflow also runs `node --test scripts/tests/runner-cache.mjs` with synthetic registry responses. This checks prefix routing and refusal of private requests, including after a visibility change. See the [live probe](runbooks/runner-cache.md) before enabling clients.
 
-The tests invoke the Authentik blueprint and external route validators and the tools site renderer against
-temporary manifests. They need no cluster or credentials. The CI Check Script
+The tests invoke the Authentik blueprint, external route and cluster-secret key validators, the app inventory
+generator and the tools site renderer against temporary manifests. Inventory tests cover apps without a
+HelmRelease, Kustomizations without a path, identical app names across namespaces and stale Markdown output.
+Cluster-secret key tests cover shared generator inputs, including enabled and disabled generators in the
+same build, and require every substituting consumer to supply a key locally or in the cluster-wide list.
+They need no cluster or credentials. The CI Check Script
 Tests workflow runs them for pull requests that change files under `scripts/`
 or change the runner manifests or workflow itself. The runner test uses `kubectl kustomize`
 to compare generated chart and image versions with the controller and existing runner.
