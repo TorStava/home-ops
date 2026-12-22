@@ -87,8 +87,6 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | bentopdf | self-hosted | bentopdf-simple | internal | no | yes | — |
 | bookorbit | self-hosted | bookorbit, postgres-init | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
 | browserless | self-hosted | chromium | — | yes | no | volsync-system/volsync |
-| calibre | self-hosted | calibre | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
-| calibre-web-automated | self-hosted | calibre-web-automated | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | changedetection | self-hosted | — | internal | yes | yes | self-hosted/browserless, self-hosted/ntfy, volsync-system/volsync |
 | collabora | self-hosted | code | external | no | yes | — |
 | docmost | self-hosted | docmost, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
@@ -109,8 +107,6 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | jellyfin | self-hosted | jellyfin | internal | yes | yes | volsync-system/volsync |
 | joplin | self-hosted | postgres-init, server | internal | no | yes | database/postgres-cluster |
 | karakeep | self-hosted | karakeep, karakeep-chrome, meilisearch | internal | yes | yes | volsync-system/volsync |
-| kavita | self-hosted | kavita | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
-| komga | self-hosted | komga | internal | yes | yes | external-secrets/bitwarden, observability/keda, openebs-system/openebs, volsync-system/volsync |
 | linkwarden | self-hosted | linkwarden, postgres-init | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
 | localai | self-hosted | localai | internal | yes | yes | volsync-system/volsync |
 | mermaid | self-hosted | mermaid-live-editor | internal | no | yes | — |

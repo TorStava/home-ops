@@ -20,7 +20,6 @@ PushSecret lets-encrypt-tls /spec/selector/secret/name  # `${SECRET_DOMAIN/./-}-
 # that needs a live check per app. Tracked in docs/kubeconform.md.
 Deployment tdarr /spec/template/spec/containers/0/securityContext props=fsGroup,fsGroupChangePolicy  # container-level fsGroup is ignored
 Deployment tdarr-node /spec/template/spec/containers/0/securityContext props=fsGroup  # container-level fsGroup is ignored
-Deployment calibre /spec/template/spec/containers/0/securityContext props=fsGroup,fsGroupChangePolicy  # container-level fsGroup is ignored
 Deployment bambu-studio /spec/template/spec/containers/0/securityContext props=fsGroup,fsGroupChangePolicy  # container-level fsGroup is ignored
 Deployment bambu-studio /spec/template/spec/containers/1/securityContext props=fsGroup,fsGroupChangePolicy  # container-level fsGroup is ignored
 Deployment pgadmin /spec/template/spec/initContainers/0/securityContext props=fsGroup  # init-container-level fsGroup is ignored

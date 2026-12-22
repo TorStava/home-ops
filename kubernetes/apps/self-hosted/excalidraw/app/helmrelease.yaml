@@ -19,7 +19,9 @@ spec:
       retries: 3
   values:
     controllers:
-      komga:
+      excalidraw:
+        # Create a new Deployment because the controller selector is immutable.
+        forceRename: excalidraw-app
         containers:
           app:
             image:

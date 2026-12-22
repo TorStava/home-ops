@@ -30,7 +30,7 @@ group are refused everywhere.
 | Group | Who | Applications |
 |---|---|---|
 | Guests | Occasional or limited users | Immich |
-| Household | Household adults | Paperless, Tandoor, Vikunja, Karakeep, Linkwarden, FreshRSS, Komga, Penpot, Outline, Actual Budget |
+| Household | Household adults | Paperless, Tandoor, Vikunja, Karakeep, Linkwarden, FreshRSS, Penpot, Outline, Actual Budget |
 | Operators | Whoever runs the cluster | pgAdmin, Node-RED, Forgejo, gods-eye, Grafana, Fleet Status |
 
 Apps that map groups to in-app roles (Forgejo, Grafana) check only for `Operators`. The `groups`
