@@ -10,11 +10,12 @@ LoadBalancer address and stream port.
 
 ## Decision
 
-Route the UI through a namespace-local HTTP reverse proxy on the pod
-network. Cilium's gateway identity can reach the proxy's HTTP listener,
-and the proxy opens a normal connection to the existing Service on TCP
-8095. Forward WebSocket upgrades on the same path. Keep the Music Assistant
-Deployment and LoadBalancer Service in their existing HelmRelease.
+Route the UI through the `music-assistant-proxy` Service on TCP 8080.
+The reverse proxy runs on the pod network. Cilium's gateway identity can
+reach the proxy's HTTP listener, and the proxy opens a normal connection
+to the existing `music-assistant` Service on TCP 8095. Forward WebSocket
+upgrades on the same path. Keep the Music Assistant Deployment and
+LoadBalancer Service in their existing HelmRelease.
 
 Use one nginx worker to fit the proxy's memory budget. Disable request
 access logs and limit error logging to critical errors to avoid recording
