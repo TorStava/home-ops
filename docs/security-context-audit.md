@@ -2,7 +2,7 @@
 
 The original audit (#1372) covered 107 HelmReleases under `kubernetes/apps/`, including 84 app-template
 releases and 23 upstream charts. The downloads update (#1609) refreshed those rows for downloads and
-added Unpackerr. The tables now cover **108 releases** (85 app-template and 23 upstream).
+added Unpackerr. With the retired ebook readers removed, the tables cover **104 releases** (81 app-template and 23 upstream).
 
 At the time of #1609, the full inventory counted **123 releases** (96 with app-template values and 27
 upstream). The script reads the manifests. Charts and images may supply additional defaults at runtime.
@@ -122,14 +122,14 @@ verify the listed behavior with the deployed image and representative mounts bef
 | Actual, AFFiNE | Skipped | Verify data ownership on startup and AFFiNE migration access to both volume subpaths before dropping capabilities. |
 | Audiobookshelf | Skipped | The listener uses port 80. Test an unprivileged port with the probes, Service and existing library mounts together. |
 | Bambu Studio | Skipped | Verify storage sidecar access to shared desktop files. Its container-level group settings cannot establish volume ownership. |
-| Calibre, Calibre-Web Automated, Grocy | Skipped | Exercise the s6 bootstrap, ownership changes and user switching under the runtime profile. Include the desktop session for Calibre. |
+| Grocy | Skipped | Exercise the s6 bootstrap, ownership changes and user switching under the runtime profile. |
 | Excalidraw | Skipped | Verify the image entrypoint and worker startup on port 80 with privilege escalation disabled. |
 | Firefly III | Skipped | Verify crontab installation and job execution with privilege escalation disabled. |
 | Forgejo | Skipped | The chart applies container settings to directory and configuration init steps too. Verify setup on an existing data volume before a Recreate rollout. |
 | FreshRSS | Skipped | Verify Apache startup, feed extraction and the mkfd entrypoint across the three controllers. |
 | Homepage | Skipped | Verify startup writes with the mounted configuration files before dropping ownership capabilities. |
 | Immich, Immich Pet Tagger | Skipped | Verify library access and model cache writes for the server, machine learning and tagging processes. |
-| Jellyfin, Kavita, Komga | Skipped | Verify existing config volume and network library permissions, including Jellyfin device access. |
+| Jellyfin | Skipped | Verify existing config volume and network library permissions, including device access. |
 | Linkwarden | Skipped | Verify browser launch and archive writes without capabilities. |
 | LocalAI | Skipped | Exercise backend initialization and model loading under the runtime profile. |
 | Paperless | Skipped | Verify OCR package installation and document conversion with the proposed restrictions. |
@@ -214,9 +214,9 @@ Revert the PR, or only the affected release's `securityContext` lines, and let F
 immediate stop while the revert is reviewed, run `flux suspend hr -n downloads <release>`, then
 `helm rollback <release> -n downloads`, and resume once the revert has merged.
 
-The tables below preserve the original audit snapshot from #1372; #1609 refreshed the downloads rows.
+The tables below use the audit snapshot from #1372 and the downloads refresh from #1609, with retired ebook readers omitted.
 
-## Audited app-template apps (85)
+## Audited app-template apps (81)
 
 Notes come from the values (volumes, sidecars, images); `unverified` rows were not run read-only or as another
 user.
@@ -275,8 +275,6 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/bentopdf` | uid 0 | no | no | rw | root: runs as uid 0 |
 | `self-hosted/bookorbit` | nonroot 568 | no | ALL | ro | media: NFS library |
 | `self-hosted/browserless` | nonroot | yes | ALL | rw | -: seccomp only left; Chrome sandbox needs testing |
-| `self-hosted/calibre` | unset | no | no | rw | root: linuxserver-style image; NFS |
-| `self-hosted/calibre-web-automated` | unset | no | no | rw | root: linuxserver-style image; NFS |
 | `self-hosted/collabora` | unset | no | no | rw | root: loolwsd needs capabilities (chroot jails) |
 | `self-hosted/docmost` | nonroot 1000 | no | ALL | rw | db: Postgres and Redis |
 | `self-hosted/drawio` | unset | no | no | rw | unverified: Tomcat image, user not documented as non-root |
@@ -293,8 +291,6 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/jellyfin` | unset | no | no | rw | media: NFS, GPU |
 | `self-hosted/joplin` | nonroot 1001 | no | ALL | rw | db: Postgres |
 | `self-hosted/karakeep` | nonroot 1000 | no | ALL | rw | db: Meilisearch and browser sidecars |
-| `self-hosted/kavita` | unset | no | no | rw | media: NFS library |
-| `self-hosted/komga` | unset | no | no | rw | media: NFS library |
 | `self-hosted/linkwarden` | unset | no | no | rw | db: Postgres; init container |
 | `self-hosted/localai` | unset | no | no | rw | state: model volume; needs a tested uid |
 | `self-hosted/mermaid` | unset | no | no | rw | unverified: image user not documented here |

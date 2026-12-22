@@ -21,7 +21,6 @@ configMapGenerator:
       - app-headlamp.yaml=./resources/blueprints/apps/headlamp.yaml
       - app-immich.yaml=./resources/blueprints/apps/immich.yaml
       - app-karakeep.yaml=./resources/blueprints/apps/karakeep.yaml
-      - app-komga.yaml=./resources/blueprints/apps/komga.yaml
       - app-linkwarden.yaml=./resources/blueprints/apps/linkwarden.yaml
       - app-node-red.yaml=./resources/blueprints/apps/node-red.yaml
       - app-outline.yaml=./resources/blueprints/apps/outline.yaml
@@ -30,6 +29,7 @@ configMapGenerator:
       - app-pgadmin.yaml=./resources/blueprints/apps/pgadmin.yaml
       - app-tandoor.yaml=./resources/blueprints/apps/tandoor.yaml
       - app-vikunja.yaml=./resources/blueprints/apps/vikunja.yaml
+      - cleanup-komga.yaml=./resources/blueprints/cleanup-komga.yaml
       - login-security.yaml=./resources/blueprints/login-security.yaml
       - outposts.yaml=./resources/blueprints/outposts.yaml
       - social-login.yaml=./resources/blueprints/social-login.yaml

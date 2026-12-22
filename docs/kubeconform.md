@@ -70,7 +70,7 @@ Two groups are render artifacts, not defects:
 The check found real manifest mistakes that the cluster has lived with. Fixing them changes runtime
 behaviour, so each needs a live check and its own change:
 
-- `fsGroup` / `fsGroupChangePolicy` in a *container* `securityContext` (tdarr, tdarr-node, calibre,
+- `fsGroup` / `fsGroupChangePolicy` in a *container* `securityContext` (tdarr, tdarr-node,
   bambu-studio, pgadmin's init container, pihole). Kubernetes ignores them there. Moving them to the
   pod makes the kubelet chown the volumes.
 - `readOnlyRootFileSystem` (capital S) in dnscrypt-proxy and pihole is a typo for

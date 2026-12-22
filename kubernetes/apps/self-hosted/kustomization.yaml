@@ -15,8 +15,6 @@ resources:
   - ./bentopdf/ks.yaml
   - ./bookorbit/ks.yaml
   - ./browserless/ks.yaml
-  - ./calibre/ks.yaml
-  - ./calibre-web-automated/ks.yaml
   - ./changedetection/ks.yaml
   - ./collabora/ks.yaml
   - ./docmost/ks.yaml
@@ -37,8 +35,6 @@ resources:
   - ./jellyfin/ks.yaml
   - ./joplin/ks.yaml
   - ./karakeep/ks.yaml
-  - ./kavita/ks.yaml
-  - ./komga/ks.yaml
   - ./linkwarden/ks.yaml
   - ./localai/ks.yaml
   - ./mermaid/ks.yaml
