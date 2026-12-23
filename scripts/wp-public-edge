@@ -87,7 +87,7 @@ diff_rule() { # phase ref
     (map(.ref == $ref) | index(true)) as $index |
     ($index // length) as $result_index |
     {
-      rules: map({ref, action, expression}),
+      rules: map(with_entries(select(.key | IN("ref", "action", "enabled", "expression", "action_parameters")))),
       apply: {
         ref: $ref,
         operation: (if $index == null then "add" else "replace" end),

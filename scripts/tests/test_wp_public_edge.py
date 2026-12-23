@@ -196,7 +196,8 @@ def test_apply_large_rulesets(tmp_path):
 def test_diff_lists_current_rules_and_previews_apply(tmp_path):
     token = "fake-api-token"
     current = [
-        {"ref": "other-one", "action": "skip", "expression": "true", "id": "opaque", "description": token},
+        {"ref": "other-one", "action": "skip", "expression": "true", "id": "opaque", "description": token,
+         "enabled": False, "action_parameters": {"ruleset": "current"}},
         {"ref": "other-block", "action": "block", "expression": "true"},
         {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false", "version": "1"},
         {"ref": "other-skip", "action": "skip", "expression": "true"},
@@ -211,7 +212,8 @@ def test_diff_lists_current_rules_and_previews_apply(tmp_path):
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == {
         "http_request_firewall_custom": {
-            "rules": [{"ref": "other-one", "action": "skip", "expression": "true"},
+            "rules": [{"ref": "other-one", "action": "skip", "expression": "true", "enabled": False,
+                       "action_parameters": {"ruleset": "current"}},
                       {"ref": "other-block", "action": "block", "expression": "true"},
                       {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false"},
                       {"ref": "other-skip", "action": "skip", "expression": "true"},
