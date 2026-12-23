@@ -204,6 +204,8 @@ def test_diff_lists_current_rules_and_previews_apply(tmp_path):
         {"ref": "other-last", "action": "block", "expression": "true"},
         {"ref": "other-off", "action": "skip", "expression": "true", "enabled": False},
         {"ref": "other-xskip", "action": "skip", "expression": "true", "action_parameters": {"phases": ["http_ratelimit"]}},
+        {"ref": "other-xoff", "action": "skip", "expression": "true", "enabled": False,
+         "action_parameters": {"phases": ["http_ratelimit"]}},
     ]
     old_limit = {"ref": "wp-public-login-limit", "action": "block", "expression": "true", "enabled": True,
                  "ratelimit": {"characteristics": ["ip.src"], "period": 60, "requests_per_period": 9999, "mitigation_timeout": 600}}
@@ -223,7 +225,7 @@ def test_diff_lists_current_rules_and_previews_apply(tmp_path):
                                   "action_parameters": {"ruleset": "current"}}
     assert custom["rules"][2] == {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false"}
     assert custom["apply"] == {
-        "ref": "wp-public-block-xmlrpc", "operation": "replace", "matches_plan": False, "other_rules_kept": 6,
+        "ref": "wp-public-block-xmlrpc", "operation": "replace", "matches_plan": False, "other_rules_kept": 7,
         "current_position": 3, "resulting_position": 3,
         # disabled rules (positions 1 and 6) get no warning
         "warnings": ["Earlier rule at position 2 (block) may shadow the owned rule.",
@@ -243,6 +245,20 @@ def test_diff_lists_current_rules_and_previews_apply(tmp_path):
     assert json.loads((tmp_path / "cfg.json.state").read_text()) == {
         GET_C + "@api.cloudflare.com": 1, GET_R + "@api.cloudflare.com": 1,
     }
+
+
+def test_diff_reports_matches_plan_when_owned_rules_equal_the_plan(tmp_path):
+    plan = json.loads(run(tmp_path, ["plan"], {}, {"WP_PUBLIC_HOSTS": HOSTS}).stdout)
+    extra = {"id": "opaque", "version": "3", "last_updated": "2026-12-01T00:00:00Z"}
+    routes = {
+        GET_C: [[200, json.dumps({"success": True, "result": {"rules": [{**plan["http_request_firewall_custom"], **extra}]}})]],
+        GET_R: [[200, json.dumps({"success": True, "result": {"rules": [{**plan["http_ratelimit"], **extra}]}})]],
+    }
+    r = run(tmp_path, ["diff"], routes, API)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["http_request_firewall_custom"]["apply"]["matches_plan"] is True
+    assert out["http_ratelimit"]["apply"]["matches_plan"] is True
 
 
 def test_diff_large_rulesets(tmp_path):
