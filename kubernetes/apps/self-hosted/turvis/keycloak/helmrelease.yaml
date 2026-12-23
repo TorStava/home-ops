@@ -84,6 +84,13 @@ spec:
                     key: client-secret
               # turvis-platform (turvis #235): the scheduler's service account (manage-realm) for the companies'
               # organizations. The entrypoint makes the client on the existing realm when it does not work yet.
+              # The turvis-sso client's secret (externalsecret.yaml): the entrypoint provisions the client
+              # only when it is set, and fails the start if the client cannot be checked.
+              TURVIS_SSO_CLIENT_SECRET:
+                valueFrom:
+                  secretKeyRef:
+                    name: turvis-sso-client
+                    key: client-secret
               TURVIS_PLATFORM_CLIENT_SECRET:
                 valueFrom:
                   secretKeyRef:
@@ -134,10 +141,11 @@ spec:
               readiness:
                 enabled: true
                 custom: true
+                # Exec probe from the image: /health/ready alone can pass while the entrypoint still
+                # provisions clients (turvis ADR 0004). It also needs the entrypoint's ready marker.
                 spec:
-                  httpGet:
-                    path: /health/ready
-                    port: *management
+                  exec:
+                    command: ["/opt/keycloak/bin/keycloak-ready.sh"]
                   periodSeconds: 10
                   timeoutSeconds: 5
                   failureThreshold: 3
