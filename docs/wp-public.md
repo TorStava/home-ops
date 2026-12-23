@@ -92,9 +92,9 @@ probes the live sites:
 
 `diff` reads only the two phase entrypoints. Its JSON preview reports the current rules in order, the add or
 replace operation, the number of other rules kept, and the one-based `current_position` and `resulting_position`
-of each owned rule. A missing owned rule has a `null` current position and is appended at the end of its phase.
+of each owned rule, and `matches_plan` (true only when the current owned rule already equals the planned one). A missing owned rule has a `null` current position and is appended at the end of its phase.
 `apply` replaces existing owned rules in place, preserving the order of the other rules. Review the `warnings`
-array before applying. Every other skip rule and any earlier non-log rule are flagged based on action and position.
+array before applying. Every other enabled skip rule and any earlier enabled non-log rule are flagged based on action and position; a skip rule in the custom phase whose phases include the rate-limit phase is flagged under the rate-limit phase. Disabled rules are not flagged.
 Review their expression overlap, scope and effect on rule evaluation manually.
 
 The login limit counts per IP and Cloudflare data centre, not per hostname: both test hosts share one counter and

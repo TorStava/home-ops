@@ -202,38 +202,42 @@ def test_diff_lists_current_rules_and_previews_apply(tmp_path):
         {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false", "version": "1"},
         {"ref": "other-skip", "action": "skip", "expression": "true"},
         {"ref": "other-last", "action": "block", "expression": "true"},
+        {"ref": "other-off", "action": "skip", "expression": "true", "enabled": False},
+        {"ref": "other-xskip", "action": "skip", "expression": "true", "action_parameters": {"phases": ["http_ratelimit"]}},
     ]
+    old_limit = {"ref": "wp-public-login-limit", "action": "block", "expression": "true", "enabled": True,
+                 "ratelimit": {"characteristics": ["ip.src"], "period": 60, "requests_per_period": 9999, "mitigation_timeout": 600}}
     rate = [{"ref": "other-log", "action": "log", "expression": "true"},
-            {"ref": "other-two", "action": "block", "expression": "true", "ratelimit": {}}]
+            {"ref": "other-two", "action": "block", "expression": "true", "ratelimit": {}}, old_limit]
     routes = {
         GET_C: [[200, json.dumps({"success": True, "result": {"rules": current}})]],
         GET_R: [[200, json.dumps({"success": True, "result": {"rules": rate}})]],
     }
     r = run(tmp_path, ["diff"], routes, {**API, "CLOUDFLARE_API_TOKEN": token})
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout) == {
-        "http_request_firewall_custom": {
-            "rules": [{"ref": "other-one", "action": "skip", "expression": "true", "enabled": False,
-                       "action_parameters": {"ruleset": "current"}},
-                      {"ref": "other-block", "action": "block", "expression": "true"},
-                      {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false"},
-                      {"ref": "other-skip", "action": "skip", "expression": "true"},
-                      {"ref": "other-last", "action": "block", "expression": "true"}],
-            "apply": {"ref": "wp-public-block-xmlrpc", "operation": "replace", "other_rules_kept": 4,
-                      "current_position": 3, "resulting_position": 3,
-                      "warnings": ["Skip rule at position 1 may affect rule evaluation. Review its scope before applying.",
-                                   "Earlier rule at position 2 (block) may shadow the owned rule.",
-                                   "Skip rule at position 4 may affect rule evaluation. Review its scope before applying."]},
-        },
-        "http_ratelimit": {
-            "rules": [{"ref": "other-log", "action": "log", "expression": "true"},
-                      {"ref": "other-two", "action": "block", "expression": "true"}],
-            "apply": {"ref": "wp-public-login-limit", "operation": "add", "other_rules_kept": 2,
-                      "current_position": None, "resulting_position": 3,
-                      # the log rule at position 1 gets no warning
-                      "warnings": ["Earlier rule at position 2 (block) may shadow the owned rule."]},
-        },
-    }
+    out = json.loads(r.stdout)
+    custom, rate_out = out["http_request_firewall_custom"], out["http_ratelimit"]
+    assert [x["ref"] for x in custom["rules"]] == [x["ref"] for x in current]
+    # preview keeps enabled and action_parameters, drops ids, descriptions and versions
+    assert custom["rules"][0] == {"ref": "other-one", "action": "skip", "expression": "true", "enabled": False,
+                                  "action_parameters": {"ruleset": "current"}}
+    assert custom["rules"][2] == {"ref": "wp-public-block-xmlrpc", "action": "block", "expression": "false"}
+    assert custom["apply"] == {
+        "ref": "wp-public-block-xmlrpc", "operation": "replace", "matches_plan": False, "other_rules_kept": 6,
+        "current_position": 3, "resulting_position": 3,
+        # disabled rules (positions 1 and 6) get no warning
+        "warnings": ["Earlier rule at position 2 (block) may shadow the owned rule.",
+                     "Skip rule at position 4 may affect rule evaluation. Review its scope before applying.",
+                     "Skip rule at position 7 may affect rule evaluation. Review its scope before applying."]}
+    # the preview keeps the ratelimit block of the current owned rule
+    assert rate_out["rules"][2]["ratelimit"]["requests_per_period"] == 9999
+    assert rate_out["apply"] == {
+        "ref": "wp-public-login-limit", "operation": "replace", "matches_plan": False, "other_rules_kept": 2,
+        "current_position": 3, "resulting_position": 3,
+        # the log rule at position 1 gets no warning; the custom-phase skip for http_ratelimit does
+        "warnings": ["Earlier rule at position 2 (block) may shadow the owned rule.",
+                     "Skip rule at position 7 in the http_request_firewall_custom phase skips this phase. "
+                     "Review its scope before applying."]}
     assert token not in r.stdout + r.stderr
     assert not (tmp_path / "puts").exists()
     assert json.loads((tmp_path / "cfg.json.state").read_text()) == {
@@ -262,12 +266,12 @@ def test_diff_handles_missing_and_empty_entrypoints(tmp_path):
     assert json.loads(r.stdout) == {
         "http_request_firewall_custom": {
             "rules": [],
-            "apply": {"ref": "wp-public-block-xmlrpc", "operation": "add", "other_rules_kept": 0,
+            "apply": {"ref": "wp-public-block-xmlrpc", "operation": "add", "matches_plan": False, "other_rules_kept": 0,
                       "current_position": None, "resulting_position": 1, "warnings": []},
         },
         "http_ratelimit": {
             "rules": [],
-            "apply": {"ref": "wp-public-login-limit", "operation": "add", "other_rules_kept": 0,
+            "apply": {"ref": "wp-public-login-limit", "operation": "add", "matches_plan": False, "other_rules_kept": 0,
                       "current_position": None, "resulting_position": 1, "warnings": []},
         },
     }

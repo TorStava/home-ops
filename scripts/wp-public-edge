@@ -80,30 +80,39 @@ get_rules() { # phase
   esac
 }
 
-diff_rule() { # phase ref
-  local phase="$1" ref="$2" rules
-  rules="$(get_rules "$phase")" || return 1
-  jq --arg ref "$ref" '
+diff_rule() { # phase planned-rule-json phase-rules-json [cross-phase-name cross-phase-rules-json]
+  local phase="$1" plan="$2" rules="$3" cross_phase="${4:-}" cross_rules="${5:-[]}"
+  jq --arg phase "$phase" --argjson plan "$plan" --arg cross_phase "$cross_phase" -s '
+    .[1] as $cross | .[0] | . as $rules |
+    ($plan.ref) as $ref |
     (map(.ref == $ref) | index(true)) as $index |
     ($index // length) as $result_index |
     {
-      rules: map(with_entries(select(.key | IN("ref", "action", "enabled", "expression", "action_parameters")))),
+      rules: map(with_entries(select(.key | IN("ref", "action", "enabled", "expression", "action_parameters", "ratelimit")))),
       apply: {
         ref: $ref,
         operation: (if $index == null then "add" else "replace" end),
+        matches_plan: (if $index == null then false
+          else ($plan | keys) as $k | ($rules[$index] | with_entries(select(.key | IN($k[])))) == $plan end),
         other_rules_kept: (map(select(.ref != $ref)) | length),
         current_position: (if $index == null then null else $index + 1 end),
         resulting_position: ($result_index + 1),
-        warnings: [
-          to_entries[] | select(.value.ref != $ref) |
-          if .value.action == "skip" then
-            "Skip rule at position \(.key + 1) may affect rule evaluation. Review its scope before applying."
-          elif .key < $result_index and .value.action != "log" then
-            "Earlier rule at position \(.key + 1) (\(.value.action)) may shadow the owned rule."
-          else empty end
-        ]
+        warnings: (
+          [
+            to_entries[] | select(.value.ref != $ref and .value.enabled != false) |
+            if .value.action == "skip" then
+              "Skip rule at position \(.key + 1) may affect rule evaluation. Review its scope before applying."
+            elif .key < $result_index and .value.action != "log" then
+              "Earlier rule at position \(.key + 1) (\(.value.action)) may shadow the owned rule."
+            else empty end
+          ] + [
+            $cross | to_entries[] |
+            select(.value.action == "skip" and .value.enabled != false and ((.value.action_parameters.phases // []) | index($phase) != null)) |
+            "Skip rule at position \(.key + 1) in the \($cross_phase) phase skips this phase. Review its scope before applying."
+          ]
+        )
       }
-    }' <<<"$rules"
+    }' <(printf '%s\n%s\n' "$rules" "$cross_rules")
 }
 
 # Merge one rule into a phase's zone entrypoint ruleset: replace in place by ref, or append if missing.
@@ -198,8 +207,10 @@ case "${1:-}" in
   plan) validate_hosts; jq -n --argjson b "$(block_rule)" --argjson l "$(limit_rule)" '{http_request_firewall_custom: $b, http_ratelimit: $l}' ;;
   diff)
     validate_hosts
-    custom="$(diff_rule http_request_firewall_custom "$BLOCK_REF")"
-    rate="$(diff_rule http_ratelimit "$LIMIT_REF")"
+    crules="$(get_rules http_request_firewall_custom)" || exit 1
+    rrules="$(get_rules http_ratelimit)" || exit 1
+    custom="$(diff_rule http_request_firewall_custom "$(block_rule)" "$crules")"
+    rate="$(diff_rule http_ratelimit "$(limit_rule)" "$rrules" http_request_firewall_custom "$crules")"
     printf '%s\n' "$custom" "$rate" | jq -s '{http_request_firewall_custom: .[0], http_ratelimit: .[1]}' ;;
   apply)
     validate_hosts
