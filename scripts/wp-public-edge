@@ -2,13 +2,14 @@
 # Cloudflare edge rules for the public WordPress test sites (docs/wp-public.md, issue #1356).
 #
 #   wp-public-edge plan     show the rules that apply would send (no API call that changes anything)
-#   wp-public-edge apply    add or update exactly two rules, one per phase, leaving other rules alone
+#   wp-public-edge diff     read both phase entrypoints and preview add/replace, positions and warnings (no writes)
+#   wp-public-edge apply    append or replace in place exactly two rules, one per phase, leaving other rules alone
 #   wp-public-edge verify   probe the live hosts (routes must exist): baselines on both hosts, then /xmlrpc.php blocked, login limit trips once, admin-ajax.php not limited
 #
 # Environment (nothing is stored in the repo):
 #   WP_PUBLIC_HOSTS         exactly two names, space-separated: wptest-a.<zone> wptest-b.<zone> (all commands)
-#   CLOUDFLARE_ZONE_ID      zone id of the test zone      (apply only)
-#   CLOUDFLARE_API_TOKEN    token with Zone WAF edit      (apply only; the DNS token cannot do this)
+#   CLOUDFLARE_ZONE_ID      zone id of the test zone      (diff and apply)
+#   CLOUDFLARE_API_TOKEN    token with Zone WAF access    (read for diff, edit for apply; the DNS token cannot do this)
 #
 # apply never runs from CI or Flux: the operator runs it at go-live, before any route is published.
 # verify runs after the routes exist (it needs a reachable site); if it fails, take the sites down.
@@ -58,30 +59,73 @@ limit_rule() {
 cf() { # method path [json-body]
   [ -n "${CLOUDFLARE_API_TOKEN:-}" ] && [ -n "${CLOUDFLARE_ZONE_ID:-}" ] || die "set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID"
   local out args=(-sS --max-time 30 -X "$1" -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json" -w $'\n%{http_code}')
-  [ -z "${3:-}" ] || args+=(--data "$3")
-  out="$(curl "${args[@]}" "$API/zones/$CLOUDFLARE_ZONE_ID/$2")" || die "Cloudflare API unreachable ($1 $2)"
+  [ -z "${3:-}" ] || args+=(--data-binary @-)
+  out="$(curl "${args[@]}" "$API/zones/$CLOUDFLARE_ZONE_ID/$2" <<<"${3:-}")" || die "Cloudflare API unreachable ($1 $2)"
   CF_CODE="${out##*$'\n'}"
   CF_BODY="${out%$'\n'*}"
 }
 
-# Merge one rule into a phase's zone entrypoint ruleset: replace the rule with the same ref, keep every other rule.
-# Only a 404 means "no entrypoint yet". Any other failure aborts before the PUT, which replaces the whole entrypoint.
-put_rule() { # phase rule-json
-  local phase="$1" rule="$2" path rules kept
-  path="rulesets/phases/$phase/entrypoint"
-  cf GET "$path"
+# Read a phase's zone entrypoint ruleset. Only a 404 means "no entrypoint yet".
+get_rules() { # phase
+  local phase="$1"
+  cf GET "rulesets/phases/$phase/entrypoint"
   case "$CF_CODE" in
     200)
       # A real empty ruleset has "rules": []. A missing result or missing/null rules is a malformed answer, not an empty one.
       jq -e '.success == true and (.result | type == "object") and (.result.rules | type == "array")' <<<"$CF_BODY" >/dev/null 2>&1 \
         || die "reading $phase failed (HTTP 200 but not a ruleset); nothing was changed"
-      rules="$CF_BODY" ;;
-    404) rules='{"result":{"rules":[]}}' ;;
+      jq '.result.rules' <<<"$CF_BODY" ;;
+    404) echo '[]' ;;
     *) die "reading $phase failed (HTTP $CF_CODE); nothing was changed" ;;
   esac
-  rules="$(jq -c --argjson r "$rule" '[.result.rules[] | select(.ref != $r.ref) | del(.last_updated, .version, .categories)] + [$r]' <<<"$rules")"
+}
+
+diff_rule() { # phase planned-rule-json phase-rules-json [cross-phase-name cross-phase-rules-json]
+  local phase="$1" plan="$2" rules="$3" cross_phase="${4:-}" cross_rules="${5:-[]}"
+  jq --arg phase "$phase" --argjson plan "$plan" --arg cross_phase "$cross_phase" -s '
+    .[1] as $cross | .[0] | . as $rules |
+    ($plan.ref) as $ref |
+    (map(.ref == $ref) | index(true)) as $index |
+    ($index // length) as $result_index |
+    {
+      rules: map(with_entries(select(.key | IN("ref", "action", "enabled", "expression", "action_parameters", "ratelimit")))),
+      apply: {
+        ref: $ref,
+        operation: (if $index == null then "add" else "replace" end),
+        matches_plan: (if $index == null then false
+          else ($plan | keys) as $k | ($rules[$index] | with_entries(select(.key | IN($k[])))) == $plan end),
+        other_rules_kept: (map(select(.ref != $ref)) | length),
+        current_position: (if $index == null then null else $index + 1 end),
+        resulting_position: ($result_index + 1),
+        warnings: (
+          [
+            to_entries[] | select(.value.ref != $ref and .value.enabled != false) |
+            if .value.action == "skip" then
+              "Skip rule at position \(.key + 1) may affect rule evaluation. Review its scope before applying."
+            elif .key < $result_index and .value.action != "log" then
+              "Earlier rule at position \(.key + 1) (\(.value.action)) may shadow the owned rule."
+            else empty end
+          ] + [
+            $cross | to_entries[] |
+            select(.value.action == "skip" and .value.enabled != false and ((.value.action_parameters.phases // []) | index($phase) != null)) |
+            "Skip rule at position \(.key + 1) in the \($cross_phase) phase skips this phase. Review its scope before applying."
+          ]
+        )
+      }
+    }' <(printf '%s\n%s\n' "$rules" "$cross_rules")
+}
+
+# Merge one rule into a phase's zone entrypoint ruleset: replace in place by ref, or append if missing.
+# A read failure aborts before the PUT, which replaces the whole entrypoint.
+put_rule() { # phase rule-json
+  local phase="$1" rule="$2" path rules kept
+  path="rulesets/phases/$phase/entrypoint"
+  rules="$(get_rules "$phase")"
+  rules="$(jq -c --argjson r "$rule" '
+    if any(.[]; .ref == $r.ref) then map(if .ref == $r.ref then $r else . end)
+    else . + [$r] end | map(del(.last_updated, .version, .categories))' <<<"$rules")"
   kept="$(jq 'length - 1' <<<"$rules")"
-  cf PUT "$path" "$(jq -n --argjson rules "$rules" '{rules: $rules}')"
+  cf PUT "$path" "$(jq -c '{rules: .}' <<<"$rules")"
   if [ "$CF_CODE" != 200 ] || ! jq -e '.success == true' <<<"$CF_BODY" >/dev/null 2>&1; then
     die "writing $phase failed (HTTP $CF_CODE)"
   fi
@@ -161,6 +205,13 @@ verify_all() {
 FAILED=0
 case "${1:-}" in
   plan) validate_hosts; jq -n --argjson b "$(block_rule)" --argjson l "$(limit_rule)" '{http_request_firewall_custom: $b, http_ratelimit: $l}' ;;
+  diff)
+    validate_hosts
+    crules="$(get_rules http_request_firewall_custom)" || exit 1
+    rrules="$(get_rules http_ratelimit)" || exit 1
+    custom="$(diff_rule http_request_firewall_custom "$(block_rule)" "$crules")"
+    rate="$(diff_rule http_ratelimit "$(limit_rule)" "$rrules" http_request_firewall_custom "$crules")"
+    printf '%s\n' "$custom" "$rate" | jq -s '{http_request_firewall_custom: .[0], http_ratelimit: .[1]}' ;;
   apply)
     validate_hosts
     put_rule http_request_firewall_custom "$(block_rule)"
@@ -169,5 +220,5 @@ case "${1:-}" in
     validate_hosts
     verify_all
     [ "$FAILED" = 0 ] || exit 1 ;;
-  *) sed -n 2,17p "$0"; exit 2 ;;
+  *) sed -n 2,18p "$0"; exit 2 ;;
 esac
