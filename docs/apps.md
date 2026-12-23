@@ -56,7 +56,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | registry-cache | kube-system | — | — | no | no | — |
 | reloader | kube-system | — | — | no | no | — |
 | snapshot-controller | kube-system | — | — | no | no | — |
-| music-assistant | music-assistant | server | internal | yes | no | volsync-system/volsync |
+| music-assistant | music-assistant | nginx-unprivileged, server | internal | yes | yes | volsync-system/volsync |
 | cloudflare-dns | network | — | — | no | no | — |
 | cloudflare-tunnel | network | cloudflared | — | no | no | — |
 | dnscrypt-proxy | network | dnscrypt-proxy | — | no | no | — |
@@ -139,5 +139,4 @@ Apps with a route on the internal, external or direct gateway and no Gatus check
 | App | Namespace | Route gateway | Why no check |
 | --- | --- | --- | --- |
 | flux-instance | flux-system | external | The route matches only the `/hook/` path prefix. The Gatus app's own `flux-webhook` check requests `/`, which the route does not match (the gateway answers `404`), so it proves the gateway and host, not the receiver. The receiver answers only a signed POST to its token path. |
-| music-assistant | music-assistant | internal | The internal gateway returns `503` for the host-network backend, so a check would be red on merge. Add `gatus/internal` with the route fix (#1639). |
 | gatus | observability | external | Gatus cannot report its own outage; the kube-prometheus-stack default `TargetDown` rule covers its metrics scrape. |

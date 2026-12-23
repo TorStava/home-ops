@@ -57,3 +57,9 @@ A blackbox-exporter `Probe` that reads the certificate one gateway (internal, ex
 **Tuppr**
 A Kubernetes controller that reconciles Talos and Kubernetes version requests. See the
 [cluster upgrade decision](docs/adr/0008-manual-talos-kubernetes-upgrades.md).
+
+## Networking
+
+**Host networking** — A pod shares the node's network namespace and
+address. Music Assistant uses it for LAN player discovery. See the
+[Music Assistant gateway decision](docs/adr/0010-music-assistant-gateway.md).

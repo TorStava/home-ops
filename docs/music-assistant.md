@@ -287,3 +287,44 @@ and reverse restore if needed. Before restarting the old app, remove the
 destination Service and route, confirm its Pods have exited and its IP is
 free, pause its backup writers, and revert the second PR. Keep both claims
 until the lead verifies recovery.
+
+## Internal gateway
+
+The internal HTTPS route sends UI and WebSocket traffic to the
+`music-assistant-proxy` ClusterIP Service. The proxy runs on the pod network
+and forwards to the `music-assistant` Service on TCP 8095. Cilium allows
+gateway ingress to the proxy on TCP 8080. The server still runs on the host
+network for LAN discovery, and players use its existing LoadBalancer address
+and stream port. See [ADR 0010](adr/0010-music-assistant-gateway.md).
+
+The proxy runs one nginx worker within its 64 MiB memory limit. Access
+logging is disabled and error logging is restricted to critical errors to
+keep request URLs containing preview tokens or OAuth callback parameters
+out of the usual request and upstream error logs forwarded to Loki.
+
+After Flux reconciles both HelmReleases, check that the HTTPRoute reports
+`Accepted=True` and `ResolvedRefs=True` for the internal gateway:
+
+```bash
+kubectl -n music-assistant get httproute music-assistant -o json | jq -e '
+  any(.status.parents[]?; .parentRef.name == "internal"
+    and any(.conditions[]; .type == "Accepted" and .status == "True")
+    and any(.conditions[]; .type == "ResolvedRefs" and .status == "True"))
+'
+```
+
+The HelmReleases reconcile independently, so Cilium may evaluate the route
+before the proxy Service exists. If `ResolvedRefs` stays `False` after the
+Service exists, refresh the route by changing an annotation, then repeat
+the status check:
+
+```bash
+kubectl -n music-assistant annotate httproute music-assistant \
+  "reconcile-at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" --overwrite
+```
+
+Request the route from the LAN through the internal gateway and verify
+HTTP 200. Confirm the `music-assistant` endpoint in Gatus's `internal`
+group is green after its next five-minute check. Open the UI and confirm
+that its WebSocket connects. Verify the LoadBalancer still has its assigned
+address, an existing player appears, and playback starts.
