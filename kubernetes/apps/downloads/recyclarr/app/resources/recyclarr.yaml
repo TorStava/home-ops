@@ -94,6 +94,20 @@ radarr:
       propers_and_repacks: do_not_prefer
     quality_definition:
       type: movie
+      # Sizes are MB per minute of runtime (40 = ~4 GB per 100 min, 60 = ~6 GB).
+      # The guide leaves 1080p max at 2000 (no limit); cap it so a fake or
+      # oversized release is rejected. Min is unchanged. Preferred = max, since
+      # Radarr rejects a preferred size above max.
+      qualities:
+        - name: WEBDL-1080p
+          max: 40
+          preferred: 40
+        - name: WEBRip-1080p
+          max: 40
+          preferred: 40
+        - name: Bluray-1080p
+          max: 60
+          preferred: 60
     quality_profiles:
       # Frozen: existing movies stay here, no upgrades.
       - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
@@ -105,6 +119,9 @@ radarr:
       # New downloads: same guide profile, HEVC preferred, MKV preferred.
       - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
         name: HD HEVC
+        # Unscored x264 (score 0) is rejected: fake WEB h264 releases carry no
+        # score. x265 scores 2000 and the tier groups 1600-1800.
+        min_format_score: 1
         # One 1080p group so the format score decides between Bluray and WEB
         # (as TRaSH's German HD Bluray + WEB "Merged QPs" and SQP-1 do).
         upgrade:
