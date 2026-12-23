@@ -1,0 +1,72 @@
+---
+# Daily read-only sweep of the movie library for fake films (ffprobe duration against Radarr's
+# runtime). SUSPENDED until the checker image exists: the image below is a placeholder.
+# Contract for the image (docs/runbooks/radarr-import-guard.md): reads RADARR_URL and
+# RADARR__AUTH__APIKEY, ffprobes the files Radarr lists under /mnt/data (read-only), sends
+# one ntfy message listing suspects (NTFY_URL, NTFY_TOPIC, NTFY_TOKEN), prints a report to
+# stdout, stays silent when there are none, exits 0 unless the sweep itself failed.
+# Never deletes or changes anything.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: radarr-runtime-check
+spec:
+  suspend: true
+  schedule: "30 3 * * *"
+  timeZone: Europe/Oslo
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 7200
+      ttlSecondsAfterFinished: 172800
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile: { type: RuntimeDefault }
+            runAsNonRoot: true
+            runAsUser: 568
+            runAsGroup: 568
+          containers:
+            - name: check
+              image: registry.invalid/radarr-runtime-check:placeholder
+              env:
+                - name: RADARR_URL
+                  value: http://radarr.downloads.svc.cluster.local
+                - name: NTFY_URL
+                  value: http://ntfy.self-hosted.svc.cluster.local:8080
+                - name: NTFY_TOPIC
+                  value: downloads
+                - name: MEDIA_ROOT
+                  value: /mnt/data
+                - name: TZ
+                  value: ${TIMEZONE}
+              envFrom:
+                - secretRef:
+                    name: radarr-secret
+                - secretRef:
+                    name: radarr-guard
+                    optional: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests:
+                  cpu: 50m
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: media
+                  mountPath: /mnt/data
+                  readOnly: true
+          volumes:
+            - name: media
+              nfs:
+                server: ${NAS_IP}
+                path: ${NAS_PATH}/data
+                readOnly: true
