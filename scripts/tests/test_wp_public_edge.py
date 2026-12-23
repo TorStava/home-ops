@@ -203,7 +203,8 @@ def test_diff_lists_current_rules_and_previews_apply(tmp_path):
         {"ref": "other-skip", "action": "skip", "expression": "true"},
         {"ref": "other-last", "action": "block", "expression": "true"},
     ]
-    rate = [{"ref": "other-two", "action": "block", "expression": "true", "ratelimit": {}}]
+    rate = [{"ref": "other-log", "action": "log", "expression": "true"},
+            {"ref": "other-two", "action": "block", "expression": "true", "ratelimit": {}}]
     routes = {
         GET_C: [[200, json.dumps({"success": True, "result": {"rules": current}})]],
         GET_R: [[200, json.dumps({"success": True, "result": {"rules": rate}})]],
@@ -225,10 +226,12 @@ def test_diff_lists_current_rules_and_previews_apply(tmp_path):
                                    "Skip rule at position 4 may affect rule evaluation. Review its scope before applying."]},
         },
         "http_ratelimit": {
-            "rules": [{"ref": "other-two", "action": "block", "expression": "true"}],
-            "apply": {"ref": "wp-public-login-limit", "operation": "add", "other_rules_kept": 1,
-                      "current_position": None, "resulting_position": 2,
-                      "warnings": ["Earlier rule at position 1 (block) may shadow the owned rule."]},
+            "rules": [{"ref": "other-log", "action": "log", "expression": "true"},
+                      {"ref": "other-two", "action": "block", "expression": "true"}],
+            "apply": {"ref": "wp-public-login-limit", "operation": "add", "other_rules_kept": 2,
+                      "current_position": None, "resulting_position": 3,
+                      # the log rule at position 1 gets no warning
+                      "warnings": ["Earlier rule at position 2 (block) may shadow the owned rule."]},
         },
     }
     assert token not in r.stdout + r.stderr
