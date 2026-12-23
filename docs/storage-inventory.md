@@ -126,7 +126,6 @@ instead, see [Backups](backups.md). Cache and metrics volumes are not backed up 
 | self-hosted | `jellyfin` | openebs-zfs-128k | 20 | 7.68 | 38 | yes | yes |  |
 | self-hosted | `jellyfin-cache` | openebs-zfs-128k | 5 | 0.00 | 0 | no | yes | cache |
 | self-hosted | `karakeep` | openebs-zfs-128k | 5 | 0.03 | 1 | yes | yes |  |
-| self-hosted | `linkwarden` | openebs-zfs-128k | 50 | 27.68 | 55 | yes | yes |  |
 | self-hosted | `localai` | openebs-zfs-128k | 30 | 9.72 | 32 | yes | yes |  |
 | self-hosted | `mkfd` | openebs-zfs-128k | 1 | 0.00 | 0 | no | yes | No backup, not in backups.md |
 | self-hosted | `n8n` | openebs-zfs-128k | 5 | 0.00 | 0 | yes | yes |  |

@@ -10,7 +10,7 @@ The model must already be pulled into Ollama. Karakeep does not pull it, and tag
 
 - `INFERENCE_OUTPUT_SCHEMA: structured` asks for structured output. If tags come back empty, set it to `json` and let Flux reconcile.
 - `OLLAMA_KEEP_ALIVE` needs a unit. Use `-1m` to keep the model loaded; a bare `-1` is rejected.
-- `CRAWLER_NUM_WORKERS` and `CRAWLER_JOB_TIMEOUT_SEC` are raised temporarily for the Linkwarden import. Lower them again once the import has finished.
+- `CRAWLER_NUM_WORKERS` is 1 and `CRAWLER_JOB_TIMEOUT_SEC` is left at its default. Both were raised for the one-off import from the old bookmark app, which Karakeep replaced.
 
 ## Regenerating tags
 

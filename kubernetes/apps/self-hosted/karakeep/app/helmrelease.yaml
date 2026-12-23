@@ -71,9 +71,7 @@ spec:
               OLLAMA_KEEP_ALIVE: "-1m"
               INFERENCE_LANG: english
               INFERENCE_ENABLE_AUTO_SUMMARIZATION: "false"
-              CRAWLER_NUM_WORKERS: "3"
-              # lower after the Linkwarden import
-              CRAWLER_JOB_TIMEOUT_SEC: "120"
+              CRAWLER_NUM_WORKERS: "1"
             envFrom:
               - secretRef:
                   name: *app

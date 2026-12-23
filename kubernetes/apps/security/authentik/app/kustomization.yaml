@@ -21,7 +21,6 @@ configMapGenerator:
       - app-headlamp.yaml=./resources/blueprints/apps/headlamp.yaml
       - app-immich.yaml=./resources/blueprints/apps/immich.yaml
       - app-karakeep.yaml=./resources/blueprints/apps/karakeep.yaml
-      - app-linkwarden.yaml=./resources/blueprints/apps/linkwarden.yaml
       - app-node-red.yaml=./resources/blueprints/apps/node-red.yaml
       - app-outline.yaml=./resources/blueprints/apps/outline.yaml
       - app-paperless.yaml=./resources/blueprints/apps/paperless.yaml

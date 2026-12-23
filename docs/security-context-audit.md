@@ -130,7 +130,6 @@ verify the listed behavior with the deployed image and representative mounts bef
 | Homepage | Skipped | Verify startup writes with the mounted configuration files before dropping ownership capabilities. |
 | Immich, Immich Pet Tagger | Skipped | Verify library access and model cache writes for the server, machine learning and tagging processes. |
 | Jellyfin | Skipped | Verify existing config volume and network library permissions, including device access. |
-| Linkwarden | Skipped | Verify browser launch and archive writes without capabilities. |
 | LocalAI | Skipped | Exercise backend initialization and model loading under the runtime profile. |
 | Paperless | Skipped | Verify OCR package installation and document conversion with the proposed restrictions. |
 | Penpot | Skipped | The frontend uses high ports. Backend asset writes and exporter browser startup still need testing. |
@@ -291,7 +290,6 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/jellyfin` | unset | no | no | rw | media: NFS, GPU |
 | `self-hosted/joplin` | nonroot 1001 | no | ALL | rw | db: Postgres |
 | `self-hosted/karakeep` | nonroot 1000 | no | ALL | rw | db: Meilisearch and browser sidecars |
-| `self-hosted/linkwarden` | unset | no | no | rw | db: Postgres; init container |
 | `self-hosted/localai` | unset | no | no | rw | state: model volume; needs a tested uid |
 | `self-hosted/mermaid` | unset | no | no | rw | unverified: image user not documented here |
 | `self-hosted/n8n` | uid 1000 | no | no | rw | db: Postgres, init container; seccomp only left |
