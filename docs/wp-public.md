@@ -72,7 +72,7 @@ and no delete. A dry run without the zone id selects no zone and proves nothing.
 
 Order: (1) the dry run as above, seen by the zone's owner; (2) check the live `cluster-secrets` holds
 `SECRET_CF_ZONE_ID_BRTEST`; (3) merge; (4) diff `dig` for MX, SPF, DMARC, DKIM and NS against the baseline;
-(5) `wp-public-edge diff`, the live read-only (GET-only) dry run: review `warnings` and `matches_plan`, and stop if an existing rule would be replaced or dropped;
+(5) `wp-public-edge diff`, the live read-only (GET-only) dry run: read each phase's `operation`, `matches_plan` and `warnings`. Stop if either phase shows `operation: replace` with `matches_plan: false` (an owned rule exists and differs from the plan), or if any warning cannot be explained. `replace` with `matches_plan: true` is a rerun after a partial apply and is fine;
 (6) `wp-public-edge apply`; (7) routes; (8) `wp-public-edge verify`, with the same `dig` diff after each apply.
 
 The cert-manager DNS-01 solver lists the zone too: it can write only `_acme-challenge` TXT records for the two
