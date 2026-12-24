@@ -6,6 +6,10 @@ metadata:
   name: &app turvis-keycloak
 spec:
   interval: 1h
+  # Ready comes only after start, stop, offline bootstrap-admin, second start, provisioning, the SSO
+  # realm check and cleanup (the image's smoke test allows 300 s + 300 s at 50m CPU): the 5 m default
+  # would fail a slow healthy start.
+  timeout: 15m
   chartRef:
     kind: OCIRepository
     name: app-template
@@ -14,8 +18,10 @@ spec:
       retries: -1
   upgrade:
     cleanupOnFail: true
+    # No automatic rollback: the previous image skips the broker and SSO checks, so putting it back
+    # mid-provisioning is unsafe. A failed upgrade stays for a person to handle (runbook Rollback).
     remediation:
-      retries: 3
+      retries: 0
   values:
     controllers:
       *app :
