@@ -19,8 +19,8 @@ spec:
   values:
     controllers:
       *app :
-        # One pod at a time: the entrypoint may run Keycloak's `bootstrap-admin` (adding turvis-admin to
-        # an existing realm), which needs every Keycloak node stopped. Also one set of local caches.
+        # One pod at a time: on every start the entrypoint runs Keycloak's `bootstrap-admin` (a temporary
+        # admin), which needs every Keycloak node stopped. Also one set of local caches.
         strategy: Recreate
         annotations:
           reloader.stakater.com/auto: "true"
@@ -84,17 +84,17 @@ spec:
                     key: client-secret
               # turvis-platform (turvis #235): the scheduler's service account (manage-realm) for the companies'
               # organizations. The entrypoint makes the client on the existing realm when it does not work yet.
-              # The turvis-sso client's secret (externalsecret.yaml): the entrypoint provisions the client
+              TURVIS_PLATFORM_CLIENT_SECRET:
+                valueFrom:
+                  secretKeyRef:
+                    name: turvis-platform-client
+                    key: client-secret
+              # The turvis-sso client's secret (externalsecret.yaml; turvis #557, ADR 0004): the entrypoint provisions the client
               # only when it is set, and fails the start if the client cannot be checked.
               TURVIS_SSO_CLIENT_SECRET:
                 valueFrom:
                   secretKeyRef:
                     name: turvis-sso-client
-                    key: client-secret
-              TURVIS_PLATFORM_CLIENT_SECRET:
-                valueFrom:
-                  secretKeyRef:
-                    name: turvis-platform-client
                     key: client-secret
               # The realm's mail (password reset, email verification): Scaleway TEM from Secret
               # turvis-mail (step 5), implicit TLS on 465. These fill the realm at import; the password
@@ -124,10 +124,11 @@ spec:
               - secretRef:
                   name: turvis-keycloak-admin
             probes:
-              # When the entrypoint adds turvis-admin to the existing realm it starts the server a second time,
-              # and /health/live is down meanwhile (about 15 s on an idle node, over 90 s at half a CPU, measured
-              # in the review of turvis#241). Two minutes of failures before a restart, so that start is not cut
-              # off (a cut one is retried at the next start, but would loop on a slow node).
+              # Every start runs the server twice (the entrypoint restarts it with a temporary admin, also on
+              # the fast path), and /health/live is down meanwhile (about 15 s on an idle node, over 90 s at half
+              # a CPU, measured in the review of turvis#241). Two minutes of failures before a restart, so that
+              # start is not cut off: a liveness kill during the restart loops on any slow start, not only the
+              # first one after an upgrade.
               liveness:
                 enabled: true
                 custom: true
@@ -173,7 +174,7 @@ spec:
               readOnlyRootFilesystem: true
               capabilities: { drop: ["ALL"] }
     defaultPodOptions:
-      # A stop while the entrypoint adds turvis-admin still deletes its temporary admin before the
+      # A stop during any start's temporary-admin phase still deletes that admin before the
       # server stops (a few kcadm calls), then the server's own shutdown: more than the default 30 s.
       terminationGracePeriodSeconds: 90
       imagePullSecrets:
