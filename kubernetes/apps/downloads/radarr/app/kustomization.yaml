@@ -6,7 +6,6 @@ resources:
   - ./externalsecret.yaml
   - ./externalsecret-guard.yaml
   - ./cronjob-guard-connection.yaml
-  - ./cronjob-runtime-check.yaml
   - ./pvc.yaml
   - ./helmrelease.yaml
 configMapGenerator:

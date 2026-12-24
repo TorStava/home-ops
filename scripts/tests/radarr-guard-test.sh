@@ -40,7 +40,7 @@ TABLE
 # Event flow with stubs.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/bin" "$tmp/state"
+mkdir -p "$tmp/bin"
 : >"$tmp/movie.mkv"
 cat >"$tmp/bin/ffprobe" <<'STUB'
 #!/bin/sh
@@ -59,22 +59,27 @@ done
 echo "$method $url" >>"$STUB_CALLS"
 case $url in
   *history/movie*) printf '[{"id":41,"downloadId":"OLD","date":"2026-01-01"},{"id":42,"downloadId":"DL1","date":"2026-02-01"}]\n200\n' ;;
+  */api/v3/movie/*) printf '{"runtime":110}\n200\n' ;;
   *) printf '{}\n200\n' ;;
 esac
 STUB
 chmod +x "$tmp/bin/ffprobe" "$tmp/bin/curl"
 
-run() { # duration dryrun -> calls file
+run() { # duration dryrun [download id] -> calls file
   : >"$tmp/calls"
   PATH="$tmp/bin:$PATH" STUB_CALLS="$tmp/calls" STUB_DURATION=$1 RADARR_GUARD_DRYRUN=$2 \
     GUARD_STATE_DIR="$tmp/state" RADARR__AUTH__APIKEY=secret-key-value NTFY_TOKEN=secret-token \
     radarr_eventtype=Download radarr_movie_id=7 radarr_moviefile_id=9 radarr_moviefile_path="$tmp/movie.mkv" \
-    radarr_movie_runtime=${3:-110} radarr_download_id=DL1 radarr_movie_title=Fake \
+    radarr_download_id=${3-DL1} radarr_movie_title=Fake \
     RADARR_GUARD_SOURCE_ONLY=0 sh "$guard" 2>"$tmp/err"
 }
 ntfy_count() { grep -c ntfy "$tmp/calls"; }
 
 if command -v jq >/dev/null 2>&1; then
+  check "state dir starts absent" "no" "$([ -e "$tmp/state" ] && echo yes || echo no)"
+  run 6000 1
+  check "dry-run keep still writes guard.log" "1" "$(grep -c 'verdict keep' "$tmp/state/guard.log")"
+  rm -rf "$tmp/state"
   run 1500.5 1
   check "dry run deletes nothing" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
   check "dry run sends one ntfy" "1" "$(ntfy_count)"
@@ -102,8 +107,12 @@ fi
 
 STUB_FFPROBE_FAIL=1 run "" 0
 check "ffprobe failure: no calls" "0" "$(wc -l <"$tmp/calls" | tr -d ' ')"
-run 1500 0 None
-check "unknown runtime and no API answer: keep" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
+run 1500 0 ""
+check "empty download id: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
+check "empty download id: one alert" "1" "$(ntfy_count)"
+run 1500 0 NOMATCH
+check "unmatched download id: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
+check "unmatched download id: one alert" "1" "$(ntfy_count)"
 check "keys never logged" "0" "$(cat "$tmp/err" "$tmp/state/guard.log" "$tmp/calls" | grep -c -e secret-key-value -e secret-token)"
 
 exit $fail

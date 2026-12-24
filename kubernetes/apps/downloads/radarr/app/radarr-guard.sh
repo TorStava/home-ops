@@ -107,12 +107,13 @@ state_bump() {
   printf '%s\n' "$(($(state_count "$1") + 1))" >"$GUARD_STATE_DIR/movie-$1.count" 2>/dev/null || true
 }
 
-# Newest "grabbed" history record of the movie, preferring the one with this download id.
+# The "grabbed" history record with exactly this download id; empty id or no match gives nothing.
 grabbed_history_id() {
   api GET "/api/v3/history/movie?movieId=$1&eventType=1" || return 1
   command -v jq >/dev/null 2>&1 || return 1
+  [ -n "$2" ] || return 1
   printf '%s' "$API_BODY" | jq -r --arg d "$2" \
-    '(if $d != "" and any(.[]; (.downloadId // "") == $d) then map(select((.downloadId // "") == $d)) else . end) | sort_by(.date) | last | .id // empty'
+    'map(select((.downloadId // "") == $d)) | sort_by(.date) | last | .id // empty'
 }
 
 guard_run() {
@@ -125,9 +126,10 @@ guard_run() {
   fid=${radarr_moviefile_id:-}
   path=${radarr_moviefile_path:-}
   title=${radarr_movie_title:-movie $mid}
-  expected=${radarr_movie_runtime:-}
+  expected=${GUARD_TEST_RUNTIME:-} # test override only: Radarr sets no runtime variable
   dry=1
   [ "${RADARR_GUARD_DRYRUN:-1}" != 0 ] || dry=0
+  mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || true
 
   if [ -z "$mid" ] || [ -z "$path" ] || [ -z "$fid" ]; then
     log "missing event data (movie $mid file $fid); doing nothing"
@@ -137,18 +139,18 @@ guard_run() {
     log "$title: file not found at the event path; doing nothing"
     return 0
   fi
-  case $expected in '' | *[!0-9]*)
-    # runtime missing from the event: ask the API
-    if api GET "/api/v3/movie/$mid" && command -v jq >/dev/null 2>&1; then
-      expected=$(printf '%s' "$API_BODY" | jq -r '.runtime // empty')
-    fi
-    ;;
-  esac
   actual=$(probe_seconds "$path") || actual=
   if [ -z "$actual" ] || [ "$actual" -le 0 ]; then
     log "$title: ffprobe gave no duration; doing nothing"
     return 0
   fi
+  case $expected in '' | *[!0-9]*)
+    # Radarr's event has no runtime: ask the API
+    if api GET "/api/v3/movie/$mid" && command -v jq >/dev/null 2>&1; then
+      expected=$(printf '%s' "$API_BODY" | jq -r '.runtime // empty')
+    fi
+    ;;
+  esac
   verdict=$(guard_decide "$expected" "$actual")
   log "$title: file $((actual / 60)) min, expected ${expected:-unknown} min, verdict $verdict, dry-run $dry"
   [ "$verdict" = delete ] || return 0

@@ -1,13 +1,12 @@
 # Radarr import guard
 
-Fake releases (20 to 30 minutes of stills labelled as a full film) must not stay in the library. Two layers
-catch them after the grab. Prevention (minimum custom-format score, size limits) is Recyclarr's job and is
+Fake releases (20 to 30 minutes of stills labelled as a full film) must not stay in the library. One layer
+catches them after the grab. Prevention (minimum custom-format score, size limits) is Recyclarr's job and is
 not covered here.
 
 | Layer | What | Where |
 | --- | --- | --- |
 | On import | A Radarr Custom Script connection runs `radarr-guard.sh` after every import and upgrade. | [radarr-guard.sh](../../kubernetes/apps/downloads/radarr/app/radarr-guard.sh), mounted from the `radarr-guard` ConfigMap at `/scripts` |
-| Daily sweep | CronJob `radarr-runtime-check`, 03:30 Europe/Oslo, read-only. **Suspended** until its image exists. | [cronjob-runtime-check.yaml](../../kubernetes/apps/downloads/radarr/app/cronjob-runtime-check.yaml) |
 
 A CronJob `radarr-guard-connection` (hourly) creates the "Radarr Guard" connection in Radarr and repairs its
 triggers and script path, because Radarr keeps connections in its database, not in Git.
@@ -26,12 +25,11 @@ for x265 files, so it is not used) and compares with the movie's runtime in Rada
 - At most 3 automatic deletes per movie (counter in `/config/radarr-guard/movie-<id>.count`). On the fourth
   fake the file is kept and only an alert is sent.
 - Fail-safe: if `ffprobe` fails or times out (60 s), the file is missing, the API key is missing or no grab
-  record is found, nothing is changed. The script only logs (and, for a missing grab record, alerts).
+  record matches the event's download id (an empty id counts as no match), nothing is changed. The script only logs (and, for a missing grab record, alerts).
 - Every action sends one ntfy message to topic `downloads` on the in-cluster ntfy. The API key and the ntfy
   token are never printed or logged.
 
-Logs: `kubectl -n downloads exec deploy/radarr -- tail /config/radarr-guard/guard.log`, and Radarr's own log
-(connection "Radarr Guard").
+Logs: `kubectl -n downloads exec deploy/radarr -- tail /config/radarr-guard/guard.log` (Radarr's own log shows a script's output only at Debug level, so `guard.log` is the record).
 
 ## Dry run first
 
@@ -54,10 +52,10 @@ Anything but `0` is a dry run: the script probes the file, reads the API and sen
 - A wrongly deleted release: Radarr, Activity, Blocklist, remove the entry, then search the movie again.
 - Reset the retry counter for a movie: `kubectl -n downloads exec deploy/radarr -- rm /config/radarr-guard/movie-<id>.count`.
 
-## Daily sweep image contract
+## Daily sweep (not built)
 
-The image does not exist yet; the manifest uses a placeholder and is suspended. When it is published,
-replace `image`, remove `suspend: true` and run it once by hand. The image must:
+A read-only daily sweep is planned but has no image and no manifest yet. When an image exists, add a CronJob
+(03:30 Europe/Oslo, `suspend: true` first, media mounted read-only) whose image must:
 
 - read `RADARR_URL` and `RADARR__AUTH__APIKEY`, list movies with files, `ffprobe` each file read-only under
   `MEDIA_ROOT` (`/mnt/data`, mounted read-only) and apply the same rule as the guard;
