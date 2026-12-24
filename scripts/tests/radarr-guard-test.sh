@@ -51,13 +51,21 @@ cat >"$tmp/bin/curl" <<'STUB'
 #!/bin/sh
 # Log method and URL (never the config on stdin), answer by URL.
 cat >/dev/null
-url= method=GET
+url= method=GET data= fflag=0
 while [ $# -gt 0 ]; do
-  case $1 in -X) method=$2; shift ;; http*) url=$1 ;; esac
+  case $1 in -X) method=$2; shift ;; -d | --data-raw) data=$2; shift ;; -fsS) fflag=1 ;; http*) url=$1 ;; esac
   shift
 done
-echo "$method $url" >>"$STUB_CALLS"
+echo "$method $url${data:+ $data}" >>"$STUB_CALLS"
 case $url in
+  *ntfy*) [ -z "${STUB_NTFY_FAIL:-}" ] || [ "$fflag" = 0 ] || exit 22 ;;
+esac
+case $url in
+  *config/mediamanagement*) printf '{"autoUnmonitorPreviouslyDownloadedMovies":%s}\n200\n' "${STUB_UNMONITOR:-false}" ;;
+  *config/downloadclient*) printf '{"autoRedownloadFailed":%s}\n200\n' "${STUB_REDOWNLOAD:-true}" ;;
+  */notification/schema) printf '[{"implementation":"Webhook","fields":[]},{"implementation":"CustomScript","name":"","fields":[{"name":"path","value":""}]}]\n200\n' ;;
+  */notification) if [ "$method" = GET ]; then cat "$STUB_NOTIF"; else printf '{}\n'; fi; printf '200\n' ;;
+  */notification/*) printf '{}\n200\n' ;;
   *history/movie*) printf '[{"id":41,"downloadId":"OLD","date":"2026-01-01"},{"id":42,"downloadId":"DL1","date":"2026-02-01"}]\n200\n' ;;
   */api/v3/movie/*) printf '{"runtime":110}\n200\n' ;;
   *) printf '{}\n200\n' ;;
@@ -67,7 +75,7 @@ chmod +x "$tmp/bin/ffprobe" "$tmp/bin/curl"
 
 run() { # duration dryrun [download id] -> calls file
   : >"$tmp/calls"
-  PATH="$tmp/bin:$PATH" STUB_CALLS="$tmp/calls" STUB_DURATION=$1 RADARR_GUARD_DRYRUN=$2 \
+  PATH="$tmp/bin:$PATH" STUB_CALLS="$tmp/calls" STUB_NOTIF="$tmp/notif.json" STUB_DURATION=$1 RADARR_GUARD_DRYRUN=$2 \
     GUARD_STATE_DIR="$tmp/state" RADARR__AUTH__APIKEY=secret-key-value NTFY_TOKEN=secret-token \
     radarr_eventtype=Download radarr_movie_id=7 radarr_moviefile_id=9 radarr_moviefile_path="$tmp/movie.mkv" \
     radarr_download_id=${3-DL1} radarr_movie_title=Fake \
@@ -101,18 +109,46 @@ if command -v jq >/dev/null 2>&1; then
   check "4th time keeps the file" "0" "$(grep -c DELETE "$tmp/calls")"
   check "4th time alerts once" "1" "$(ntfy_count)"
   check "counter stays 3" "3" "$(cat "$tmp/state/movie-7.count")"
+  run 1500 0 ""
+  check "empty download id: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
+  check "empty download id: one alert" "1" "$(ntfy_count)"
+  run 1500 0 NOMATCH
+  check "unmatched download id: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
+  check "unmatched download id: one alert" "1" "$(ntfy_count)"
+
+  STUB_UNMONITOR=true run 1500 0
+  check "unmonitor on: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
+  check "unmonitor on: one alert" "1" "$(ntfy_count)"
+  STUB_REDOWNLOAD=false run 1500 0
+  check "redownload off: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
+  rm -rf "$tmp/state"
+  STUB_REDOWNLOAD=false run 1500 1
+  check "dry run warns about settings" "1" "$(grep -c 'would refuse' "$tmp/state/guard.log")"
+  check "dry run with bad settings deletes nothing" "0" "$(grep -c -e DELETE -e 'POST .*history' "$tmp/calls")"
+
+  STUB_NTFY_FAIL=1 run 1500 1
+  check "ntfy failure is logged" "1" "$(grep -c 'ntfy send failed' "$tmp/err")"
+
+  # ensure_connection through the real script, stub API
+  conn() { : >"$tmp/calls"; PATH="$tmp/bin:$PATH" STUB_CALLS="$tmp/calls" STUB_NOTIF="$tmp/notif.json" \
+    GUARD_STATE_DIR="$tmp/state" RADARR__AUTH__APIKEY=secret-key-value GUARD_SCRIPT_PATH=/scripts/radarr-guard.sh \
+    RADARR_GUARD_SOURCE_ONLY=0 sh "$guard" ensure-connection 2>"$tmp/err"; }
+  echo '[]' >"$tmp/notif.json"
+  conn
+  check "connection: created" "1" "$(grep -c 'POST .*/api/v3/notification .*"onDownload":true' "$tmp/calls")"
+  echo '[{"id":5,"name":"Radarr Guard","implementation":"CustomScript","onGrab":false,"onDownload":true,"onUpgrade":true,"fields":[{"name":"path","value":"/scripts/radarr-guard.sh"}]}]' >"$tmp/notif.json"
+  conn
+  check "connection: up to date, no write" "0" "$(grep -c -e POST -e PUT "$tmp/calls")"
+  check "connection: up to date logged" "1" "$(grep -c 'up to date' "$tmp/err")"
+  echo '[{"id":5,"name":"Radarr Guard","implementation":"CustomScript","onGrab":false,"onDownload":true,"onUpgrade":true,"fields":[{"name":"path","value":"/old/path.sh"}]}]' >"$tmp/notif.json"
+  conn
+  check "connection: repaired after path change" "1" "$(grep -c 'PUT .*/api/v3/notification/5 .*/scripts/radarr-guard.sh' "$tmp/calls")"
 else
   echo "skip event flow: jq not installed"
 fi
 
 STUB_FFPROBE_FAIL=1 run "" 0
 check "ffprobe failure: no calls" "0" "$(wc -l <"$tmp/calls" | tr -d ' ')"
-run 1500 0 ""
-check "empty download id: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
-check "empty download id: one alert" "1" "$(ntfy_count)"
-run 1500 0 NOMATCH
-check "unmatched download id: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
-check "unmatched download id: one alert" "1" "$(ntfy_count)"
 check "keys never logged" "0" "$(cat "$tmp/err" "$tmp/state/guard.log" "$tmp/calls" | grep -c -e secret-key-value -e secret-token)"
 
 exit $fail

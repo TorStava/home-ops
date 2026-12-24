@@ -91,7 +91,7 @@ notify() {
   _auth=
   [ -z "${NTFY_TOKEN:-}" ] || _auth=$(printf 'header = "Authorization: Bearer %s"\n' "$NTFY_TOKEN")
   printf '%s\n' "$_auth" |
-    curl -sS -m 15 -K - -H "Title: $1" -H 'Tags: warning' -d "$2" "$NTFY_URL/$NTFY_TOPIC" >/dev/null 2>&1 ||
+    curl -fsS -m 15 -K - -H "Title: $1" -H 'Tags: warning' --data-raw "$2" "$NTFY_URL/$NTFY_TOPIC" >/dev/null 2>&1 ||
     log "ntfy send failed"
   return 0
 }
@@ -114,6 +114,22 @@ grabbed_history_id() {
   [ -n "$2" ] || return 1
   printf '%s' "$API_BODY" | jq -r --arg d "$2" \
     'map(select((.downloadId // "") == $d)) | sort_by(.date) | last | .id // empty'
+}
+
+# redownload_problem: prints why Radarr would not fetch a replacement after a delete, empty when it
+# would. Radarr unmonitors a movie whose file is deleted through the API when
+# autoUnmonitorPreviouslyDownloadedMovies is on, and skips the search after a failed download
+# when autoRedownloadFailed is off. Unreadable settings count as a problem (fail-safe).
+redownload_problem() {
+  command -v jq >/dev/null 2>&1 || { echo "jq missing, cannot read the Radarr settings"; return 0; }
+  api GET /api/v3/config/mediamanagement || { echo "cannot read Media Management settings (HTTP $API_CODE)"; return 0; }
+  _un=$(printf '%s' "$API_BODY" | jq -r '.autoUnmonitorPreviouslyDownloadedMovies | if . == null then empty else tostring end')
+  api GET /api/v3/config/downloadclient || { echo "cannot read Download Client settings (HTTP $API_CODE)"; return 0; }
+  _re=$(printf '%s' "$API_BODY" | jq -r '.autoRedownloadFailed | if . == null then empty else tostring end')
+  _prob=
+  [ "$_un" = false ] || _prob="Unmonitor Deleted Movies is on or unknown (the movie would stay unmonitored and never be searched)"
+  [ "$_re" = true ] || _prob="${_prob:+$_prob; }Redownload Failed is off or unknown (no new search would start)"
+  printf '%s\n' "$_prob"
 }
 
 guard_run() {
@@ -168,9 +184,20 @@ guard_run() {
     log "$title: no grabbed history record; nothing deleted"
     return 0
   fi
+  problem=$(redownload_problem)
   if [ "$dry" = 1 ]; then
-    notify "Radarr guard (dry run)" "$summary. Would delete the file, blocklist the release and search again."
-    log "$title: dry run, would delete file $fid and mark history $hid failed"
+    if [ -n "$problem" ]; then
+      notify "Radarr guard (dry run)" "$summary. Would NOT delete: $problem. Fix the setting before going live."
+      log "$title: dry run, live mode would refuse: $problem"
+    else
+      notify "Radarr guard (dry run)" "$summary. Would delete the file, blocklist the release and search again."
+      log "$title: dry run, would delete file $fid and mark history $hid failed"
+    fi
+    return 0
+  fi
+  if [ -n "$problem" ]; then
+    notify "Radarr guard: short file, not removed" "$summary. Not deleted: $problem. Fix the setting or handle the file by hand."
+    log "$title: not deleted, $problem"
     return 0
   fi
   if ! api DELETE "/api/v3/moviefile/$fid"; then
