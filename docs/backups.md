@@ -8,7 +8,7 @@ How each kind is covered:
 - **VolSync, shared component** (`kubernetes/components/volsync`): the app's `ks.yaml` lists the component and
   sets `APP` (and `VOLSYNC_CAPACITY`, `VOLSYNC_PUID`/`VOLSYNC_PGID` where the defaults do not fit). The component
   creates the claim, a ReplicationDestination (restore on first create) and two restic ReplicationSources: local
-  at 03:00 and the remote copy at 03:30 (Europe/Oslo), ZFS snapshot as copy method. 53 apps use it.
+  at 03:00 and the remote copy at 03:30 (Europe/Oslo), ZFS snapshot as copy method. 52 apps use it.
 - **VolSync, sources only** (Loki, Gatus): the app's own claim is kept and only the secrets and ReplicationSources
   are taken from the component, with `sourcePVC` patched. Use this when the claim already exists and holds data:
   a PVC's `dataSourceRef` cannot change after it is bound, so adopting the full component would mean deleting and
@@ -36,7 +36,7 @@ the web login, so rolling back the scheduler image alone cannot restore those jo
 
 | Volume | Namespace | Kind | Covered by |
 | --- | --- | --- | --- |
-| One claim per app, 53 apps | various | config / state | VolSync, shared component |
+| One claim per app, 52 apps | various | config / state | VolSync, shared component |
 | `gatus` | observability | state (SQLite status history) | VolSync, sources only (added with this page) |
 | `storage-loki-0` | observability | logs | VolSync, sources only |
 | `immich` (app data) | self-hosted | state | VolSync (`immich/immich/volsync.yaml`) |
