@@ -2,7 +2,7 @@
 
 The original audit (#1372) covered 107 HelmReleases under `kubernetes/apps/`, including 84 app-template
 releases and 23 upstream charts. The downloads update (#1609) refreshed those rows for downloads and
-added Unpackerr. With the retired ebook readers removed, the tables cover **104 releases** (81 app-template and 23 upstream).
+added Unpackerr. With the retired ebook readers and Linkwarden removed, the tables cover **103 releases** (80 app-template and 23 upstream).
 
 At the time of #1609, the full inventory counted **123 releases** (96 with app-template values and 27
 upstream). The script reads the manifests. Charts and images may supply additional defaults at runtime.
@@ -213,9 +213,9 @@ Revert the PR, or only the affected release's `securityContext` lines, and let F
 immediate stop while the revert is reviewed, run `flux suspend hr -n downloads <release>`, then
 `helm rollback <release> -n downloads`, and resume once the revert has merged.
 
-The tables below use the audit snapshot from #1372 and the downloads refresh from #1609, with retired ebook readers omitted.
+The tables below use the audit snapshot from #1372 and the downloads refresh from #1609, with retired ebook readers and Linkwarden omitted.
 
-## Audited app-template apps (81)
+## Audited app-template apps (80)
 
 Notes come from the values (volumes, sidecars, images); `unverified` rows were not run read-only or as another
 user.

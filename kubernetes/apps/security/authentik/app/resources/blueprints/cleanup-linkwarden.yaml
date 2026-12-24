@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json
+version: 1
+metadata:
+  name: Cleanup - Linkwarden
+  labels:
+    blueprints.goauthentik.io/description: Remove the retired Linkwarden application and its OAuth2 provider
+entries:
+  - model: authentik_core.application
+    state: absent
+    identifiers:
+      slug: linkwarden
+
+  - model: authentik_providers_oauth2.oauth2provider
+    state: absent
+    identifiers:
+      name: Provider for Linkwarden

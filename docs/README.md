@@ -10,6 +10,9 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 After one successful nightly `authentik-blueprint-sync` run following the Komga removal, remove
 `cleanup-komga.yaml` and its ConfigMap generator entry from the [Authentik app](../kubernetes/apps/security/authentik/README.md).
 
+After one successful nightly `authentik-blueprint-sync` run following the Linkwarden removal, remove
+`cleanup-linkwarden.yaml` and its ConfigMap generator entry from the same Authentik app.
+
 ## Runbooks and operator notes
 
 - [App inventory](apps.md): generated app, route, backup, monitoring and dependency overview.
