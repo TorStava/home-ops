@@ -19,7 +19,9 @@ spec:
   upgrade:
     cleanupOnFail: true
     # No automatic rollback: the previous image skips the broker and SSO checks, so putting it back
-    # mid-provisioning is unsafe. A failed upgrade stays for a person to handle (runbook Rollback).
+    # mid-provisioning is unsafe. A failed upgrade stays for a person to handle (turvis docs/ops/sso-rollout.md,
+    # section Rollback; a stalled release with a healthy pod: `flux reconcile hr turvis-keycloak -n self-hosted
+    # --reset`). Put retries back to 3 once the rollout is signed off in turvis#820.
     remediation:
       retries: 0
   values:
