@@ -1,6 +1,6 @@
 # Flux Kustomization reconciliation audit
 
-This audit covers the inventory from #1540 with the runner entries updated after #1627. With the retired ebook readers removed, the inventory below covers 142 Flux Kustomizations across 118 files under `kubernetes/apps`, including `self-hosted/turvis/ks-storage-mail.yaml`. All 142 set a timeout. Of the 72 that omit `wait`, 13 have explicit health checks. Four use `wait: true` and check all reconciled resources. Two set `wait: false` with explicit health checks. The other 123 have no workload health gate. The parent `cluster-apps` sets each child's reconcile interval to 10m and retry interval to 1m.
+This audit covers the inventory from #1540 with the runner entries updated after #1627. With the retired ebook readers and Linkwarden removed, the inventory below covers 142 Flux Kustomizations across 118 files under `kubernetes/apps`, including `self-hosted/turvis/ks-storage-mail.yaml`. All 142 set a timeout. Of the 72 that omit `wait`, 13 have explicit health checks. Four use `wait: true` and check all reconciled resources. Two set `wait: false` with explicit health checks. The other 123 have no workload health gate. The parent `cluster-apps` sets each child's reconcile interval to 10m and retry interval to 1m.
 
 All 186 declared dependency references resolve to Kustomizations in the inventory, and the declared graph is acyclic. The readiness each edge provides depends on what the provider checks before it reports Ready.
 
