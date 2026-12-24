@@ -94,20 +94,25 @@ radarr:
       propers_and_repacks: do_not_prefer
     quality_definition:
       type: movie
-      # Sizes are MB per minute of runtime (40 = ~4 GB per 100 min, 60 = ~6 GB).
-      # The guide leaves 1080p max at 2000 (no limit); cap it so a fake or
-      # oversized release is rejected. Min is unchanged. Preferred = max, since
-      # Radarr rejects a preferred size above max.
+      # Sizes are MB per minute of runtime (Radarr uses the movie's runtime,
+      # not the file's). The guide leaves 1080p max at 2000 (no limit); cap it
+      # only to stop oversized releases (an 18.7 GB 1080p h264 got through).
+      # This is NOT the fake-release guard: a fake of ~2.5 GB against a 100-150
+      # min runtime is 17-25 MB/min, inside every window below. The score floor
+      # (min_format_score) does that. Mins are the guide values. Preferred =
+      # max, since Radarr rejects a preferred size above max.
+      # Accepted window per quality (MB/min): WEBDL-1080p guide min-120,
+      # WEBRip-1080p guide min-120, Bluray-1080p 50.8-120 (about 14 GB at 2 h).
       qualities:
         - name: WEBDL-1080p
-          max: 40
-          preferred: 40
+          max: 120
+          preferred: 120
         - name: WEBRip-1080p
-          max: 40
-          preferred: 40
+          max: 120
+          preferred: 120
         - name: Bluray-1080p
-          max: 60
-          preferred: 60
+          max: 120
+          preferred: 120
     quality_profiles:
       # Frozen: existing movies stay here, no upgrades.
       - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
@@ -119,8 +124,10 @@ radarr:
       # New downloads: same guide profile, HEVC preferred, MKV preferred.
       - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
         name: HD HEVC
-        # Unscored x264 (score 0) is rejected: fake WEB h264 releases carry no
-        # score. x265 scores 2000 and the tier groups 1600-1800.
+        # Unscored x264 (score 0) from groups outside the tiers is rejected.
+        # This is a partial guard: Repack/Proper formats carry positive scores
+        # and an x265-labelled fake scores 2000, so those still clear it.
+        # x265 scores 2000 and the tier groups 1600-1800.
         min_format_score: 1
         # One 1080p group so the format score decides between Bluray and WEB
         # (as TRaSH's German HD Bluray + WEB "Merged QPs" and SQP-1 do).
