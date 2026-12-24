@@ -94,6 +94,31 @@ radarr:
       propers_and_repacks: do_not_prefer
     quality_definition:
       type: movie
+      # Sizes are MB per minute of runtime (Radarr uses the movie's runtime,
+      # not the file's). The guide leaves 1080p max at 2000 (no limit); cap it
+      # only to stop grossly oversized releases. The cap is UNCHECKED against
+      # Radarr history (not read): 175 MB/min is about 21 GB at 2 h, set high
+      # so good 15-20 GB Bluray encodes still pass. An 18.7 GB release is only
+      # stopped if the film runs under about 105 min. Lower it once recent good
+      # grabs are known.
+      # This is NOT the fake-release guard: a fake of ~2.5 GB against a 100-150
+      # min runtime is 17-25 MB/min, inside both WEB windows below (WEB min
+      # 12.5; Bluray-1080p min 50.8 would reject it). The HD HEVC
+      # score floor partly does that (see the profile below). Mins are the
+      # guide values. Preferred = max, since Radarr rejects a preferred size
+      # above max.
+      # Accepted window per quality (MB/min): WEBDL-1080p 12.5-175,
+      # WEBRip-1080p 12.5-175, Bluray-1080p 50.8-175.
+      qualities:
+        - name: WEBDL-1080p
+          max: 175
+          preferred: 175
+        - name: WEBRip-1080p
+          max: 175
+          preferred: 175
+        - name: Bluray-1080p
+          max: 175
+          preferred: 175
     quality_profiles:
       # Frozen: existing movies stay here, no upgrades.
       - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
@@ -105,6 +130,16 @@ radarr:
       # New downloads: same guide profile, HEVC preferred, MKV preferred.
       - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
         name: HD HEVC
+        # x264 from groups outside the tiers is rejected. A floor of 1 was not
+        # enough: Recyclarr adds the default streaming-service groups (MA,
+        # CRiT, IMF 20, BCORE 15) and Repack/Proper score 5-7, so they cleared
+        # it. Tier groups score 1600-1800 (tier + Not MKV >= 700); x265 with
+        # No-RlsGroup or HEVC WEBRip >= 500; all stay above 100.
+        # This is a partial guard: an x265-labelled fake scores 2000 and passes.
+        # Real releases from groups outside the tiers (and Scene) are rejected
+        # too, so a film whose only 1080p releases come from such groups stays
+        # missing in HD HEVC; this setting is the cause.
+        min_format_score: 100
         # One 1080p group so the format score decides between Bluray and WEB
         # (as TRaSH's German HD Bluray + WEB "Merged QPs" and SQP-1 do).
         upgrade:
