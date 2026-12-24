@@ -96,23 +96,28 @@ radarr:
       type: movie
       # Sizes are MB per minute of runtime (Radarr uses the movie's runtime,
       # not the file's). The guide leaves 1080p max at 2000 (no limit); cap it
-      # only to stop oversized releases (an 18.7 GB 1080p h264 got through).
+      # only to stop grossly oversized releases. The cap is UNCHECKED against
+      # Radarr history (not read): 175 MB/min is about 21 GB at 2 h, set high
+      # so good 15-20 GB Bluray encodes still pass. An 18.7 GB release is only
+      # stopped if the film runs under about 105 min. Lower it once recent good
+      # grabs are known.
       # This is NOT the fake-release guard: a fake of ~2.5 GB against a 100-150
-      # min runtime is 17-25 MB/min, inside every window below. The score floor
-      # (min_format_score) does that. Mins are the guide values. Preferred =
-      # max, since Radarr rejects a preferred size above max.
-      # Accepted window per quality (MB/min): WEBDL-1080p guide min-120,
-      # WEBRip-1080p guide min-120, Bluray-1080p 50.8-120 (about 14 GB at 2 h).
+      # min runtime is 17-25 MB/min, inside every window below. The HD HEVC
+      # score floor partly does that (see the profile below). Mins are the
+      # guide values. Preferred = max, since Radarr rejects a preferred size
+      # above max.
+      # Accepted window per quality (MB/min): WEBDL-1080p guide min-175,
+      # WEBRip-1080p guide min-175, Bluray-1080p 50.8-175.
       qualities:
         - name: WEBDL-1080p
-          max: 120
-          preferred: 120
+          max: 175
+          preferred: 175
         - name: WEBRip-1080p
-          max: 120
-          preferred: 120
+          max: 175
+          preferred: 175
         - name: Bluray-1080p
-          max: 120
-          preferred: 120
+          max: 175
+          preferred: 175
     quality_profiles:
       # Frozen: existing movies stay here, no upgrades.
       - trash_id: d1d67249d3890e49bc12e275d989a7e9  # HD Bluray + WEB
