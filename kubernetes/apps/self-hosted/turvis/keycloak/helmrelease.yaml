@@ -7,8 +7,8 @@ metadata:
 spec:
   interval: 1h
   # Ready comes only after start, stop, offline bootstrap-admin, second start, provisioning, the SSO
-  # realm check and cleanup (the image's smoke test allows 300 s + 300 s at 50m CPU): the 5 m default
-  # would fail a slow healthy start.
+  # realm check and cleanup (the image's smoke test, on a CI runner, waits up to two times 300 s): the
+  # 5 m default would fail a slow healthy start.
   timeout: 15m
   chartRef:
     kind: OCIRepository
@@ -132,7 +132,7 @@ spec:
             probes:
               # Every start runs the server twice (the entrypoint restarts it with a temporary admin, also on
               # the fast path), and /health/live is down meanwhile (about 15 s on an idle node, over 90 s at half
-              # a CPU, measured in the review of turvis#241). Two minutes of failures before a restart, so that
+              # a CPU, measured in the review of turvis#241). Five minutes of failures before a restart (a node reboot starts every pod at once), so that
               # start is not cut off: a liveness kill during the restart loops on any slow start, not only the
               # first one after an upgrade.
               liveness:
@@ -144,7 +144,7 @@ spec:
                     port: &management 9000
                   periodSeconds: 10
                   timeoutSeconds: 5
-                  failureThreshold: 12
+                  failureThreshold: 30
               readiness:
                 enabled: true
                 custom: true
@@ -171,7 +171,7 @@ spec:
             # -XX:MaxRAMPercentage=70 -XX:InitialRAMPercentage=50 of the container's memory.
             resources:
               requests:
-                cpu: 50m
+                cpu: 250m
                 memory: 768Mi
               limits:
                 memory: 1536Mi
