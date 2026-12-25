@@ -48,8 +48,7 @@ curl "https://v.firebog.net/hosts/lists.php?type=tick" | sort > /tmp/firebog.lis
 
 echo "Adding tholinka.github.io tracking lists"
 
-echo "https://tholinka.github.io/projects/hosts/wintracking/normal
-https://tholinka.github.io/projects/hosts/hosts" | sort > /tmp/tholinka.list
+echo "https://tholinka.github.io/projects/hosts/hosts" | sort > /tmp/tholinka.list
 
 cat /tmp/firebog.list /tmp/tholinka.list | sort > /tmp/combined.list
 
