@@ -29,7 +29,6 @@ None 5000 keep
 15 60 keep
 19 60 keep
 20 600 delete
-60 2600 delete
 60 2800 keep
 100 4200 keep
 100 4199 delete

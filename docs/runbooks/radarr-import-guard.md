@@ -17,8 +17,7 @@ For each imported file it runs `ffprobe` (container duration; Radarr's own `medi
 for x265 files, so it is not used) and compares with the movie's runtime in Radarr.
 
 - Expected runtime under 20 minutes or unknown: keep.
-- Duration under 70% of the expected runtime, or under 45 minutes when the expected runtime is 60 minutes or
-  more: a fake.
+- Duration under 70% of the expected runtime: a fake.
 - A fake is deleted (`DELETE /api/v3/moviefile/{id}`), its release is blocklisted and a new search starts
   (`POST /api/v3/history/failed/{id}` on the grab record, which with `autoRedownloadFailed` grabs the next
   release). This only yields a replacement when two Radarr settings allow it, so the guard reads them
@@ -67,7 +66,7 @@ Anything but `0` is a dry run: the script probes the file, reads the API and sen
 ## Before the first merge
 
 The `radarr-guard` ExternalSecret ([externalsecret-guard.yaml](../../kubernetes/apps/downloads/radarr/app/externalsecret-guard.yaml))
-reads one field of the ntfy item in the secret store: that field must hold a token of an ntfy account with write access to topic `downloads`. Until it exists the Radarr pod still
+reads one field from the secret store (see that manifest for the field): it must hold a token of an ntfy account with write access to topic `downloads`. Until it exists the Radarr pod still
 starts (the Secret is optional) but ntfy messages fail with an `ntfy send failed` log line (a 401/403 from ntfy counts as a failure).
 
 ## Tests

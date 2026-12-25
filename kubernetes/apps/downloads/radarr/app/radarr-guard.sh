@@ -30,8 +30,7 @@ log() {
 }
 
 # guard_decide EXPECTED_MINUTES ACTUAL_SECONDS -> prints "delete" or "keep".
-# Delete when the file is under 70% of the expected runtime, or under 45 minutes
-# when the movie runs 60 minutes or more. Unknown or tiny (<20 min) runtimes keep.
+# Delete when the file is under 70% of the expected runtime. Unknown or tiny (<20 min) runtimes keep.
 guard_decide() {
   _exp=$1
   _act=$2
@@ -40,8 +39,6 @@ guard_decide() {
   if [ "$_exp" -lt 20 ]; then
     echo keep
   elif [ $((_act * 100)) -lt $((_exp * 60 * 70)) ]; then
-    echo delete
-  elif [ "$_exp" -ge 60 ] && [ "$_act" -lt $((45 * 60)) ]; then
     echo delete
   else
     echo keep
