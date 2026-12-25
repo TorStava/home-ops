@@ -24,10 +24,14 @@ for x265 files, so it is not used) and compares with the movie's runtime in Rada
   release). This only yields a replacement when two Radarr settings allow it, so the guard reads them
   before every delete (`GET /api/v3/config/mediamanagement` and `/config/downloadclient`): Media
   Management "Unmonitor Deleted Movies" must be off (otherwise Radarr unmonitors the movie when the file is
-  deleted through the API and never searches it) and Download Clients "Redownload Failed" must be on.
+  deleted through the API and never searches it) and Download Clients "Redownload Failed" and "Redownload
+  Failed from Interactive Search" must be on.
   If either is wrong, or unreadable, the guard deletes nothing and sends an alert naming the setting.
 - At most 3 automatic deletes per movie (counter in `/config/radarr-guard/movie-<id>.count`). On the fourth
-  fake the file is kept and only an alert is sent.
+  fake the file is kept and only an alert is sent. The counter is written and read back before the delete:
+  if it cannot be raised, or `GUARD_MAX_DELETES` is not a number, nothing is deleted and an alert is sent.
+- The hourly connection job exits 0 with "Radarr unreachable, skipping" when Radarr gives no HTTP answer
+  (scaled to 0, restarting); a real API error still fails the Job.
 - Fail-safe: if `ffprobe` fails or times out (60 s), the file is missing, the API key is missing or no grab
   record matches the event's download id (an empty id counts as no match), nothing is changed. The script only logs (and, for a missing grab record, alerts).
 - Every action sends one ntfy message to topic `downloads` on the in-cluster ntfy. The API key and the ntfy
@@ -48,7 +52,8 @@ Anything but `0` is a dry run: the script probes the file, reads the API and sen
    Import and On File Upgrade). Run it now with
    `kubectl -n downloads create job --from=cronjob/radarr-guard-connection guard-connection-now`.
 2. Wait for a real import. `guard.log` has one line per import: file minutes, expected minutes, verdict.
-3. Check `ffprobe`, `curl` and `jq` exist in the image: `kubectl -n downloads exec deploy/radarr -- sh -c 'command -v curl jq; ls /app/bin/ffprobe'`.
+3. Optional: the pinned image is known to have `ffprobe`, `curl`, `jq` and `timeout`; to recheck after an image bump:
+   `kubectl -n downloads exec deploy/radarr -- sh -c 'command -v curl jq timeout; ls /app/bin/ffprobe'`.
 4. To go live, change `RADARR_GUARD_DRYRUN` to `"0"` in the HelmRelease and merge. Reloader restarts Radarr.
 
 ## Undo
@@ -59,26 +64,15 @@ Anything but `0` is a dry run: the script probes the file, reads the API and sen
 - A wrongly deleted release: Radarr, Activity, Blocklist, remove the entry, then search the movie again.
 - Reset the retry counter for a movie: `kubectl -n downloads exec deploy/radarr -- rm /config/radarr-guard/movie-<id>.count`.
 
-## Daily sweep (not built)
-
-A read-only daily sweep is planned but has no image and no manifest yet. When an image exists, add a CronJob
-(03:30 Europe/Oslo, `suspend: true` first, media mounted read-only) whose image must:
-
-- read `RADARR_URL` and `RADARR__AUTH__APIKEY`, list movies with files, `ffprobe` each file read-only under
-  `MEDIA_ROOT` (`/mnt/data`, mounted read-only) and apply the same rule as the guard;
-- send one ntfy message listing the suspects (`NTFY_URL`, `NTFY_TOPIC`, `NTFY_TOKEN`) and none when there are
-  no suspects;
-- change nothing (no deletes, no API writes) and exit 0 unless the sweep itself failed.
-
 ## Before the first merge
 
-The `radarr-guard` ExternalSecret reads field `NTFY_DOWNLOADS_TOKEN` of the `ntfy` item in the secret store:
-a token of an ntfy account with write access to topic `downloads`. Until it exists the Radarr pod still
+The `radarr-guard` ExternalSecret ([externalsecret-guard.yaml](../../kubernetes/apps/downloads/radarr/app/externalsecret-guard.yaml))
+reads one field of the ntfy item in the secret store: that field must hold a token of an ntfy account with write access to topic `downloads`. Until it exists the Radarr pod still
 starts (the Secret is optional) but ntfy messages fail with an `ntfy send failed` log line (a 401/403 from ntfy counts as a failure).
 
 ## Tests
 
 `sh scripts/tests/radarr-guard-test.sh` (also run by `python3 -m pytest scripts/tests/test_radarr_guard.py`)
 covers the decision table (25 of 110 min delete, 86 of 173 delete, 172 of 173 keep, unknown runtime keep,
-expected 15 keep), the event flow with stub `ffprobe` and `curl` (needs `jq`), the settings check, a failing ntfy call and the
+expected 15 keep), the event flow with stub `ffprobe` and `curl` (needs `jq`), the settings check, the retry cap with an unwritable counter, a failing ntfy call and the
 connection job (create, up to date, repair after a path change).

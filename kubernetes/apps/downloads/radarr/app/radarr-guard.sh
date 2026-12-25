@@ -102,9 +102,13 @@ state_count() {
   printf '%s\n' "$_c"
 }
 
+# state_bump MOVIE: raises the counter and reads it back. Fails when the counter did not go up,
+# so the caller can refuse to delete (an uncounted delete would let the retry cap fail open).
 state_bump() {
-  mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
-  printf '%s\n' "$(($(state_count "$1") + 1))" >"$GUARD_STATE_DIR/movie-$1.count" 2>/dev/null || true
+  _old=$(state_count "$1")
+  mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 1
+  printf '%s\n' "$((_old + 1))" >"$GUARD_STATE_DIR/movie-$1.count" 2>/dev/null || return 1
+  [ "$(state_count "$1")" -gt "$_old" ]
 }
 
 # The "grabbed" history record with exactly this download id; empty id or no match gives nothing.
@@ -126,9 +130,11 @@ redownload_problem() {
   _un=$(printf '%s' "$API_BODY" | jq -r '.autoUnmonitorPreviouslyDownloadedMovies | if . == null then empty else tostring end')
   api GET /api/v3/config/downloadclient || { echo "cannot read Download Client settings (HTTP $API_CODE)"; return 0; }
   _re=$(printf '%s' "$API_BODY" | jq -r '.autoRedownloadFailed | if . == null then empty else tostring end')
+  _ri=$(printf '%s' "$API_BODY" | jq -r '.autoRedownloadFailedFromInteractiveSearch | if . == null then empty else tostring end')
   _prob=
   [ "$_un" = false ] || _prob="Unmonitor Deleted Movies is on or unknown (the movie would stay unmonitored and never be searched)"
   [ "$_re" = true ] || _prob="${_prob:+$_prob; }Redownload Failed is off or unknown (no new search would start)"
+  [ "$_ri" = true ] || _prob="${_prob:+$_prob; }Redownload Failed from Interactive Search is off or unknown (a manually grabbed release would not be replaced)"
   printf '%s\n' "$_prob"
 }
 
@@ -172,6 +178,13 @@ guard_run() {
   [ "$verdict" = delete ] || return 0
 
   summary="$title: file is $((actual / 60)) min, expected $expected min"
+  case $GUARD_MAX_DELETES in
+    '' | *[!0-9]*)
+      notify "Radarr guard: short file, not removed" "$summary. GUARD_MAX_DELETES is not a number, so nothing was deleted. Check it by hand."
+      log "$title: GUARD_MAX_DELETES is not a number; nothing deleted"
+      return 0
+      ;;
+  esac
   count=$(state_count "$mid")
   if [ "$count" -ge "$GUARD_MAX_DELETES" ]; then
     notify "Radarr guard: keeping a short file" "$summary. Already deleted $count releases for this movie; keeping this one. Check it by hand."
@@ -200,12 +213,16 @@ guard_run() {
     log "$title: not deleted, $problem"
     return 0
   fi
+  if ! state_bump "$mid"; then
+    notify "Radarr guard: short file, not removed" "$summary. The retry counter could not be written, so nothing was deleted. Check it by hand."
+    log "$title: retry counter not writable; nothing deleted"
+    return 0
+  fi
   if ! api DELETE "/api/v3/moviefile/$fid"; then
     notify "Radarr guard: delete failed" "$summary. Deleting the file failed (HTTP $API_CODE). Nothing else was done."
     log "$title: delete file $fid failed (HTTP $API_CODE)"
     return 0
   fi
-  state_bump "$mid"
   if api POST "/api/v3/history/failed/$hid"; then
     notify "Radarr guard: fake release removed" "$summary. Deleted and blocklisted; Radarr searches the next release ($((count + 1)) of $GUARD_MAX_DELETES)."
     log "$title: deleted file $fid and blocklisted history $hid"
@@ -219,7 +236,13 @@ guard_run() {
 # Create or update the Custom Script connection (On File Import and On File Upgrade).
 ensure_connection() {
   command -v jq >/dev/null 2>&1 || { log "jq missing"; return 1; }
-  api GET /api/v3/notification/schema || { log "schema read failed (HTTP $API_CODE)"; return 1; }
+  [ -n "${RADARR__AUTH__APIKEY:-}" ] || { log "no API key"; return 1; }
+  if ! api GET /api/v3/notification/schema; then
+    # 000: no HTTP answer at all (Radarr scaled to 0, restarting); the next hourly run retries
+    [ "$API_CODE" != 000 ] || { log "Radarr unreachable, skipping"; return 0; }
+    log "schema read failed (HTTP $API_CODE)"
+    return 1
+  fi
   base=$(printf '%s' "$API_BODY" | jq -c '[.[] | select(.implementation == "CustomScript")] | first')
   api GET /api/v3/notification || { log "connection list failed (HTTP $API_CODE)"; return 1; }
   have=$(printf '%s' "$API_BODY" | jq -c --arg n "$GUARD_CONNECTION_NAME" '[.[] | select(.name == $n)] | first // empty')

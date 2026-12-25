@@ -57,13 +57,15 @@ while [ $# -gt 0 ]; do
   shift
 done
 echo "$method $url${data:+ $data}" >>"$STUB_CALLS"
+[ -z "${STUB_DOWN:-}" ] || exit 7
 case $url in
   *ntfy*) [ -z "${STUB_NTFY_FAIL:-}" ] || [ "$fflag" = 0 ] || exit 22 ;;
 esac
 case $url in
   *config/mediamanagement*) printf '{"autoUnmonitorPreviouslyDownloadedMovies":%s}\n200\n' "${STUB_UNMONITOR:-false}" ;;
-  *config/downloadclient*) printf '{"autoRedownloadFailed":%s}\n200\n' "${STUB_REDOWNLOAD:-true}" ;;
-  */notification/schema) printf '[{"implementation":"Webhook","fields":[]},{"implementation":"CustomScript","name":"","fields":[{"name":"path","value":""}]}]\n200\n' ;;
+  *config/downloadclient*) printf '{"autoRedownloadFailed":%s,"autoRedownloadFailedFromInteractiveSearch":%s}\n200\n' "${STUB_REDOWNLOAD:-true}" "${STUB_INTERACTIVE:-true}" ;;
+  */notification/schema) [ -z "${STUB_SCHEMA_500:-}" ] || { printf '{}\n500\n'; exit 0; }
+    printf '[{"implementation":"Webhook","fields":[]},{"implementation":"CustomScript","name":"","fields":[{"name":"path","value":""}]}]\n200\n' ;;
   */notification) if [ "$method" = GET ]; then cat "$STUB_NOTIF"; else printf '{}\n'; fi; printf '200\n' ;;
   */notification/*) printf '{}\n200\n' ;;
   *history/movie*) printf '[{"id":41,"downloadId":"OLD","date":"2026-01-01"},{"id":42,"downloadId":"DL1","date":"2026-02-01"}]\n200\n' ;;
@@ -76,7 +78,7 @@ chmod +x "$tmp/bin/ffprobe" "$tmp/bin/curl"
 run() { # duration dryrun [download id] -> calls file
   : >"$tmp/calls"
   PATH="$tmp/bin:$PATH" STUB_CALLS="$tmp/calls" STUB_NOTIF="$tmp/notif.json" STUB_DURATION=$1 RADARR_GUARD_DRYRUN=$2 \
-    GUARD_STATE_DIR="$tmp/state" RADARR__AUTH__APIKEY=secret-key-value NTFY_TOKEN=secret-token \
+    GUARD_STATE_DIR="${T_STATE:-$tmp/state}" RADARR__AUTH__APIKEY=secret-key-value NTFY_TOKEN=secret-token \
     radarr_eventtype=Download radarr_movie_id=7 radarr_moviefile_id=9 radarr_moviefile_path="$tmp/movie.mkv" \
     radarr_download_id=${3-DL1} radarr_movie_title=Fake \
     RADARR_GUARD_SOURCE_ONLY=0 sh "$guard" 2>"$tmp/err"
@@ -126,6 +128,25 @@ if command -v jq >/dev/null 2>&1; then
   check "dry run warns about settings" "1" "$(grep -c 'would refuse' "$tmp/state/guard.log")"
   check "dry run with bad settings deletes nothing" "0" "$(grep -c -e DELETE -e 'POST .*history' "$tmp/calls")"
 
+  STUB_INTERACTIVE=false run 1500 0
+  check "interactive redownload off: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
+  check "interactive redownload off: one alert" "1" "$(ntfy_count)"
+
+  # The counter cannot be written (its parent is a regular file): nothing may be deleted.
+  : >"$tmp/notadir"
+  n=0
+  for _i in 1 2 3 4 5; do
+    (T_STATE="$tmp/notadir/state"; run 1500 0)
+    n=$((n + $(grep -c DELETE "$tmp/calls")))
+  done
+  check "unwritable counter: 5 fakes, 0 deletes" "0" "$n"
+  check "unwritable counter: one alert per run" "1" "$(ntfy_count)"
+  # A non-numeric cap means do not delete.
+  rm -rf "$tmp/state"
+  (GUARD_MAX_DELETES=abc; export GUARD_MAX_DELETES; run 1500 0)
+  check "non-numeric GUARD_MAX_DELETES: nothing deleted" "0" "$(grep -c -e "DELETE http" -e "POST http.*history" "$tmp/calls")"
+  check "non-numeric GUARD_MAX_DELETES: one alert" "1" "$(ntfy_count)"
+
   STUB_NTFY_FAIL=1 run 1500 1
   check "ntfy failure is logged" "1" "$(grep -c 'ntfy send failed' "$tmp/err")"
 
@@ -143,6 +164,11 @@ if command -v jq >/dev/null 2>&1; then
   echo '[{"id":5,"name":"Radarr Guard","implementation":"CustomScript","onGrab":false,"onDownload":true,"onUpgrade":true,"fields":[{"name":"path","value":"/old/path.sh"}]}]' >"$tmp/notif.json"
   conn
   check "connection: repaired after path change" "1" "$(grep -c 'PUT .*/api/v3/notification/5 .*/scripts/radarr-guard.sh' "$tmp/calls")"
+  rc=0; (STUB_DOWN=1; export STUB_DOWN; conn) || rc=$?
+  check "radarr unreachable: exit 0 (rc)" "0" "$rc"
+  check "radarr unreachable: logged" "1" "$(grep -c 'Radarr unreachable, skipping' "$tmp/err")"
+  rc=0; (STUB_SCHEMA_500=1; export STUB_SCHEMA_500; conn) || rc=$?
+  check "real API error: exit 1" "1" "$rc"
 else
   echo "skip event flow: jq not installed"
 fi
