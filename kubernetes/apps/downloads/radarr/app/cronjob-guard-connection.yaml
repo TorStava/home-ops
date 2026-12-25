@@ -1,0 +1,56 @@
+---
+# Keeps the Radarr "Radarr Guard" Custom Script connection in place (Radarr stores connections in
+# its database, not in Git). Idempotent: creates it, or fixes its triggers and script path.
+# Runs the same script file the connection points to. Needs curl and jq in the Radarr image.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: radarr-guard-connection
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile: { type: RuntimeDefault }
+            runAsNonRoot: true
+            runAsUser: 568
+            runAsGroup: 568
+          containers:
+            - name: ensure
+              image: ghcr.io/home-operations/radarr:7.1.0.10948@sha256:d259bde2be6b1997c1832cf981d50017f919b305ed3dc9ce445c4661956553f3
+              command: ["/bin/sh", "/scripts/radarr-guard.sh", "ensure-connection"]
+              env:
+                - name: RADARR_URL
+                  value: http://radarr.downloads.svc.cluster.local
+                - name: GUARD_STATE_DIR
+                  value: /nonexistent
+              envFrom:
+                - secretRef:
+                    name: radarr-secret
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests:
+                  cpu: 10m
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: radarr-guard

@@ -48,6 +48,9 @@ A point-in-time backup of Kubernetes API state. The Talos backup job encrypts it
 **Gateway certificate probe**:
 A blackbox-exporter `Probe` that reads the certificate one gateway (internal, external or direct) serves for a representative host; it feeds the `GatewayCert*` alerts (`docs/cert-expiry.md`).
 
+**Radarr import guard**:
+A Radarr Custom Script connection that checks each imported movie's duration with ffprobe and, when it is far shorter than the movie's runtime, deletes the file and blocklists the release. It starts in dry run (`docs/runbooks/radarr-import-guard.md`).
+
 ## Container images
 
 **Pull-through cache** — A registry mirror that downloads image manifests and blobs on demand and stores them for later pulls. See the [node cache](docs/registry-cache.md) and [runner cache](docs/runbooks/runner-cache.md) guides.
