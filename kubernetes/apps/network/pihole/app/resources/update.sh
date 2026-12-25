@@ -81,6 +81,12 @@ to_add="$(comm -13 /tmp/current.list /tmp/tholinka.list)"
 echo "Inserting new tholinka.github.io lists into db: $to_add"
 echo "$to_add" | xargs -I{} pihole-FTL sql /etc/pihole/gravity.db "INSERT INTO adlist (address, comment, enabled, type) VALUES ('{}', 'tholinka.github.io, added `date +%F`', 1, 0);"
 
+### Regex deny entries
+# blocks every Alphonso subdomain (LG TV automatic content recognition); the lists only cover some of them
+echo;
+echo "Ensuring regex deny entries"
+pihole-FTL sql /etc/pihole/gravity.db "INSERT OR IGNORE INTO domainlist (type, domain, enabled, comment) VALUES (3, '(\.|^)alphonso\.tv$', 1, 'LG TV ACR Alphonso');"
+
 echo;
 echo "Running pihole gravity"
 echo;
