@@ -20,12 +20,12 @@ for x265 files, so it is not used) and compares with the movie's runtime in Rada
 - Duration under 70% of the expected runtime: a fake.
 - A fake is deleted (`DELETE /api/v3/moviefile/{id}`), its release is blocklisted and a new search starts
   (`POST /api/v3/history/failed/{id}` on the grab record, which with `autoRedownloadFailed` grabs the next
-  release). This only yields a replacement when two Radarr settings allow it, so the guard reads them
+  release). This only yields a replacement when three Radarr settings allow it, so the guard reads them
   before every delete (`GET /api/v3/config/mediamanagement` and `/config/downloadclient`): Media
   Management "Unmonitor Deleted Movies" must be off (otherwise Radarr unmonitors the movie when the file is
   deleted through the API and never searches it) and Download Clients "Redownload Failed" and "Redownload
   Failed from Interactive Search" must be on.
-  If either is wrong, or unreadable, the guard deletes nothing and sends an alert naming the setting.
+  If any is wrong, or unreadable, the guard deletes nothing and sends an alert naming the setting.
 - At most 3 automatic deletes per movie (counter in `/config/radarr-guard/movie-<id>.count`). On the fourth
   fake the file is kept and only an alert is sent. The counter is written and read back before the delete:
   if it cannot be raised, or `GUARD_MAX_DELETES` is not a number, nothing is deleted and an alert is sent.
@@ -45,7 +45,7 @@ Anything but `0` is a dry run: the script probes the file, reads the API and sen
 "(dry run)", but deletes and blocklists nothing and does not count.
 
 0. Before anything else, set Settings, Media Management, "Unmonitor Deleted Movies" to off and Settings,
-   Download Clients, "Redownload Failed" to on. A dry-run message that says "Would NOT delete" names the
+   Download Clients, "Redownload Failed" and "Redownload Failed from Interactive Search" to on. A dry-run message that says "Would NOT delete" names the
    setting that is still wrong.
 1. After the merge, check the connection exists (Radarr, Settings, Connect, "Radarr Guard", triggers On File
    Import and On File Upgrade). Run it now with
