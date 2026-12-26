@@ -45,7 +45,7 @@ Check Script Tests against fakes. Read the linked doc before the first run.
 | Script | Purpose | Tests | Run |
 |---|---|---|---|
 | [bootstrap-apps.sh](bootstrap-apps.sh) | First install: waits for the nodes, applies namespaces, SOPS secrets and CRDs, then syncs the Helm releases. | shellcheck only | `task bootstrap:apps` |
-| [securitycontext-inventory.py](securitycontext-inventory.py) | Lists every HelmRelease with the securityContext its values set; reads manifests only ([docs](../docs/security-context-audit.md)). | none | `python3 scripts/securitycontext-inventory.py [--count]` |
+| [securitycontext-inventory.py](securitycontext-inventory.py) | Lists every HelmRelease with the securityContext its values set; reads manifests only ([docs](../docs/security-context-audit.md)). | none | `python3 scripts/securitycontext-inventory.py [--count]` (last column: containers with probes) |
 | [tools-takedown](tools-takedown) | Takes tools in the tools zone dark and restores them from a snapshot ([docs](../docs/tools-takedown.md)). Needs kubectl and flux. | `tests/test_tools_takedown.py` | `scripts/tools-takedown status` |
 | [wp-test-stack](wp-test-stack) | Ephemeral WordPress test stacks in the `wp-test` namespace ([docs](../docs/wp-test.md)). Needs a stack-manager kubeconfig and `WP_TEST_DOMAIN`. | `test-wp-test-stack` | `scripts/wp-test-stack list` |
 | [test-wp-test-stack](test-wp-test-stack) | Integration test for `wp-test-stack` and the reaper, against a throwaway cluster ([docs](../docs/wp-test.md)). | itself | `KUBECONFIG=... WP_TEST_DOMAIN=example.test scripts/test-wp-test-stack` |
