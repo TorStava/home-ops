@@ -30,7 +30,7 @@ spec:
                   - ALL
             image:
               repository: ghcr.io/arabcoders/watchstate
-              tag: master@sha256:e555a32ecfe18f82cb39c4409172ec545c0650f35f3a439900d1549360c3b42d
+              tag: master@sha256:0c979468b5f5f666038a861fbfd83bb5bd4e1eab3077f3c7828afd43d594874d
             probes:
               liveness: &probes
                 enabled: true
