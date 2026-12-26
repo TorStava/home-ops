@@ -59,4 +59,3 @@ secret.yaml
 # Python
 __pycache__/
 *.pyc
-!/docs/linkwarden-ai.md

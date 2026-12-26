@@ -39,10 +39,15 @@ spec:
               RADARR__LOG__LEVEL: info
               RADARR__SERVER__PORT: &port 80
               RADARR__UPDATE__BRANCH: develop
+              # Import guard (docs/runbooks/radarr-import-guard.md): "0" turns deleting on.
+              RADARR_GUARD_DRYRUN: "1"
               TZ: ${TIMEZONE}
             envFrom:
               - secretRef:
                   name: radarr-secret
+              - secretRef:
+                  name: radarr-guard
+                  optional: true
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -92,5 +97,12 @@ spec:
         path: ${NAS_PATH}/data
         globalMounts:
           - path: /mnt/data
+      guard-script:
+        type: configMap
+        name: radarr-guard
+        defaultMode: 365 # 0555: Radarr runs the script directly
+        globalMounts:
+          - path: /scripts
+            readOnly: true
       tmp:
         type: emptyDir

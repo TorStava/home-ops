@@ -35,7 +35,6 @@ resources:
   - ./jellyfin/ks.yaml
   - ./joplin/ks.yaml
   - ./karakeep/ks.yaml
-  - ./linkwarden/ks.yaml
   - ./localai/ks.yaml
   - ./mermaid/ks.yaml
   - ./n8n/ks.yaml

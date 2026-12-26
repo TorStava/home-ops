@@ -107,7 +107,6 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | jellyfin | self-hosted | jellyfin | internal | yes | yes | volsync-system/volsync |
 | joplin | self-hosted | postgres-init, server | internal | no | yes | database/postgres-cluster |
 | karakeep | self-hosted | karakeep, karakeep-chrome, meilisearch | internal | yes | yes | volsync-system/volsync |
-| linkwarden | self-hosted | linkwarden, postgres-init | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
 | localai | self-hosted | localai | internal | yes | yes | volsync-system/volsync |
 | mermaid | self-hosted | mermaid-live-editor | internal | no | yes | — |
 | n8n | self-hosted | n8n, postgres-init | internal | yes | yes | database/postgres-cluster, observability/keda, openebs-system/openebs, volsync-system/volsync |

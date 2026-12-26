@@ -7,9 +7,6 @@ link points at a file that does not exist.
 Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons for agents are in
 [`.claude/rules/`](../.claude/rules/).
 
-After one successful nightly `authentik-blueprint-sync` run following the Komga removal, remove
-`cleanup-komga.yaml` and its ConfigMap generator entry from the [Authentik app](../kubernetes/apps/security/authentik/README.md).
-
 ## Runbooks and operator notes
 
 - [App inventory](apps.md): generated app, route, backup, monitoring and dependency overview.
@@ -20,6 +17,7 @@ After one successful nightly `authentik-blueprint-sync` run following the Komga 
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
 - [Talos and Kubernetes upgrade](runbooks/upgrade-talos-kubernetes.md): pause, preflight, Talos then Kubernetes, checks after each step, resume and rollback.
+- [Radarr import guard](runbooks/radarr-import-guard.md): delete and blocklist fake releases on import, how to flip dry run and undo.
 - [CNPG scratch restore](runbooks/restore-cnpg.md): restore one Postgres cluster from its Barman Cloud backup into a throwaway namespace, compare row counts, delete it.
 - [VolSync app restore](runbooks/restore-volsync.md): restore one app's volume from its local or remote restic backup, with `task volsync:restore` or by hand.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
@@ -43,7 +41,6 @@ After one successful nightly `authentik-blueprint-sync` run following the Komga 
 - [Wallos](wallos.md) covers private first-run setup, optional browser push reminders and backup checks.
 - [Headlamp](headlamp.md) covers Authentik sign-in and first-run Kubernetes API setup.
 - [Immich metrics](immich-metrics.md): what the Immich metrics endpoints expose and how they are scraped.
-- [Linkwarden AI tagging](linkwarden-ai.md): automatic tags, added without approval, from the in-cluster Ollama, model and switch-on steps.
 - [Karakeep AI tagging](runbooks/karakeep-ai.md): tagging through in-cluster Ollama, schema fallback, import settings to lower, regenerating tags.
 - [Immich direct upload](immich-direct.md): a second address for large phone uploads that bypasses Cloudflare.
 - [Immich metrics targets](immich-metrics.md): the two metrics ports the ServiceMonitor scrapes.
