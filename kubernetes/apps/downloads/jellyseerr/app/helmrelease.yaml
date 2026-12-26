@@ -39,6 +39,9 @@ spec:
             resources:
               requests:
                 cpu: 500m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
     defaultPodOptions:
       # The pod sandbox reaps orphaned processes; the Seerr image has no init.
       shareProcessNamespace: true

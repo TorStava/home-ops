@@ -42,6 +42,8 @@ spec:
               requests:
                 cpu: 1000m
                 memory: 512Mi
+              limits:
+                memory: 12Gi
     defaultPodOptions:
       securityContext:
         seccompProfile: { type: RuntimeDefault }

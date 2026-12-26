@@ -38,6 +38,11 @@ spec:
                   periodSeconds: 10
               readiness: *probes
               startup: *probes
+            resources:
+              requests:
+                memory: 256Mi
+              limits:
+                memory: 2Gi
     service:
       app:
         ports:

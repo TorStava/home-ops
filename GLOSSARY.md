@@ -61,6 +61,9 @@ A Radarr Custom Script connection that checks each imported movie's duration wit
 A Kubernetes controller that reconciles Talos and Kubernetes version requests. See the
 [cluster upgrade decision](docs/adr/0008-manual-talos-kubernetes-upgrades.md).
 
+**Memory limit**
+The `limits.memory` of a container: past it the kernel OOM-kills that container, not its neighbours. Set at about 1.5x the 30-day peak, with no CPU limit. See [container memory limits](docs/memory-limits.md).
+
 ## Networking
 
 **Host networking** — A pod shares the node's network namespace and
