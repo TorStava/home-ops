@@ -52,6 +52,11 @@ spec:
           envFrom:
             - secretRef:
                 name: *secret
+          resources:
+            requests:
+              memory: 64Mi
+            limits:
+              memory: 256Mi
       autoscaling: &autoscaling
         enabled: true
         minReplicas: 1

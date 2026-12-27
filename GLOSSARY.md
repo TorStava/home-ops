@@ -62,7 +62,7 @@ A Kubernetes controller that reconciles Talos and Kubernetes version requests. S
 [cluster upgrade decision](docs/adr/0008-manual-talos-kubernetes-upgrades.md).
 
 **Memory limit**
-The `limits.memory` of a container: past it the kernel OOM-kills that container, not its neighbours. Set at about 1.5x the 30-day peak, with no CPU limit. See [container memory limits](docs/memory-limits.md).
+The `limits.memory` of a container: past it the kernel OOM-kills that container, not its neighbours. Target is 1.5x the 30-day peak, with no CPU limit; current values are provisional until peaks are read (#1327). See [container memory limits](docs/memory-limits.md).
 
 ## Networking
 

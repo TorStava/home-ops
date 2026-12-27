@@ -110,7 +110,8 @@ spec:
                 cpu: 100m
                 memory: 256Mi
               limits:
-                memory: 1Gi
+                # covers the 512Mi shm emptyDir (charged to this container) plus FTL headroom
+                memory: 1536Mi
           exporter: &exporter
             image:
               repository: ekofr/pihole-exporter
