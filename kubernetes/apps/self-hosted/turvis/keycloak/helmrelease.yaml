@@ -5,7 +5,6 @@ kind: HelmRelease
 metadata:
   name: &app turvis-keycloak
 spec:
-  timeout: 10m
   interval: 1h
   # Ready comes only after start, stop, offline bootstrap-admin, second start, provisioning, the SSO
   # realm check and cleanup (the image's smoke test, on a CI runner, waits up to two times 300 s): the
