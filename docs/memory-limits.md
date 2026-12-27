@@ -21,7 +21,7 @@ type where it had none, and errs high on purpose: the request-to-limit ratio run
 to 16.4x (tdarr node), most rows at 4x or 8x. The tightening is tracked on issue 1327: requests near the
 median and limits at 1.5x the 30-day peak working set. Part 2 (#1328) is still open.
 
-Two limits rest on estimates that only show under load: esphome (2Gi, an ESP-IDF compile, no CPU limit) and
+Two limits rest on estimates that only show under load: esphome (2Gi, an ESP-IDF compile, no CPU limit; `ESPHOME_DEFAULT_COMPILE_PROCESS_LIMIT=4` caps parallel compilers, because ESPHome sets no cap and the pod sees every host CPU) and
 the tdarr node (4Gi, transcodes). The post-merge checklist below exercises both.
 
 ### Every limit

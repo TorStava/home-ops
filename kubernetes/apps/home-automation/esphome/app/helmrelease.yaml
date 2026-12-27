@@ -27,6 +27,9 @@ spec:
             image:
               repository: ghcr.io/esphome/esphome
               tag: 2026.10.1
+            env:
+              # The pod sees every host CPU; without a cap ninja starts ~80 compilers and the 2Gi limit OOMs.
+              ESPHOME_DEFAULT_COMPILE_PROCESS_LIMIT: "4"
             probes:
               liveness: &probes
                 enabled: true
