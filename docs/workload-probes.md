@@ -41,10 +41,13 @@ failed liveness probe is safe for its data, then add it in a PR of its own.
 - **penpot `exporter`:** liveness and startup probes only, no readiness probe. It shares a pod with the
   frontend, so a failed readiness probe would take the Penpot UI off its route; liveness restarts it instead.
 
+- **jellyseerr:** probes use `/api/v1/settings/public`, not `/api/v1/status`: the status call checks GitHub for a
+  new version, so a WAN or GitHub outage would make the pod unready and then restart it.
+
 ## Startup window and release timeout
 
 The startup window is `failureThreshold` x `periodSeconds`. It must stay below the release's timeout
-(`spec.timeout`, or `spec.upgrade.timeout` when set; Helm's default is 5m). A release that is still not Ready
+(`spec.timeout`, or `spec.install.timeout` and `spec.upgrade.timeout` when set; Helm's default is 5m). A release that is still not Ready
 when the timeout ends fails, and with `upgrade.remediation.strategy: rollback` Helm puts the old image back,
 possibly onto a database the new version already migrated. Set `spec.timeout` when you add a long startup probe.
 

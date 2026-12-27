@@ -40,7 +40,7 @@ spec:
                 custom: true
                 spec:
                   httpGet:
-                    path: /
+                    path: /health
                     port: 8191
                   periodSeconds: 30
                   timeoutSeconds: 5
@@ -50,7 +50,7 @@ spec:
                 custom: true
                 spec:
                   httpGet:
-                    path: /
+                    path: /health
                     port: 8191
                   periodSeconds: 10
                   timeoutSeconds: 5
@@ -60,7 +60,7 @@ spec:
                 custom: true
                 spec:
                   httpGet:
-                    path: /
+                    path: /health
                     port: 8191
                   periodSeconds: 10
                   timeoutSeconds: 5

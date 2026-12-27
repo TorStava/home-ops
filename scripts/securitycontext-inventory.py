@@ -3,7 +3,7 @@
 
 Usage: python3 scripts/securitycontext-inventory.py [--count]
 Needs PyYAML. Read from the manifests only; a chart or image may add defaults the values do not show.
-Columns: path (namespace/app/...), release, chart, user, seccomp, caps, rootfs, privileged, ports<1024, probes.
+Columns: path (namespace/app/...), release, chart, user, seccomp, caps, rootfs, privileged, probes.
 probes is `with/total` for the containers of long-running controllers (not cronjob or job); `-` when there are none.
 """
 import pathlib
