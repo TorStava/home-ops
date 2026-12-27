@@ -58,10 +58,10 @@ Containers with a startup probe (generated from the manifests; re-check it when 
 | `downloads/lidarr` | `app` | 5m | 15m | yes |
 | `downloads/maintainerr` | `app` | 2m30s | 5m (default) | yes |
 | `downloads/prowlarr` | `app` | 5m | 10m | yes |
-| `downloads/qbittorrent` | `app` | 5m | 5m (default) | **no** |
+| `downloads/qbittorrent` | `app` | 5m | 10m | yes |
 | `downloads/radarr-4k` | `app` | 5m | 10m | yes |
 | `downloads/radarr` | `app` | 5m | 10m | yes |
-| `downloads/recyclarr` | `app` | 5m | 5m (default) | **no** |
+| `downloads/recyclarr` | `app` | 5m | 10m | yes |
 | `downloads/sonarr-4k` | `app` | 5m | 10m | yes |
 | `downloads/sonarr` | `app` | 5m | 10m | yes |
 | `downloads/tubearchivist` | `app` | 10m | 15m | yes |
@@ -73,7 +73,7 @@ Containers with a startup probe (generated from the manifests; re-check it when 
 | `self-hosted/affine` | `app` | 2m30s | 15m | yes |
 | `self-hosted/afterword` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/audiobookshelf` | `main` | 1m | 5m (default) | yes |
-| `self-hosted/bookorbit` | `app` | 5m | 5m (default) | **no** |
+| `self-hosted/bookorbit` | `app` | 5m | 10m | yes |
 | `self-hosted/changedetection` | `app` | 2m | 5m (default) | yes |
 | `self-hosted/collabora` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/docmost` | `app` | 2m30s | 5m (default) | yes |
@@ -97,13 +97,11 @@ Containers with a startup probe (generated from the manifests; re-check it when 
 | `self-hosted/tandoor` | `main` | 10m | 15m | yes |
 | `self-hosted/turvis` | `app` | 5m | 10m | yes |
 | `self-hosted/turvis/garage` | `app` | 2m | 5m (default) | yes |
-| `self-hosted/turvis/keycloak` | `app` | 5m | 10m | yes |
+| `self-hosted/turvis/keycloak` | `app` | 5m | 15m | yes |
 | `self-hosted/umami` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/vikunja` | `app` | 2m30s | 10m | yes |
 | `self-hosted/wallos` | `app` | 2m | 5m (default) | yes |
 
-The rows marked **no** have a window equal to the default timeout. They predate this change and are left for a
-PR of their own.
 
 ## Adding a probe
 
