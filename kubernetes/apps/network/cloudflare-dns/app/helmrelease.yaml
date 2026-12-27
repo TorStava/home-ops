@@ -54,11 +54,6 @@ spec:
       # Tools zone: the default keeps this shared Kustomization building when the key is missing.
       - "${SECRET_DOMAIN_TOOLS:-tools.invalid}"
       # The BackupRidge test zone is NOT here: its own instance (helmrelease-brtest.yaml) owns the two test names.
-    resources:
-      requests:
-        memory: 32Mi
-      limits:
-        memory: 128Mi
     serviceMonitor:
       enabled: true
     podAnnotations:

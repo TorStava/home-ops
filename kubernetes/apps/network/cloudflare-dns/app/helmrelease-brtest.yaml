@@ -53,11 +53,6 @@ spec:
     domainFilters:
       - "wptest-a.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
       - "wptest-b.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
-    resources:
-      requests:
-        memory: 32Mi
-      limits:
-        memory: 128Mi
     serviceMonitor:
       enabled: true
     podAnnotations:
