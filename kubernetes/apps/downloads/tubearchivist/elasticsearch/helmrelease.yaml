@@ -41,7 +41,10 @@ spec:
             resources:
               requests:
                 cpu: 1000m
-                memory: 512Mi
+                memory: 9Gi
+              limits:
+                # 8G heap + default direct memory (heap/2) + metaspace and stacks
+                memory: 16Gi
     defaultPodOptions:
       securityContext:
         seccompProfile: { type: RuntimeDefault }
