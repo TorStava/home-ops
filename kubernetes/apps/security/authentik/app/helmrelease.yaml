@@ -52,6 +52,11 @@ spec:
           envFrom:
             - secretRef:
                 name: *secret
+          resources:
+            requests:
+              memory: 64Mi
+            limits:
+              memory: 256Mi
       autoscaling: &autoscaling
         enabled: true
         minReplicas: 1
@@ -65,6 +70,9 @@ spec:
       resources:
         requests:
           cpu: 300m
+          memory: 512Mi
+        limits:
+          memory: 2Gi
       metrics:
         enabled: true
         serviceMonitor:
@@ -74,6 +82,9 @@ spec:
       resources:
         requests:
           cpu: 300m
+          memory: 512Mi
+        limits:
+          memory: 2Gi
     prometheus:
       rules:
         enabled: true

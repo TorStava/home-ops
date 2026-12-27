@@ -6,6 +6,7 @@ metadata:
   name: recyclarr
 spec:
   interval: 1h
+  timeout: 10m
   chartRef:
     kind: OCIRepository
     name: app-template
@@ -71,6 +72,7 @@ spec:
                 memory: 512Mi
     defaultPodOptions:
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         runAsNonRoot: true
         runAsUser: 568
         runAsGroup: 568

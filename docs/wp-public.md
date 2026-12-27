@@ -72,7 +72,8 @@ and no delete. A dry run without the zone id selects no zone and proves nothing.
 
 Order: (1) the dry run as above, seen by the zone's owner; (2) check the live `cluster-secrets` holds
 `SECRET_CF_ZONE_ID_BRTEST`; (3) merge; (4) diff `dig` for MX, SPF, DMARC, DKIM and NS against the baseline;
-(5) `wp-public-edge apply`; (6) routes; (7) `wp-public-edge verify`, with the same `dig` diff after each apply.
+(5) `wp-public-edge diff`, the live read-only (GET-only) dry run: read each phase's `operation`, `matches_plan` and `warnings`. Stop if either phase shows `operation: replace` with `matches_plan: false` (an owned rule exists and differs from the plan), or if any warning cannot be explained. `replace` with `matches_plan: true` is a rerun after a partial apply and is fine;
+(6) `wp-public-edge apply`; (7) routes; (8) `wp-public-edge verify`, with the same `dig` diff after each apply.
 
 The cert-manager DNS-01 solver lists the zone too: it can write only `_acme-challenge` TXT records for the two
 certificate names.
@@ -85,9 +86,17 @@ probes the live sites:
 
     export WP_PUBLIC_HOSTS="wptest-a.<zone> wptest-b.<zone>"   # exactly these two names, same zone
     scripts/wp-public-edge plan                    # print the two rules
+    CLOUDFLARE_ZONE_ID=... CLOUDFLARE_API_TOKEN=... scripts/wp-public-edge diff  # dry run: inspect rules, positions and warnings
     CLOUDFLARE_ZONE_ID=... CLOUDFLARE_API_TOKEN=... scripts/wp-public-edge apply
     # publish the routes (tunnel entries, CNAMEs), wait until the sites answer
     scripts/wp-public-edge verify                  # blocks the caller's IP for 10 minutes
+
+`diff` reads only the two phase entrypoints. Its JSON preview reports the current rules in order, the add or
+replace operation, the number of other rules kept, and the one-based `current_position` and `resulting_position`
+of each owned rule, and `matches_plan` (true only when the current owned rule already equals the planned one). A missing owned rule has a `null` current position and is appended at the end of its phase.
+`apply` replaces existing owned rules in place, preserving the order of the other rules. Review the `warnings`
+array before applying. Every other enabled skip rule and any earlier enabled non-log rule are flagged based on action and position; a skip rule in the custom phase whose phases include the rate-limit phase is flagged under the rate-limit phase. Disabled rules are not flagged.
+Review their expression overlap, scope and effect on rule evaluation manually.
 
 The login limit counts per IP and Cloudflare data centre, not per hostname: both test hosts share one counter and
 one 10 minute mitigation. `verify` therefore runs in a fixed order. (1) Baselines on both hosts, before anything is

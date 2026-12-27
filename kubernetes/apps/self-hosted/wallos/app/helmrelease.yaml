@@ -71,6 +71,11 @@ spec:
           - name: internal
             namespace: kube-system
             sectionName: https
+        annotations:
+          gethomepage.dev/enabled: "true"
+          gethomepage.dev/group: Documents
+          gethomepage.dev/name: Wallos
+          gethomepage.dev/icon: wallos.png
         rules:
           # Protect first-user registration. Open the UI after bootstrap (docs/wallos.md).
           - matches:

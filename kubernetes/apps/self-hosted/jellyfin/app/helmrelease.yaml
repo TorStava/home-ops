@@ -42,6 +42,11 @@ spec:
                   periodSeconds: 10
               readiness: *probes
               startup: *probes
+            resources:
+              requests:
+                cpu: 250m
+              limits:
+                cpu: "8"
     service:
       app:
         ports:

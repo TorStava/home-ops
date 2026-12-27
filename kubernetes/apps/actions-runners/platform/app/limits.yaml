@@ -1,19 +1,20 @@
-# Room for the controller, about 20 listeners (including Docker) and job pods.
-# At 20 listeners, their CPU limits and the controller consume 10.5 of 16 CPUs.
-# Quota still gates job concurrency. Each ordinary runner has a 3 CPU limit.
+# The controller and all listeners share this quota with ordinary runners.
+# Docker job pods have a separate quota.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
   name: actions-runners
 spec:
   hard:
-    pods: "32"
-    requests.cpu: "8"
-    limits.cpu: "16"
-    requests.memory: 16Gi
-    limits.memory: 32Gi
-    requests.ephemeral-storage: 20Gi
-    limits.ephemeral-storage: 40Gi
+    # 60 jobs, 33 listeners and one controller plus 10% rounded up.
+    # The 34 non-job pods take 256Mi / 1Gi each from the LimitRange below.
+    pods: "104"
+    requests.cpu: 33385m
+    limits.cpu: "202"
+    requests.memory: 68Gi
+    limits.memory: 465Gi
+    requests.ephemeral-storage: 142Gi
+    limits.ephemeral-storage: 632Gi
 ---
 apiVersion: v1
 kind: LimitRange

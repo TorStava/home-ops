@@ -15,6 +15,8 @@ budgeting and transactions. See [ADR 0007](adr/0007-self-hosted-utilities.md).
 3. In Git, change the Wallos HelmRelease route match from `Exact /health.php` to
    `PathPrefix /`. After Flux reconciles, sign in through the internal Wallos hostname
    and confirm `/registration.php` redirects to sign-in in a private browser window.
+   The route carries the Homepage tile annotations (group Documents). The tile opens the
+   root of the Wallos hostname, so it shows a 404 until this step is merged.
 4. Add a sample monthly subscription with a future payment date and an uploaded logo.
    Check the next renewal on the dashboard or calendar.
 

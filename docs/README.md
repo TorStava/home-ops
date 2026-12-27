@@ -12,16 +12,25 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [App inventory](apps.md): generated app, route, backup, monitoring and dependency overview.
 
 - [Self-hosted Actions runners](actions-runners.md): ARC controller, runner scale sets, limits, egress and how to add a repository.
+- [Runner image cache](runbooks/runner-cache.md) covers NFS setup, public pulls, isolation, the Hub and MCR mirrors and the [manual daemon probe](runbooks/runner-cache-probe.sh).
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
+- [Container memory limits](memory-limits.md): the rule for `limits.memory`, every limit, the post-merge checklist and the OOM check.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
+- [Talos and Kubernetes upgrade](runbooks/upgrade-talos-kubernetes.md): pause, preflight, Talos then Kubernetes, checks after each step, resume and rollback.
+- [Radarr import guard](runbooks/radarr-import-guard.md): delete and blocklist fake releases on import, how to flip dry run and undo.
+- [CNPG scratch restore](runbooks/restore-cnpg.md): restore one Postgres cluster from its Barman Cloud backup into a throwaway namespace, compare row counts, delete it.
+- [VolSync app restore](runbooks/restore-volsync.md): restore one app's volume from its local or remote restic backup, with `task volsync:restore` or by hand.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [changedetection.io](changedetection.md): Playwright proxy, credential handling and first-run checks.
-- [Cluster upgrades](cluster-upgrades.md) covers Talos and Kubernetes preflight, execution and recovery.
+- [Cluster upgrades](cluster-upgrades.md) covers planning and the dry run for Talos and Kubernetes upgrades.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
 - [App pin cleanup](app-pin-cleanup.md): eligibility, rollout, and dry-run instructions for superseded image pins.
-- [CI check script tests](ci-check-tests.md): run the tests for the CI check scripts, and the checks themselves.
+- [CI check script tests](ci-check-tests.md): `task check` runs every CI check locally; the tests for the check scripts.
+- [ADR numbers check](ci-check-tests.md#adr-numbers): the CI check that fails a PR adding a duplicate or skipped ADR number.
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
+- [Scripts index](../scripts/README.md): every script in `scripts/`, the workflow that runs it and the command to run it locally.
+- [Image version pins](image-pins.md) covers digest verification and the `latest@sha256` audit.
 - [Kubeconform schema check](kubeconform.md): CRD-aware schema validation of the rendered cluster, its allow-list and known real findings.
 - [Alert rule tests](alert-rule-tests.md): promtool unit tests for the custom PrometheusRules, and how to add one.
 - [Scrutiny disk health](scrutiny.md): SMART coverage, alerts and first-reconcile checks.
@@ -34,6 +43,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Wallos](wallos.md) covers private first-run setup, optional browser push reminders and backup checks.
 - [Headlamp](headlamp.md) covers Authentik sign-in and first-run Kubernetes API setup.
 - [Immich metrics](immich-metrics.md): what the Immich metrics endpoints expose and how they are scraped.
+- [Karakeep AI tagging](runbooks/karakeep-ai.md): tagging through in-cluster Ollama, schema fallback, import settings to lower, regenerating tags.
 - [Immich direct upload](immich-direct.md): a second address for large phone uploads that bypasses Cloudflare.
 - [Immich metrics targets](immich-metrics.md): the two metrics ports the ServiceMonitor scrapes.
 - [Logs: backup of Loki's volume](logs-backup.md): VolSync schedules and restic repositories for Loki.
@@ -41,9 +51,11 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Maintainerr upgrades](maintainerr.md): where its state lives and what to check before an upgrade.
 - [Music Assistant namespace migration](music-assistant.md): the staged move to its own namespace.
 - [Cluster node exporter](node-exporter.md): the standalone HelmRelease and the access it needs.
+- [qBittorrent VPN](qbittorrent-vpn.md) covers DNS, the VPN health target and rollout checks.
 - [Registry pull-through cache](registry-cache.md) covers rollout, verification and rollback.
 - [Seerr migration and rollback](seerr.md): the one-way Jellyseerr migration and how to roll back.
 - [securityContext audit](security-context-audit.md): per-app pod and container context, what blocks hardening, and the apps hardened so far.
+- [Workload probes](workload-probes.md): which app-template containers have readiness, liveness and startup probes, which were skipped and why.
 - [Storage inventory](storage-inventory.md): every PVC with class, requested and used size, backup coverage, orphans and shrink candidates.
 - [Tools zone takedown](tools-takedown.md): take tools dark and restore them with `scripts/tools-takedown`; snapshots, held merges, exit codes.
 - [Tools zone takedown: state table](tools-takedown-state-table.md): design of the scripted takedown (#1428): states, snapshot format, resume rules.
@@ -51,7 +63,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Public design](design.md): how the public screens look and what they must meet.
 - [Talos reboot investigation](talos-reboot-investigation.md): runbook for an unexplained node reboot.
 - [Observability coverage](observability-coverage.md): which apps have metrics and dashboards, and the gaps.
-- [Trivy Operator](trivy-operator.md) covers image vulnerability reports, configuration audits and the production alert.
+- [Trivy Operator](trivy-operator.md) covers image vulnerability reports, configuration audits and the production alert, plus scan limits, RBAC and resume checks.
 - [Public WordPress test platform](wp-public.md): the `wp-public` namespace, its stacks and reset job.
 - [wp-test](wp-test.md): ephemeral WordPress test stacks for plugin development.
 
@@ -66,3 +78,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0007](adr/0007-self-hosted-utilities.md): Wallos for subscription renewals and Grocy for pantry stock.
 - [ADR 0008](adr/0008-manual-talos-kubernetes-upgrades.md) keeps Talos and Kubernetes upgrades operator-triggered.
 - [ADR 0009](adr/0009-gateway-client-address.md) records the trusted-hop decision for Cloudflare, LAN and direct ingress.
+- [ADR 0010](adr/0010-music-assistant-gateway.md) records the proxy path for the Music Assistant internal route.

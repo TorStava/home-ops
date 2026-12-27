@@ -68,6 +68,8 @@ spec:
               requests:
                 cpu: 200m
                 memory: 64Mi
+              limits:
+                memory: 512Mi
         containers:
           *app :
             image:
@@ -107,6 +109,9 @@ spec:
               requests:
                 cpu: 100m
                 memory: 256Mi
+              limits:
+                # covers the 512Mi shm emptyDir (charged to this container) plus FTL headroom
+                memory: 1536Mi
           exporter: &exporter
             image:
               repository: ekofr/pihole-exporter
@@ -122,6 +127,8 @@ spec:
               requests:
                 cpu: 10m
                 memory: 32Mi
+              limits:
+                memory: 128Mi
             probes:
               liveness: &exporter-probes
                 enabled: true

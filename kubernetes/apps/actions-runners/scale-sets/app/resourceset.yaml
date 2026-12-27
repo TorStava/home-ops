@@ -5,36 +5,71 @@ metadata:
   name: actions-runner-sets
   namespace: flux-system
 spec:
-  # One line per repository. Replace the disabled fixture when slot 3 is ready.
+  # Existing releases stay in their original namespace with inline URLs.
+  # New repositories need just a slot. The org input creates only a Docker set.
   inputs:
-    - { id: 3, disabled: true }
-  # Flux substitutes before this template runs. Resolve the URL later with
-  # valuesFrom in the Secret's namespace, installing into the runner namespace.
+    # Sets stay at one runner unless raised below (ids 4, 5 and 8). Raise a cap only
+    # while etcd WAL fsync p99 holds (see docs/actions-runners.md, "Raising caps").
+    - { id: 1, url: "${RUNNERS_REPO_1_URL}", maxRunners: 1 }
+    # Slot 2's Docker set keeps the runner label k3s-runner-docker.
+    - { id: 2, url: "${RUNNERS_REPO_2_URL}", docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 3, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 4, docker: true, maxRunners: 4, dockerMaxRunners: 4 }
+    - { id: 5, docker: true, maxRunners: 4, dockerMaxRunners: 4, dindCpuLimit: "6", dindMemoryLimit: 12Gi }
+    # Slots 6 and 7 duplicate the first two URLs. Keep their original labels.
+    - { id: 8, docker: true, maxRunners: 3, dockerMaxRunners: 3 }
+    - { id: 9, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 10, maxRunners: 1 }
+    - { id: 11, maxRunners: 1 }
+    - { id: 12, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 13, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 14, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 15, maxRunners: 1 }
+    - { id: 16, maxRunners: 1 }
+    - { id: 17, maxRunners: 1 }
+    # Slot 18 is a public repository: see docs/actions-runners.md, "Public repository slot".
+    - { id: 18, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 19, maxRunners: 1 }
+    - { id: 20, maxRunners: 1 }
+    - { id: 21, maxRunners: 1 }
+    - { id: 22, maxRunners: 1 }
+    - { id: 23, maxRunners: 1 }
+    - { id: 24, maxRunners: 1 }
+    - { id: org, url: "${RUNNERS_BR_ORG_URL}", maxRunners: 1, dockerMaxRunners: 1 }
   resourcesTemplate: |
     <<- if not (get inputs "disabled") >>
     <<- $id := inputs.id | toString >>
+    <<- $org := eq $id "org" >>
+    <<- $legacy := or (eq $id "1") (eq $id "2") >>
+    <<- $namespace := ternary "actions-runners" "flux-system" $legacy >>
     <<- $suffixes := list "" >>
-    <<- if eq (dig "docker" false inputs) true >>
+    <<- if $org >>
+    <<- $suffixes = list "-docker" >>
+    <<- else if eq (dig "docker" false inputs) true >>
     <<- $suffixes = append $suffixes "-docker" >>
     <<- end >>
     <<- range $suffix := $suffixes >>
     <<- $name := printf "k3s-runner-%s%s" $id $suffix >>
+    <<- if eq $id "1" >><< $name = "k3s-runner" >><< end >>
+    <<- if and (eq $id "2") $suffix >><< $name = "k3s-runner-docker" >><< end >>
     ---
     apiVersion: source.toolkit.fluxcd.io/v1
     kind: OCIRepository
     metadata:
       name: gha-runner-scale-set-repo-<< $id >><< $suffix >>
-      namespace: flux-system
+      namespace: << $namespace >>
     spec: << inputs.chart | toJson >>
     ---
     apiVersion: helm.toolkit.fluxcd.io/v2
     kind: HelmRelease
     metadata:
       name: << $name >>
-      namespace: flux-system
+      namespace: << $namespace >>
     spec:
+    <<- if or (not $legacy) $suffix >>
       releaseName: << $name >>
       targetNamespace: actions-runners<< $suffix >>
+    <<- end >>
       interval: 1h
       chartRef:
         kind: OCIRepository
@@ -48,20 +83,32 @@ spec:
         cleanupOnFail: true
         remediation:
           retries: 3
+    <<- if not (hasKey inputs "url") >>
       valuesFrom:
         - kind: Secret
           name: cluster-secrets
           valuesKey: RUNNERS_REPO_<< $id >>_URL
           targetPath: githubConfigUrl
           literal: true
+    <<- end >>
       values:
+    <<- if hasKey inputs "url" >>
+        githubConfigUrl: << inputs.url | quote >>
+    <<- end >>
+    <<- if $org >>
+        githubConfigSecret: gha-runner-app-br
+        runnerScaleSetName: << inputs.url | base | lower | quote >>
+    <<- else >>
         githubConfigSecret: gha-runner-app
         runnerScaleSetName: << $name >>
+    <<- end >>
         controllerServiceAccount:
           namespace: actions-runners
           name: gha-runner-scale-set-controller
         minRunners: 0
-        maxRunners: << dig "maxRunners" 2 inputs >>
+    <<- $max := dig "maxRunners" 2 inputs >>
+    <<- if $suffix >><< $max = dig "dockerMaxRunners" $max inputs >><< end >>
+        maxRunners: << $max >>
         listenerTemplate:
           spec:
             priorityClassName: runners-low
@@ -78,17 +125,33 @@ spec:
                     type: RuntimeDefault
                 resources:
                   requests:
-                    cpu: 50m
-                    memory: 64Mi
+                    cpu: 10m
+                    memory: 32Mi
                   limits:
-                    cpu: 500m
-                    memory: 256Mi
+                    cpu: 100m
+                    memory: 64Mi
         template:
           metadata:
             labels:
               app.kubernetes.io/component: runner
+    <<- if $suffix >>
+    <<- $pod := inputs.dockerSpec >>
+    <<- range $container := $pod.containers >>
+    <<- if and $org (eq $container.name "runner") >>
+    <<- $_ := set $container.resources.requests "memory" "3Gi" >>
+    <<- $_ := set $container.resources.limits "memory" "16Gi" >>
+    <<- else if eq $container.name "dind" >>
+    <<- $limits := $container.resources.limits >>
+    <<- $_ := set $limits "cpu" (dig "dindCpuLimit" $limits.cpu inputs) >>
+    <<- $_ := set $limits "memory" (dig "dindMemoryLimit" $limits.memory inputs) >>
+    <<- end >>
+    <<- end >>
+          spec: << $pod | toJson >>
+    <<- else >>
           spec:
             priorityClassName: runners-low
+            imagePullSecrets:
+              - name: ghcr-pull
             # No Kubernetes API token in job pods.
             automountServiceAccountToken: false
             enableServiceLinks: false
@@ -96,71 +159,6 @@ spec:
               options:
                 - name: ndots
                   value: "1"
-    <<- if $suffix >>
-            hostUsers: false
-            securityContext:
-              fsGroup: 1000
-            containers:
-              - name: runner
-                image: << inputs.runnerImage >>
-                command: ["/bin/bash", "-c"]
-                args:
-                  - |
-                    for attempt in $(seq 1 60); do
-                      if timeout 2 docker info >/dev/null 2>&1; then exec /home/runner/run.sh; fi
-                      sleep 2
-                    done
-                    echo "docker not ready" >&2
-                    exit 1
-                env:
-                  - name: DOCKER_HOST
-                    value: unix:///runner-docker/docker.sock
-                securityContext:
-                  runAsUser: 1001
-                  runAsGroup: 1001
-                  allowPrivilegeEscalation: false
-                  capabilities:
-                    drop: [ALL]
-                  seccompProfile:
-                    type: RuntimeDefault
-                volumeMounts:
-                  - {name: docker-socket, mountPath: /runner-docker}
-                  - {name: work, mountPath: /home/runner/_work}
-                resources:
-                  requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi}
-                  limits: {cpu: "3", memory: 7Gi, ephemeral-storage: 9Gi}
-              - name: dind
-                image: << inputs.dockerImage >>
-                command: ["sh", "-c"]
-                args:
-                  - |
-                    # Exclude pod UID 0 and rootless UID 1000, but include inner UID 65534.
-                    printf "rootless:1:999\nrootless:1001:64535\n" > /etc/subuid
-                    printf "rootless:1:999\nrootless:1001:64535\n" > /etc/subgid
-                    chown 1000:1000 /runner-docker
-                    chmod 0770 /runner-docker
-                    exec su rootless -s /bin/sh -c 'dockerd-entrypoint.sh dockerd --group=0 --host=unix:///runner-docker/docker.sock'
-                env:
-                  - {name: XDG_RUNTIME_DIR, value: /runner-docker}
-                securityContext:
-                  runAsUser: 0
-                  procMount: Unmasked
-                  seccompProfile:
-                    type: Unconfined
-                  appArmorProfile:
-                    type: Unconfined
-                volumeMounts:
-                  - {name: docker-socket, mountPath: /runner-docker}
-                  - {name: work, mountPath: /home/runner/_work}
-                resources:
-                  requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 4Gi}
-                  limits: {cpu: "2", memory: 3Gi, ephemeral-storage: 10Gi, devic.es/tun: "1"}
-            volumes:
-              - name: docker-socket
-                emptyDir: {}
-              - name: work
-                emptyDir: {}
-    <<- else >>
             securityContext:
               runAsNonRoot: true
               runAsUser: 1001
@@ -172,6 +170,8 @@ spec:
               - name: runner
                 image: << inputs.runnerImage >>
                 command: ["/home/runner/run.sh"]
+                volumeMounts:
+                  - {name: work, mountPath: /home/runner/_work}
                 securityContext:
                   allowPrivilegeEscalation: false
                   privileged: false
@@ -179,13 +179,23 @@ spec:
                     drop: [ALL]
                 resources:
                   requests:
-                    cpu: "1"
-                    memory: 2Gi
+                    cpu: 500m
+                    memory: 1Gi
                     ephemeral-storage: 2Gi
                   limits:
                     cpu: "3"
                     memory: 7Gi
                     ephemeral-storage: 9Gi
+            volumes:
+              - name: work
+                ephemeral:
+                  volumeClaimTemplate:
+                    spec:
+                      accessModes: [ReadWriteOnce]
+                      storageClassName: openebs-zfs-16k
+                      resources:
+                        requests:
+                          storage: 9Gi
     <<- end >>
     <<- end >>
     <<- end >>

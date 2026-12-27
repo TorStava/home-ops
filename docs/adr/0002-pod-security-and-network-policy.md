@@ -79,12 +79,13 @@ Today these workloads have a policy, in the files named:
 | `self-hosted` | Healthchecks | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/healthchecks/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Wallos | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/wallos/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Turvis Garage | NetworkPolicy | `kubernetes/apps/self-hosted/turvis/garage/networkpolicy.yaml` |
+| `security` | Trivy server (ingress 4954 from scan Job pods; operator GET /healthz only, L7) | CiliumNetworkPolicy | `kubernetes/apps/security/trivy-operator/app/network.yaml` |
 | `wp-test` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-test/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/wp-test.md`) |
 | `wp-public` | every pod (default deny, both directions) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/wp-public/platform/app/` (`docs/wp-public.md`) |
 | `tools` | every pod (default deny, both directions; ingress only from the gateway identity on 8080) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/tools/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/tools-hosting.md`) |
 | `observability` | Scrutiny hub | CiliumNetworkPolicy | `kubernetes/apps/observability/scrutiny/app/ciliumnetworkpolicy.yaml` |
 | `scrutiny-collector` | Scrutiny collector | NetworkPolicy | `kubernetes/apps/scrutiny-collector/scrutiny-collector/app/networkpolicy.yaml` |
-| `music-assistant` | Music Assistant | CiliumNetworkPolicy | `kubernetes/apps/music-assistant/music-assistant/app/ciliumnetworkpolicy.yaml` (default deny off in both directions) |
+| `music-assistant` | Music Assistant (default deny off in both directions) and `music-assistant-proxy` (internal HTTPRoute backend on TCP 8080, with ingress allowed from the gateway identity) | CiliumNetworkPolicy | `kubernetes/apps/music-assistant/music-assistant/app/ciliumnetworkpolicy.yaml` |
 
 Issues #1259 (`downloads`) and #1260 (`database` and `observability`) track independent rollouts. The rules they share:
 
