@@ -69,7 +69,7 @@ Requests and limits are `memory`, from the manifests. "init" marks an init conta
 
 The DNS controllers (`cloudflare-dns`, `cloudflare-dns-brtest`) are not covered yet: the WP public zone
 safety check allows only a reviewed set of keys in their values, so adding `resources` there needs that
-check widened first. Nothing tracks them yet: they belong on the tightening follow-up, issue 1327.
+check widened first. Tracked on issue 1327, with the widening of that check first.
 
 ## Post-merge checklist
 
@@ -83,7 +83,7 @@ check widened first. Nothing tracks them yet: they belong on the tightening foll
    ```
 
 2. The OOM check below, which covers both `containerStatuses` and `initContainerStatuses`.
-3. Within 24 hours, compile one esphome firmware and run one tdarr transcode at the configured worker count with a 4K source (one transcode can under-test the 4Gi node limit), then repeat the OOM check.
+3. Within 24 hours, compile one esphome firmware and run tdarr with every configured transcode worker busy on a 4K source (the worker count is set in the Tdarr node settings, not in the manifests; one transcode can under-test the 4Gi node limit), then repeat the OOM check.
 
 ## OOM check
 
@@ -94,7 +94,7 @@ Primary check, in the metrics store:
 increase(container_oom_events_total{container!=""}[24h]) > 0
 ```
 
-The kube-state-metrics series see only the last termination of a pod that still lives. Use them over the same window for regular and init containers, and treat the existing OomKilled alert as a second signal:
+The kube-state-metrics series see only the last termination of a pod that still lives. Use them over the same window for regular and init containers, and treat the existing OomKilled alert as a second signal for regular containers only (it never fires for init containers or native sidecars such as gluetun and socks5):
 
 ```promql
 max_over_time(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}[24h]) == 1
