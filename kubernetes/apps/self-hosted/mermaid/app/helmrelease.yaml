@@ -23,10 +23,29 @@ spec:
         strategy: RollingUpdate
         containers:
           app:
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 8080
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 8080
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
             image:
               repository: ghcr.io/mermaid-js/mermaid-live-editor
               # Upstream publishes no version tags; keep the pinned latest digest.
-              tag: latest@sha256:08669df51ff13fb14d46510e90c69eee6c8368bbd3459d76b74dd852b7ae2514
+              tag: latest@sha256:42a0cfba7abc2775b4fee9023634f89515058c950dbf51d9e6342d79a51d3026
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: false

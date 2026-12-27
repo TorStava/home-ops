@@ -63,6 +63,8 @@ spec:
     compliance:
       specs: []
     trivyOperator:
+      # The operator writes audit reports. Image scan Jobs need no Kubernetes API token.
+      scanJobAutomountServiceAccountToken: false
       scanJobPodTemplatePodSecurityContext:
         seccompProfile:
           type: RuntimeDefault

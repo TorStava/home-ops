@@ -54,7 +54,7 @@ spec:
           influxdb:
             image:
               repository: docker.io/library/influxdb
-              tag: 2.10@sha256:93e3e123c9253a72b57fa67f9bef24ed2705969fee860bbd72623f8750cc87df
+              tag: 2.10@sha256:31744e294887be53884d2f1dc4b933d652c6be0517f3334171ca3be2d945b065
             # Scrutiny initializes InfluxDB over pod loopback.
             command: [influxd]
             env:
@@ -72,7 +72,7 @@ spec:
           metrics:
             image:
               repository: docker.io/library/python
-              tag: 3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
+              tag: 3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
             command: [python3, -B, /opt/metrics/metrics.py]
             securityContext:
               <<: *securityContext

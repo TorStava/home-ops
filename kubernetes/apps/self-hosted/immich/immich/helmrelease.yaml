@@ -15,9 +15,11 @@ spec:
     ignore:
       - paths: [/spec/replicas]
   install:
+    disableSchemaValidation: true # chart schema $refs a remote URL; helm-controller refuses it
     remediation:
       retries: -1
   upgrade:
+    disableSchemaValidation: true
     cleanupOnFail: true
     remediation:
       retries: 3
@@ -49,7 +51,7 @@ spec:
           main:
             image:
               # renovate: datasource=github-releases depName=immich-app/immich
-              tag: v3.4.2
+              tag: v4.0.1
             env:
               REDIS_HOSTNAME: dragonfly-cluster.database.svc.cluster.local
               REDIS_PORT: '6379'
@@ -151,6 +153,8 @@ spec:
                 requests:
                   cpu: 1000m
                   memory: 1Gi
+                limits:
+                  cpu: "8"
               probes:
                 # nas is a bit slow sometimes when doing a large import, which causes the app to hang
                 liveness: &probes
@@ -172,6 +176,8 @@ spec:
                 requests:
                   cpu: 2000m
                   memory: 4Gi
+                limits:
+                  cpu: "12"
       persistence:
         cache:
           type: persistentVolumeClaim

@@ -2,7 +2,7 @@
 
 The original audit (#1372) covered 107 HelmReleases under `kubernetes/apps/`, including 84 app-template
 releases and 23 upstream charts. The downloads update (#1609) refreshed those rows for downloads and
-added Unpackerr. The tables now cover **108 releases** (85 app-template and 23 upstream).
+added Unpackerr. With the retired ebook readers and Linkwarden removed, the tables cover **103 releases** (80 app-template and 23 upstream).
 
 At the time of #1609, the full inventory counted **123 releases** (96 with app-template values and 27
 upstream). The script reads the manifests. Charts and images may supply additional defaults at runtime.
@@ -19,7 +19,7 @@ app-template. Release names written as `${APP}` (a Flux substitution) are listed
 Columns for the app-template apps: **user** is the pod-level `runAsNonRoot` and `runAsUser` (`unset` means
 the image decides, normally root); **seccomp** is `seccompProfile: RuntimeDefault` on the pod or a container;
 **caps** is `capabilities.drop: [ALL]` on at least one container; **rootfs** is `readOnlyRootFilesystem` on at
-least one container. A `uid 0` value or a container-level `runAsUser` is noted in the last column.
+least one container; **probes** is `with/total` long-running containers with an enabled probe (see [workload probes](workload-probes.md)). A `uid 0` value or a container-level `runAsUser` is noted in the last column.
 
 ## What was hardened in #1372
 
@@ -56,7 +56,7 @@ What a failed rollout does depends on the app. Do not assume the old pod keeps s
 | `default/echo` | `RollingUpdate` 25% surge, 25% unavailable (one pod: surge 1, unavailable 0) | readiness and liveness `GET /healthz` on 8080 | New pod stays `0/1`; the old pod keeps serving until it is Ready. |
 | `observability/blackbox-exporter` | same | readiness and liveness `GET /` on 9115 | Same: old pod keeps serving. |
 | `observability/redfish-exporter` | `RollingUpdate`, surge `0%`, unavailable 1 | readiness and liveness `GET /metrics` on 9610 | **The old pod is removed first.** A bad new pod is an outage of the exporter: `up == 0` for its target until a fix or rollback. |
-| `self-hosted/it-tools` | `RollingUpdate` 25% / 25% (surge 1, unavailable 0) | **none** (no liveness, readiness or startup probe in the Deployment) | The new pod counts as Ready as soon as its container runs, so the old pod is removed even if the app does not answer. A crash shows as `CrashLoopBackOff`; a running but broken app shows nothing in Kubernetes. |
+| `self-hosted/it-tools` | `RollingUpdate` 25% / 25% (surge 1, unavailable 0) | TCP readiness and liveness on 8080 | New pod stays `0/1` while port 8080 is closed; the old pod keeps serving. The probe checks the port only, so an app that listens but answers wrongly still shows Ready. |
 
 Signals: a blocked syscall or a non-root start failure shows as `CrashLoopBackOff` or `Error`. A refused
 `runAsNonRoot` shows as `CreateContainerConfigError` ("container has runAsNonRoot and image will run as
@@ -72,7 +72,7 @@ kubectl -n <ns> logs deploy/<app>
 flux get hr -n <ns> <app>
 ```
 
-`it-tools` has no probe, so test it over HTTP yourself and expect `200` (the static site returns its page on `/`):
+`it-tools` has a TCP probe only, so a manual HTTP check is optional; expect `200` (the static site returns its page on `/`):
 
 ```sh
 kubectl -n self-hosted port-forward deploy/it-tools 8080:8080 &    # note the PID, kill it afterwards
@@ -126,10 +126,10 @@ Users, groups, mounts, ports and filesystem modes stay unchanged.
 
 | Release | Decision |
 | --- | --- |
-| ESPHome | Add seccomp and disable escalation. Keep capabilities for Device Builder's raw ICMP probes until the pod's `ping_group_range` is verified to allow unprivileged ping. |
+| ESPHome | Add seccomp and disable escalation. Keep capabilities for Device Builder's raw ICMP probes until the pod's `ping_group_range` is verified to allow unprivileged ping. Retain the compile process limit and memory sizing from #1863. |
 | Node-RED | Add all three controls. The process already runs as a non-root user on port 1880. |
 | Authentik | Add seccomp to the server, worker and blueprint sync job. Disable escalation and drop all capabilities for the server, worker and database init client. Sync already has both restrictions. |
-| Trivy Operator | Add seccomp to the operator and its scan job configuration. The chart restricts both containers and the server already has all three controls. |
+| Trivy Operator | Add seccomp to the operator and its scan job configuration using `podSecurityContext` and `trivyOperator.scanJobPodTemplatePodSecurityContext` in chart 0.39.0. The chart restricts both containers and the server already has all three controls. Retain the tokenless scan job setting from #1755. |
 | Cloudflare Tunnel, DNSCrypt Proxy, Alloy | Add seccomp only. All three already disable escalation and drop all capabilities. Alloy uses the pod network and Kubernetes API. |
 | Pi-hole | Add pod seccomp. Keep capabilities for gravity and ownership-preserving copies in init, and for startup ownership changes, user switching and DNS on port 53. The exporter already drops all capabilities. |
 | Gatus | Add pod seccomp and restrict the config watcher. It writes to the existing shared volume under the pod's non-root user. |
@@ -151,7 +151,7 @@ completion, restarts and permission errors. Leave scaled-down workloads stopped.
 | Namespace | Controllers to check | Functional check |
 | --- | --- | --- |
 | home-automation | Deployments `esphome`, `node-red` | Check device status, a firmware compile and saved flows. |
-| security | Deployments `authentik-server`, `authentik-worker`, `trivy-operator` | Check sign-in and worker tasks, the next blueprint sync and the next scan job's pod profile and report. |
+| security | Deployments `authentik-server`, `authentik-worker`, `trivy-operator` | Check sign-in and worker tasks, the next blueprint sync, and the next scan job's `RuntimeDefault` pod profile, tokenless service account configuration and report. Check cluster audit reporting as described in [Trivy Operator](trivy-operator.md). |
 | network | Deployments `dnscrypt-proxy`, `cloudflare-tunnel` and StatefulSet `pihole` | Check upstream resolution, TCP and UDP DNS through Pi-hole, gravity updates and a tunneled route. |
 | observability | DaemonSet `alloy` and Deployment `gatus` | Check fresh logs and discovered endpoints. No restart for VPA test hooks. |
 
@@ -222,15 +222,14 @@ verify the listed behavior with the deployed image and representative mounts bef
 | Actual, AFFiNE | Skipped | Verify data ownership on startup and AFFiNE migration access to both volume subpaths before dropping capabilities. |
 | Audiobookshelf | Skipped | The listener uses port 80. Test an unprivileged port with the probes, Service and existing library mounts together. |
 | Bambu Studio | Skipped | Verify storage sidecar access to shared desktop files. Its container-level group settings cannot establish volume ownership. |
-| Calibre, Calibre-Web Automated, Grocy | Skipped | Exercise the s6 bootstrap, ownership changes and user switching under the runtime profile. Include the desktop session for Calibre. |
+| Grocy | Skipped | Exercise the s6 bootstrap, ownership changes and user switching under the runtime profile. |
 | Excalidraw | Skipped | Verify the image entrypoint and worker startup on port 80 with privilege escalation disabled. |
 | Firefly III | Skipped | Verify crontab installation and job execution with privilege escalation disabled. |
 | Forgejo | Skipped | The chart applies container settings to directory and configuration init steps too. Verify setup on an existing data volume before a Recreate rollout. |
 | FreshRSS | Skipped | Verify Apache startup, feed extraction and the mkfd entrypoint across the three controllers. |
 | Homepage | Skipped | Verify startup writes with the mounted configuration files before dropping ownership capabilities. |
 | Immich, Immich Pet Tagger | Skipped | Verify library access and model cache writes for the server, machine learning and tagging processes. |
-| Jellyfin, Kavita, Komga | Skipped | Verify existing config volume and network library permissions, including Jellyfin device access. |
-| Linkwarden | Skipped | Verify browser launch and archive writes without capabilities. |
+| Jellyfin | Skipped | Verify existing config volume and network library permissions, including device access. |
 | LocalAI | Skipped | Exercise backend initialization and model loading under the runtime profile. |
 | Paperless | Skipped | Verify OCR package installation and document conversion with the proposed restrictions. |
 | Penpot | Skipped | The frontend uses high ports. Backend asset writes and exporter browser startup still need testing. |
@@ -314,9 +313,9 @@ Revert the PR, or only the affected release's `securityContext` lines, and let F
 For immediate recovery, follow the [urgent Helm rollback](#urgent-helm-rollback) steps in
 the `downloads` namespace.
 
-The tables below preserve the original audit snapshot from #1372; #1609 refreshed the downloads rows.
+The tables below use the audit snapshot from #1372 and the downloads refresh from #1609, with retired ebook readers and Linkwarden omitted.
 
-## Audited app-template apps (85)
+## Audited app-template apps (80)
 
 Notes come from the values (volumes, sidecars, images); `unverified` rows were not run read-only or as another
 user.
@@ -375,8 +374,6 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/bentopdf` | uid 0 | no | no | rw | root: runs as uid 0 |
 | `self-hosted/bookorbit` | nonroot 568 | no | ALL | ro | media: NFS library |
 | `self-hosted/browserless` | nonroot | yes | ALL | rw | -: seccomp only left; Chrome sandbox needs testing |
-| `self-hosted/calibre` | unset | no | no | rw | root: linuxserver-style image; NFS |
-| `self-hosted/calibre-web-automated` | unset | no | no | rw | root: linuxserver-style image; NFS |
 | `self-hosted/collabora` | unset | no | no | rw | root: loolwsd needs capabilities (chroot jails) |
 | `self-hosted/docmost` | nonroot 1000 | no | ALL | rw | db: Postgres and Redis |
 | `self-hosted/drawio` | unset | no | no | rw | unverified: Tomcat image, user not documented as non-root |
@@ -393,9 +390,6 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/jellyfin` | unset | no | no | rw | media: NFS, GPU |
 | `self-hosted/joplin` | nonroot 1001 | no | ALL | rw | db: Postgres |
 | `self-hosted/karakeep` | nonroot 1000 | no | ALL | rw | db: Meilisearch and browser sidecars |
-| `self-hosted/kavita` | unset | no | no | rw | media: NFS library |
-| `self-hosted/komga` | unset | no | no | rw | media: NFS library |
-| `self-hosted/linkwarden` | unset | no | no | rw | db: Postgres; init container |
 | `self-hosted/localai` | unset | no | no | rw | state: model volume; needs a tested uid |
 | `self-hosted/mermaid` | unset | no | no | rw | unverified: image user not documented here |
 | `self-hosted/n8n` | uid 1000 | no | no | rw | db: Postgres, init container; seccomp only left |
