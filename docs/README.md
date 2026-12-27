@@ -26,6 +26,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Cluster upgrades](cluster-upgrades.md) covers planning and the dry run for Talos and Kubernetes upgrades.
 - [Downloads host allow-lists](downloads-hosts.md) covers route verification and Prowlarr indexer cleanup.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
+- [App pin cleanup](app-pin-cleanup.md): eligibility, rollout, and dry-run instructions for superseded image pins.
 - [CI check script tests](ci-check-tests.md): `task check` runs every CI check locally; the tests for the check scripts.
 - [ADR numbers check](ci-check-tests.md#adr-numbers): the CI check that fails a PR adding a duplicate or skipped ADR number.
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
