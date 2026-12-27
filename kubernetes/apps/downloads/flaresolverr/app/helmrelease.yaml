@@ -7,11 +7,11 @@ metadata:
 spec:
   interval: 1h
   install:
-    timeout: 5m
+    timeout: 10m
     remediation:
       retries: 5
   upgrade:
-    timeout: 5m
+    timeout: 10m
     remediation:
       retries: 5
       remediateLastFailure: true

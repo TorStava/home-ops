@@ -13,7 +13,7 @@ that is still starting. Check the current state with the inventory:
 python3 scripts/securitycontext-inventory.py
 ```
 
-The last column is `with/total`: containers that set `probes`, out of the long-running containers of
+The last column is `with/total`: containers with at least one enabled probe, out of the long-running containers of
 that release (`-` when there are none).
 
 ## Containers still without a probe
@@ -36,9 +36,79 @@ probes are all `enabled: false` counts as unprobed). Reasons:
 Before adding one, check that the container has a health endpoint that stays fast under load and that a
 failed liveness probe is safe for its data, then add it in a PR of its own.
 
+## Containers with a probe subset
+
+- **penpot `exporter`:** liveness and startup probes only, no readiness probe. It shares a pod with the
+  frontend, so a failed readiness probe would take the Penpot UI off its route; liveness restarts it instead.
+
+## Startup window and release timeout
+
+The startup window is `failureThreshold` x `periodSeconds`. It must stay below the release's timeout
+(`spec.timeout`, or `spec.upgrade.timeout` when set; Helm's default is 5m). A release that is still not Ready
+when the timeout ends fails, and with `upgrade.remediation.strategy: rollback` Helm puts the old image back,
+possibly onto a database the new version already migrated. Set `spec.timeout` when you add a long startup probe.
+
+Containers with a startup probe (generated from the manifests; re-check it when you change a window or a timeout):
+
+| App | Container | Startup window | Release timeout | Window below timeout |
+| --- | --- | --- | --- | --- |
+| `database/cnpg/pgadmin` | `main` | 1m40s | 5m (default) | yes |
+| `downloads/flaresolverr` | `app` | 5m | 10m | yes |
+| `downloads/jellyseerr` | `app` | 5m | 10m | yes |
+| `downloads/lidarr` | `app` | 5m | 15m | yes |
+| `downloads/maintainerr` | `app` | 2m30s | 5m (default) | yes |
+| `downloads/prowlarr` | `app` | 5m | 10m | yes |
+| `downloads/qbittorrent` | `app` | 5m | 5m (default) | **no** |
+| `downloads/radarr-4k` | `app` | 5m | 10m | yes |
+| `downloads/radarr` | `app` | 5m | 10m | yes |
+| `downloads/recyclarr` | `app` | 5m | 5m (default) | **no** |
+| `downloads/sonarr-4k` | `app` | 5m | 10m | yes |
+| `downloads/sonarr` | `app` | 5m | 10m | yes |
+| `downloads/tubearchivist` | `app` | 10m | 15m | yes |
+| `downloads/tubearchivist/elasticsearch` | `app` | 10m | 20m | yes |
+| `home-automation/esphome` | `app` | 1m | 15m | yes |
+| `home-automation/node-red` | `app` | 5m | 10m | yes |
+| `network/pihole` | `pihole` | 30s | 5m (default) | yes |
+| `self-hosted/actual` | `main` | 5m | 15m | yes |
+| `self-hosted/affine` | `app` | 2m30s | 15m | yes |
+| `self-hosted/afterword` | `app` | 2m30s | 5m (default) | yes |
+| `self-hosted/audiobookshelf` | `main` | 1m | 5m (default) | yes |
+| `self-hosted/bookorbit` | `app` | 5m | 5m (default) | **no** |
+| `self-hosted/changedetection` | `app` | 2m | 5m (default) | yes |
+| `self-hosted/collabora` | `app` | 2m30s | 5m (default) | yes |
+| `self-hosted/docmost` | `app` | 2m30s | 5m (default) | yes |
+| `self-hosted/drawio` | `app` | 5m | 10m | yes |
+| `self-hosted/freshrss` | `main` | 5m | 15m | yes |
+| `self-hosted/gods-eye-view` | `app` | 1m | 5m (default) | yes |
+| `self-hosted/grocy` | `app` | 2m30s | 5m (default) | yes |
+| `self-hosted/healthchecks` | `app` | 2m30s | 5m (default) | yes |
+| `self-hosted/homebox` | `app` | 30s | 5m (default) | yes |
+| `self-hosted/jellyfin` | `app` | 1m | 15m | yes |
+| `self-hosted/joplin` | `app` | 2m30s | 5m (default) | yes |
+| `self-hosted/karakeep` | `karakeep` | 5m | 15m | yes |
+| `self-hosted/karakeep` | `app` | 5m | 15m | yes |
+| `self-hosted/localai` | `app` | 15m | 25m | yes |
+| `self-hosted/n8n` | `app` | 2m30s | 15m | yes |
+| `self-hosted/outline` | `app` | 2m30s | 5m (default) | yes |
+| `self-hosted/paperless` | `app` | 2m30s | 5m (default) | yes |
+| `self-hosted/penpot` | `backend` | 10m | 15m | yes |
+| `self-hosted/penpot` | `exporter` | 5m | 15m | yes |
+| `self-hosted/slektly` | `app` | 1m | 5m (default) | yes |
+| `self-hosted/tandoor` | `main` | 10m | 15m | yes |
+| `self-hosted/turvis` | `app` | 5m | 10m | yes |
+| `self-hosted/turvis/garage` | `app` | 2m | 5m (default) | yes |
+| `self-hosted/turvis/keycloak` | `app` | 5m | 10m | yes |
+| `self-hosted/umami` | `app` | 2m30s | 5m (default) | yes |
+| `self-hosted/vikunja` | `app` | 2m30s | 10m | yes |
+| `self-hosted/wallos` | `app` | 2m | 5m (default) | yes |
+
+The rows marked **no** have a window equal to the default timeout. They predate this change and are left for a
+PR of their own.
+
 ## Adding a probe
 
 - Prefer `httpGet` on a health path; use `tcpSocket` only when the app has none.
 - Give slow starters a `startupProbe` (for example `failureThreshold: 90`, `periodSeconds: 10`) rather
   than a long liveness delay.
+- Keep the startup window below the release's `spec.timeout` (see above).
 - Run the inventory afterwards and check that the count for the release went up.
