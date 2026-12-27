@@ -21,12 +21,12 @@ type where it had none, and errs high on purpose: the request-to-limit ratio run
 to 16.4x (tdarr node), most rows at 4x or 8x. The tightening is tracked on issue 1327: requests near the
 median and limits at 1.5x the 30-day peak working set. Part 2 (#1328) is still open.
 
-Two limits rest on estimates that only show under load: esphome (2Gi, an ESP-IDF compile, no CPU limit; `ESPHOME_DEFAULT_COMPILE_PROCESS_LIMIT=4` caps parallel compilers, because ESPHome sets no cap and the pod sees every host CPU) and
+Two limits rest on estimates that only show under load: esphome (2Gi, an ESP-IDF compile, no CPU limit; the env var `ESPHOME_DEFAULT_COMPILE_PROCESS_LIMIT=4` is set in the same release and caps parallel compilers, because ESPHome sets no cap and the pod sees every host CPU) and
 the tdarr node (4Gi, transcodes). The post-merge checklist below exercises both.
 
 ### Every limit
 
-Requests and limits are `memory`, from the manifests in this PR. "init" marks an init container.
+Requests and limits are `memory`, from the manifests. "init" marks an init container; "sidecar" marks a native sidecar (an init container with `restartPolicy: Always`, so it keeps running).
 
 | Namespace | Workload | Container | Request | Limit | Limit / request |
 | --- | --- | --- | --- | --- | --- |
@@ -40,8 +40,8 @@ Requests and limits are `memory`, from the manifests in this PR. "init" marks an
 | downloads | maintainerr | app | 128Mi | 1Gi | 8.0x |
 | downloads | prowlarr | app | 128Mi | 1Gi | 8.0x |
 | downloads | qbittorrent | gluetun-update (init) | 32Mi | 256Mi | 8.0x |
-| downloads | qbittorrent | gluetun (init) | 64Mi | 512Mi | 8.0x |
-| downloads | qbittorrent | socks5 (init) | 16Mi | 128Mi | 8.0x |
+| downloads | qbittorrent | gluetun (sidecar) | 64Mi | 512Mi | 8.0x |
+| downloads | qbittorrent | socks5 (sidecar) | 16Mi | 128Mi | 8.0x |
 | downloads | qbittorrent | app | 512Mi | 4Gi | 8.0x |
 | downloads | qbittorrent | vuetorrent | 32Mi | 256Mi | 8.0x |
 | downloads | radarr-4k | app | 512Mi | 2Gi | 4.0x |
@@ -69,7 +69,7 @@ Requests and limits are `memory`, from the manifests in this PR. "init" marks an
 
 The DNS controllers (`cloudflare-dns`, `cloudflare-dns-brtest`) are not covered yet: the WP public zone
 safety check allows only a reviewed set of keys in their values, so adding `resources` there needs that
-check widened first.
+check widened first. Nothing tracks them yet: they belong on the tightening follow-up, issue 1327.
 
 ## Post-merge checklist
 
@@ -83,7 +83,7 @@ check widened first.
    ```
 
 2. The OOM check below, which covers both `containerStatuses` and `initContainerStatuses`.
-3. Within 24 hours, compile one esphome firmware and run one tdarr transcode, then repeat the OOM check.
+3. Within 24 hours, compile one esphome firmware and run one tdarr transcode at the configured worker count with a 4K source (one transcode can under-test the 4Gi node limit), then repeat the OOM check.
 
 ## OOM check
 
@@ -94,8 +94,14 @@ Primary check, in the metrics store:
 increase(container_oom_events_total{container!=""}[24h]) > 0
 ```
 
-`kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1` also works while the pod
-lives. Fallback from the API: `lastState` is lost when a pod is replaced (Reloader and Renovate roll pods
+The kube-state-metrics series see only the last termination of a pod that still lives. Use them over the same window for regular and init containers, and treat the existing OomKilled alert as a second signal:
+
+```promql
+max_over_time(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}[24h]) == 1
+max_over_time(kube_pod_init_container_status_last_terminated_reason{reason="OOMKilled"}[24h]) == 1
+```
+
+Fallback from the API: `lastState` is lost when a pod is replaced (Reloader and Renovate roll pods
 often), and init containers report under `initContainerStatuses`:
 
 ```sh

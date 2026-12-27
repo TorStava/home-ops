@@ -28,10 +28,11 @@ probes are all `enabled: false` counts as unprobed). Reasons:
   failed readiness probe on either would take paperless off its route.
 - **Health endpoint on loopback only:** turvis `scheduler` (its probes are all disabled in the manifest).
 - **Each needs its own look (stateful, GPU or unclear port; the per-app reason was not assessed):**
-  immich `main` and `pet-tagger`, frigate, tdarr `app`, `inform` and `node`, bambu-studio `main` and
+  immich `main`, frigate, tdarr `app`, `inform` and `node`, bambu-studio `main` and
   `storage`, subgen, browserless, changedetection `browserless-proxy`, scrutiny `influxdb`, scrutiny
-  collector, goldilocks, music-assistant, freshrss `fivefilters` and `mkfd`.
-- **Not yet assessed:** firefly-iii `app` (it serves HTTP on its Service port, no probe has been tried).
+  collector, goldilocks.
+- **Not yet assessed (they declare a Service port, so #1618's rule says to probe them):** firefly-iii `app`,
+  freshrss `fivefilters` (80) and `mkfd` (5000), immich `pet-tagger` (8000), music-assistant (8095). No probe has been tried.
 
 Before adding one, check that the container has a health endpoint that stays fast under load and that a
 failed liveness probe is safe for its data, then add it in a PR of its own.
@@ -51,7 +52,7 @@ The startup window is `failureThreshold` x `periodSeconds`. It must stay below t
 when the timeout ends fails, and with `upgrade.remediation.strategy: rollback` Helm puts the old image back,
 possibly onto a database the new version already migrated. Set `spec.timeout` when you add a long startup probe.
 
-Containers with a startup probe (generated from the manifests; re-check it when you change a window or a timeout):
+Containers with a startup probe (written by hand, with no generator: re-check it whenever you change a window or a timeout):
 
 | App | Container | Startup window | Release timeout | Window below timeout |
 | --- | --- | --- | --- | --- |
