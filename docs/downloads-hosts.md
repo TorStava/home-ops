@@ -6,6 +6,10 @@ hostname under `${SECRET_DOMAIN}` and its Kubernetes Service DNS names. Homepage
 Unpackerr and Recyclarr use Service DNS. Gatus uses the internal gateway hostname.
 The URL base is empty so both paths serve from the root.
 
+The kubelet probes call `/ping` by pod IP, which Allowed Hosts rejects, so each probe sends
+`Host: ${APP}` (the short Service name, which is on the list). Without it the new pod never
+becomes Ready and Helm rolls the release back after the timeout.
+
 After Flux rolls out the five workloads, check their startup logs for
 `Allowed Hosts is not configured`. Open each internal route, check its Gatus
 endpoint, and verify that Homepage widgets and the download integrations can
