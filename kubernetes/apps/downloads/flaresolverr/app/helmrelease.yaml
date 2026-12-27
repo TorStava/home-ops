@@ -7,11 +7,11 @@ metadata:
 spec:
   interval: 1h
   install:
-    timeout: 5m
+    timeout: 10m
     remediation:
       retries: 5
   upgrade:
-    timeout: 5m
+    timeout: 10m
     remediation:
       retries: 5
       remediateLastFailure: true
@@ -34,6 +34,37 @@ spec:
 
         containers:
           app:
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8191
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8191
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8191
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 30
             securityContext:
               allowPrivilegeEscalation: false
               capabilities: { drop: [ALL] }

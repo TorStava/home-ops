@@ -53,6 +53,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Registry pull-through cache](registry-cache.md) covers rollout, verification and rollback.
 - [Seerr migration and rollback](seerr.md): the one-way Jellyseerr migration and how to roll back.
 - [securityContext audit](security-context-audit.md): per-app pod and container context, what blocks hardening, and the apps hardened so far.
+- [Workload probes](workload-probes.md): which app-template containers have readiness, liveness and startup probes, which were skipped and why.
 - [Storage inventory](storage-inventory.md): every PVC with class, requested and used size, backup coverage, orphans and shrink candidates.
 - [Tools zone takedown](tools-takedown.md): take tools dark and restore them with `scripts/tools-takedown`; snapshots, held merges, exit codes.
 - [Tools zone takedown: state table](tools-takedown-state-table.md): design of the scripted takedown (#1428): states, snapshot format, resume rules.
