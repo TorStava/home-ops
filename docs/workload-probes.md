@@ -32,7 +32,7 @@ probes are all `enabled: false` counts as unprobed). Reasons:
   `storage`, subgen, changedetection `browserless-proxy`, scrutiny `influxdb`, scrutiny
   collector, goldilocks.
 - **Not yet assessed (they declare a Service port, so #1618's rule says to probe them):** firefly-iii `app`,
-  browserless (3000), freshrss `fivefilters` (80) and `mkfd` (5000), immich `pet-tagger` (8000), music-assistant (8095). No probe has been tried.
+  browserless (Service 80, container 3000), freshrss `fivefilters` (80) and `mkfd` (5000), immich `pet-tagger` (8000), music-assistant (8095). No probe has been tried.
 
 Before adding one, check that the container has a health endpoint that stays fast under load and that a
 failed liveness probe is safe for its data, then add it in a PR of its own.
