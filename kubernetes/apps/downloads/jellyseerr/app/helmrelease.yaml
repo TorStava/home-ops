@@ -5,6 +5,7 @@ kind: HelmRelease
 metadata:
   name: jellyseerr
 spec:
+  timeout: 10m
   interval: 1h
   chartRef:
     kind: OCIRepository
@@ -23,6 +24,37 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           app:
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/v1/settings/public
+                    port: 5055
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/v1/settings/public
+                    port: 5055
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/v1/settings/public
+                    port: 5055
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 30
             image:
               repository: ghcr.io/seerr-team/seerr
               tag: v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
@@ -39,10 +71,14 @@ spec:
             resources:
               requests:
                 cpu: 500m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
     defaultPodOptions:
       # The pod sandbox reaps orphaned processes; the Seerr image has no init.
       shareProcessNamespace: true
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
     service:

@@ -35,8 +35,8 @@ spec:
       readOnlyRootFilesystem: true
     resources:
       requests:
-        cpu: 50m
+        cpu: 20m
         memory: 128Mi
       limits:
-        cpu: 500m
+        cpu: 200m
         memory: 512Mi

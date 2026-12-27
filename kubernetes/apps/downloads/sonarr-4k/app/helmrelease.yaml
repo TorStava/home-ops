@@ -5,6 +5,7 @@ kind: HelmRelease
 metadata:
   name: sonarr-4k
 spec:
+  timeout: 10m
   interval: 1h
   chartRef:
     kind: OCIRepository
@@ -27,6 +28,37 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           app:
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /ping
+                    port: 80
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /ping
+                    port: 80
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /ping
+                    port: 80
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 30
             image:
               repository: ghcr.io/home-operations/sonarr
               tag: 5.0.0.3041@sha256:ec7797f30e65cc411fba6768ed575337a5787de7d06c382173df610f2d23a317
@@ -53,8 +85,11 @@ spec:
               requests:
                 cpu: 500m
                 memory: 1Gi
+              limits:
+                memory: 3Gi
     defaultPodOptions:
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         runAsNonRoot: true
         runAsUser: 568
         runAsGroup: 568

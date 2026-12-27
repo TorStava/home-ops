@@ -36,7 +36,7 @@ spec:
           migrate:
             image: &image
               repository: ghcr.io/torstava/afterword
-              tag: sha-6b6f46b@sha256:0eb8687962f31f6370e6577f51fc5884f28bc33e58bcb88b1c6c9744d9f43e5a
+              tag: sha-fe7a5cf@sha256:5bb3376a6ac39b0b1e8e5009d6cb19864d6e91f808b108a8461ef4c6ad5c4b3b
             command: ["node", "migrate.mjs"]
             envFrom:
               - secretRef:
@@ -98,7 +98,7 @@ spec:
           app:
             image:
               repository: docker.io/curlimages/curl
-              tag: 8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+              tag: 8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
             command: ["sh", "-c"]
             args:
               - >-

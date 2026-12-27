@@ -5,6 +5,7 @@ kind: HelmRelease
 metadata:
   name: radarr
 spec:
+  timeout: 10m
   interval: 1h
   chartRef:
     kind: OCIRepository
@@ -27,6 +28,37 @@ spec:
           reloader.stakater.com/auto: "true"
         containers:
           app:
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /ping
+                    port: 80
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /ping
+                    port: 80
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /ping
+                    port: 80
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 30
             image:
               repository: ghcr.io/home-operations/radarr
               tag: 7.1.0.10948@sha256:d259bde2be6b1997c1832cf981d50017f919b305ed3dc9ce445c4661956553f3
@@ -41,10 +73,15 @@ spec:
               RADARR__SERVER__PORT: &port 80
               RADARR__SERVER__URLBASE: ""
               RADARR__UPDATE__BRANCH: develop
+              # Import guard (docs/runbooks/radarr-import-guard.md): "0" turns deleting on.
+              RADARR_GUARD_DRYRUN: "1"
               TZ: ${TIMEZONE}
             envFrom:
               - secretRef:
                   name: radarr-secret
+              - secretRef:
+                  name: radarr-guard
+                  optional: true
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -52,8 +89,12 @@ spec:
             resources:
               requests:
                 cpu: 100m
+                memory: 512Mi
+              limits:
+                memory: 2Gi
     defaultPodOptions:
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         runAsNonRoot: true
         runAsUser: 568
         runAsGroup: 568
@@ -93,5 +134,12 @@ spec:
         path: ${NAS_PATH}/data
         globalMounts:
           - path: /mnt/data
+      guard-script:
+        type: configMap
+        name: radarr-guard
+        defaultMode: 365 # 0555: Radarr runs the script directly
+        globalMounts:
+          - path: /scripts
+            readOnly: true
       tmp:
         type: emptyDir

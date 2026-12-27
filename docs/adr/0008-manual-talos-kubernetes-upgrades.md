@@ -31,7 +31,7 @@ when Kubernetes is down. [Tuppr prerequisites](https://github.com/home-operation
 
 Defer Tuppr. Keep the Renovate version PR as the trigger to plan an upgrade. Its merge records the
 reviewed version. Tor gives the go for a specific maintenance window and starts each upgrade from
-outside the cluster after checking Flux, backups and alerts. Use the [upgrade runbook](../cluster-upgrades.md)
+outside the cluster after checking Flux, backups and alerts. Use [Cluster upgrades](../cluster-upgrades.md) and its [runbook](../runbooks/upgrade-talos-kubernetes.md)
 for preflight, ordering and recovery.
 
 Revisit if the cluster gains an independent execution location or another node. Before adopting a

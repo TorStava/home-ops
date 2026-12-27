@@ -12,6 +12,7 @@ paths:
 - CNPG `parameters` must be strings (`'"100"'`). Recovery without `database` and `owner` defaults both to `app`, so the new cluster's `-app` Secret points at an empty database.
 - On a node with hugepages enabled, give Postgres pods a matching hugepages limit.
 - A `ScheduledBackup` with `immediate` applied together with `spec.plugins` starts on the old pod, without the sidecar: CNPG marks it failed and never retries. Apply the plugin first, then the schedule.
+- A manual CNPG `Backup` on a cluster that archives through the barman-cloud plugin needs `spec.method: plugin` and `spec.pluginConfiguration.name: barman-cloud.cloudnative-pg.io`. Without them it fails at once with "the cluster has no backup section". Wait for `completed` before a pre-deploy merge.
 - `firstRecoverabilityPoint` appears only after a completed base backup. Check it before a destructive step.
 - An ExternalSecret template maps provider fields to Secret keys, so the Secret never holds the provider's field names. Providers differ in how they treat `remoteRef.property` (some return the whole item): probe with `dataFrom` extract and a template that prints only lengths.
 - Dragonfly operator replication uses the admin port with no password; setting a master auth variable makes AUTH fail and the rolling update waits on replica sync forever, silently. Verify after merge that an unauthenticated `PING` returns `NOAUTH`.
@@ -19,3 +20,4 @@ paths:
 - VolSync reports a snapshot count at or above the previous one as Successful: check the count first. A "no users yet" claim must be re-checked in the database before a delete.
 - Walk the after-merge list of a backup change against a live sibling, not only the diff. A stale-branch revert can drop a backup change: diff the paths.
 - A bound PVC cannot take the component's `dataSourceRef`: for an app with an existing claim use the sources-only pattern (gatus, loki), see `docs/backups.md`.
+- The Barman Cloud plugin resolves an `ObjectStore` only in the Cluster's own namespace: a restore in another namespace needs a copy of the store and its keys. Leave `spec.plugins` off a scratch restore so it never archives or prunes into the source's path (`docs/runbooks/restore-cnpg.md`).
