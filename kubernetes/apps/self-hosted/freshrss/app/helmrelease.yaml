@@ -66,7 +66,7 @@ spec:
                   failureThreshold: 30
             image:
               repository: freshrss/freshrss
-              tag: 1.31.0  # Debian variant: bundles mod_auth_openidc (alpine does not)
+              tag: 1.31.1  # Debian variant: bundles mod_auth_openidc (alpine does not)
             env:
               CRON_MIN: "*"
               TZ: ${TIMEZONE}
