@@ -41,7 +41,7 @@ def summarize(d):
             ctrs.append(ct.get("securityContext") or {})
             if c.get("type") not in ("cronjob", "job"):
                 total += 1
-                probed += bool(ct.get("probes"))
+                probed += any((pr or {}).get("enabled") for pr in (ct.get("probes") or {}).values())
         for k, ct in (c.get("initContainers") or {}).items():
             ctrs.append(ct.get("securityContext") or {})
     is_at = bool(v.get("controllers"))

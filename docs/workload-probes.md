@@ -18,17 +18,23 @@ that release (`-` when there are none).
 
 ## Containers still without a probe
 
-Listed when this page was written (Sun 27 Dec 2026); the inventory is the source of truth.
+26 long-running containers have no enabled probe (the inventory is the source of truth; a container whose
+probes are all `enabled: false` counts as unprobed). Reasons:
 
-- downloads: bazarr, bazarr-4k, subgen, qbittorrent, tdarr (app, inform, node)
-- music-assistant, scrutiny-collector
-- observability: goldilocks, scrutiny
-- self-hosted: bambu-studio, browserless, changedetection, firefly-iii, freshrss (extra containers),
-  frigate, immich (server, pet-tagger), paperless (extra containers)
+- **Sidecars, no port to probe:** the git-sync containers (bazarr and bazarr-4k `subcleaner`, qbittorrent
+  `vuetorrent`), the scrutiny hub `metrics` container, and the firefly-iii `cronjob` container (a `crond` loop).
+  The bazarr and qbittorrent main containers are covered by their own probes.
+- **Would unready the whole pod:** paperless `gotenberg` and `tika` share the pod with the main app; a
+  failed readiness probe on either would take paperless off its route.
+- **Health endpoint on loopback only:** turvis `scheduler` (its probes are all disabled in the manifest).
+- **Each needs its own look (stateful, GPU or unclear port; the per-app reason was not assessed):**
+  immich `main` and `pet-tagger`, frigate, tdarr `app`, `inform` and `node`, bambu-studio `main` and
+  `storage`, subgen, browserless, changedetection `browserless-proxy`, scrutiny `influxdb`, scrutiny
+  collector, goldilocks, music-assistant, freshrss `fivefilters` and `mkfd`.
+- **Not yet assessed:** firefly-iii `app` (it serves HTTP on its Service port, no probe has been tried).
 
-The reason per app was not recorded when the probes were added. Before adding one, check that the
-container has a health endpoint that stays fast under load and that a failed liveness probe is safe
-for its data, then add it in a PR of its own.
+Before adding one, check that the container has a health endpoint that stays fast under load and that a
+failed liveness probe is safe for its data, then add it in a PR of its own.
 
 ## Adding a probe
 
