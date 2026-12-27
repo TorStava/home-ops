@@ -84,6 +84,8 @@ spec:
               requests:
                 cpu: 1000m
                 memory: 512Mi
+              limits:
+                memory: 4Gi
             lifecycle:
               postStart:
                 exec:

@@ -72,6 +72,8 @@ spec:
               requests:
                 cpu: 10m
                 memory: 250Mi
+              limits:
+                memory: 4Gi
             securityContext:
               allowPrivilegeEscalation: false
               runAsUser: 0

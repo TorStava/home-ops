@@ -48,6 +48,9 @@ spec:
             resources:
               requests:
                 cpu: 20m
+                memory: 32Mi
+              limits:
+                memory: 256Mi
           gluetun:
             dependsOn: gluetun-update
             image:
@@ -100,7 +103,9 @@ spec:
             resources:
               requests:
                 cpu: 20m
+                memory: 64Mi
               limits:
+                memory: 512Mi
                 # /dev/net/tun for OpenVPN, from the generic-device-plugin (no privileged needed)
                 devic.es/tun: 1
           # TODO: Replace once gluetun supports socks5, nothing supports shadowsocks
@@ -116,6 +121,9 @@ spec:
             resources:
               requests:
                 cpu: 5m
+                memory: 16Mi
+              limits:
+                memory: 128Mi
             securityContext: &securityContext
               allowPrivilegeEscalation: false
               readOnlyRootFilesystem: true
@@ -146,6 +154,9 @@ spec:
             resources:
               requests:
                 cpu: 100m
+                memory: 512Mi
+              limits:
+                memory: 4Gi
           vuetorrent:
             dependsOn: app
             securityContext:
@@ -163,6 +174,9 @@ spec:
             resources:
               requests:
                 cpu: 10m
+                memory: 32Mi
+              limits:
+                memory: 256Mi
     defaultPodOptions:
       securityContext:
         seccompProfile: { type: RuntimeDefault }
