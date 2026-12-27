@@ -19,7 +19,7 @@ app-template. Release names written as `${APP}` (a Flux substitution) are listed
 Columns for the app-template apps: **user** is the pod-level `runAsNonRoot` and `runAsUser` (`unset` means
 the image decides, normally root); **seccomp** is `seccompProfile: RuntimeDefault` on the pod or a container;
 **caps** is `capabilities.drop: [ALL]` on at least one container; **rootfs** is `readOnlyRootFilesystem` on at
-least one container. A `uid 0` value or a container-level `runAsUser` is noted in the last column.
+least one container; **probes** is `with/total` long-running containers with an enabled probe (see [workload probes](workload-probes.md)). A `uid 0` value or a container-level `runAsUser` is noted in the last column.
 
 ## What was hardened in #1372
 
@@ -56,7 +56,7 @@ What a failed rollout does depends on the app. Do not assume the old pod keeps s
 | `default/echo` | `RollingUpdate` 25% surge, 25% unavailable (one pod: surge 1, unavailable 0) | readiness and liveness `GET /healthz` on 8080 | New pod stays `0/1`; the old pod keeps serving until it is Ready. |
 | `observability/blackbox-exporter` | same | readiness and liveness `GET /` on 9115 | Same: old pod keeps serving. |
 | `observability/redfish-exporter` | `RollingUpdate`, surge `0%`, unavailable 1 | readiness and liveness `GET /metrics` on 9610 | **The old pod is removed first.** A bad new pod is an outage of the exporter: `up == 0` for its target until a fix or rollback. |
-| `self-hosted/it-tools` | `RollingUpdate` 25% / 25% (surge 1, unavailable 0) | **none** (no liveness, readiness or startup probe in the Deployment) | The new pod counts as Ready as soon as its container runs, so the old pod is removed even if the app does not answer. A crash shows as `CrashLoopBackOff`; a running but broken app shows nothing in Kubernetes. |
+| `self-hosted/it-tools` | `RollingUpdate` 25% / 25% (surge 1, unavailable 0) | TCP readiness and liveness on 8080 | New pod stays `0/1` while port 8080 is closed; the old pod keeps serving. The probe checks the port only, so an app that listens but answers wrongly still shows Ready. |
 
 Signals: a blocked syscall or a non-root start failure shows as `CrashLoopBackOff` or `Error`. A refused
 `runAsNonRoot` shows as `CreateContainerConfigError` ("container has runAsNonRoot and image will run as
@@ -72,7 +72,7 @@ kubectl -n <ns> logs deploy/<app>
 flux get hr -n <ns> <app>
 ```
 
-`it-tools` has no probe, so test it over HTTP yourself and expect `200` (the static site returns its page on `/`):
+`it-tools` has a TCP probe only, so a manual HTTP check is optional; expect `200` (the static site returns its page on `/`):
 
 ```sh
 kubectl -n self-hosted port-forward deploy/it-tools 8080:8080 &    # note the PID, kill it afterwards
