@@ -36,6 +36,9 @@ spec:
                   httpGet:
                     path: /ping
                     port: 80
+                    httpHeaders:
+                      - name: Host
+                        value: ${APP}
                   periodSeconds: 30
                   timeoutSeconds: 5
                   failureThreshold: 5
@@ -46,6 +49,9 @@ spec:
                   httpGet:
                     path: /ping
                     port: 80
+                    httpHeaders:
+                      - name: Host
+                        value: ${APP}
                   periodSeconds: 10
                   timeoutSeconds: 5
                   failureThreshold: 3
@@ -56,6 +62,9 @@ spec:
                   httpGet:
                     path: /ping
                     port: 80
+                    httpHeaders:
+                      - name: Host
+                        value: ${APP}
                   periodSeconds: 10
                   timeoutSeconds: 5
                   failureThreshold: 30
