@@ -1,0 +1,192 @@
+---
+# Read-only sweep for fake releases: movies imported in the last 2 days (Radarr and Radarr 4K), daily. Runs the pinned copy of
+# machine-scripts bin/radarr-runtime-check (ConfigMap radarr-runtime-check, see
+# docs/runbooks/radarr-import-guard.md). The checker sends its own ntfy alert for suspects and for
+# its own failures (exit 2, which also fails the Job).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: radarr-sweep
+spec:
+  schedule: "30 3 * * *"
+  timeZone: ${TIMEZONE}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 604800
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile: { type: RuntimeDefault }
+            runAsNonRoot: true
+            runAsUser: 568
+            runAsGroup: 568
+          containers:
+            - name: sweep
+              # Same pinned Python image as plex-courses; ffprobe comes from the image volume below.
+              image: docker.io/library/python:3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
+              command: ["python3", "/scripts/radarr-runtime-check", "--json", "--4k"]
+              env:
+                - name: PATH
+                  value: /opt/ffmpeg:/usr/local/bin:/usr/bin:/bin
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: TZ
+                  value: ${TIMEZONE}
+                # Same /mnt/data mount path as the Radarr pods, so no *_PATH_MAP is needed.
+                - name: RADARR_URL
+                  value: http://radarr.downloads.svc.cluster.local
+                - name: RADARR_4K_URL
+                  value: http://radarr-4k.downloads.svc.cluster.local
+                - name: RADARR_API_KEY
+                  valueFrom:
+                    secretKeyRef: { name: radarr-secret, key: RADARR__AUTH__APIKEY }
+                - name: RADARR_4K_API_KEY
+                  valueFrom:
+                    secretKeyRef: { name: radarr-4k-secret, key: RADARR__AUTH__APIKEY }
+                - name: PLEX_URL
+                  value: http://${PLEX_IP}:32400
+                - name: PLEX_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: radarr-sweep, key: PLEX_TOKEN, optional: true }
+                - name: NTFY_URL
+                  value: http://ntfy.self-hosted.svc.cluster.local:8080
+                - name: NTFY_TOPIC
+                  value: downloads
+                - name: NTFY_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: radarr-guard, key: NTFY_TOKEN, optional: true }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - { name: script, mountPath: /scripts, readOnly: true }
+                - { name: ffmpeg, mountPath: /opt/ffmpeg, readOnly: true }
+                - { name: media, mountPath: /mnt/data, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: script
+              configMap:
+                name: radarr-runtime-check
+            - name: ffmpeg
+              # Kubernetes image volume: a static ffmpeg build (same reference as plex-courses; bump both by hand).
+              image:
+                reference: docker.io/mwader/static-ffmpeg:7.1.1@sha256:11a44711684c0b9f754c047dcd64235b8b52deab251bd0e0a86f22faa160749c
+                pullPolicy: IfNotPresent
+            - name: media
+              nfs:
+                server: ${NAS_IP}
+                path: ${NAS_PATH}/data
+                readOnly: true
+            - name: tmp
+              emptyDir: {}
+---
+# Read-only sweep for fake releases: every movie (Radarr and Radarr 4K), weekly. Runs the pinned copy of
+# machine-scripts bin/radarr-runtime-check (ConfigMap radarr-runtime-check, see
+# docs/runbooks/radarr-import-guard.md). The checker sends its own ntfy alert for suspects and for
+# its own failures (exit 2, which also fails the Job).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: radarr-sweep-full
+spec:
+  schedule: "30 4 * * 0"
+  timeZone: ${TIMEZONE}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 14400
+      ttlSecondsAfterFinished: 604800
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile: { type: RuntimeDefault }
+            runAsNonRoot: true
+            runAsUser: 568
+            runAsGroup: 568
+          containers:
+            - name: sweep
+              # Same pinned Python image as plex-courses; ffprobe comes from the image volume below.
+              image: docker.io/library/python:3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
+              command: ["python3", "/scripts/radarr-runtime-check", "--json", "--4k", "--full"]
+              env:
+                - name: PATH
+                  value: /opt/ffmpeg:/usr/local/bin:/usr/bin:/bin
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: TZ
+                  value: ${TIMEZONE}
+                # Same /mnt/data mount path as the Radarr pods, so no *_PATH_MAP is needed.
+                - name: RADARR_URL
+                  value: http://radarr.downloads.svc.cluster.local
+                - name: RADARR_4K_URL
+                  value: http://radarr-4k.downloads.svc.cluster.local
+                - name: RADARR_API_KEY
+                  valueFrom:
+                    secretKeyRef: { name: radarr-secret, key: RADARR__AUTH__APIKEY }
+                - name: RADARR_4K_API_KEY
+                  valueFrom:
+                    secretKeyRef: { name: radarr-4k-secret, key: RADARR__AUTH__APIKEY }
+                - name: PLEX_URL
+                  value: http://${PLEX_IP}:32400
+                - name: PLEX_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: radarr-sweep, key: PLEX_TOKEN, optional: true }
+                - name: NTFY_URL
+                  value: http://ntfy.self-hosted.svc.cluster.local:8080
+                - name: NTFY_TOPIC
+                  value: downloads
+                - name: NTFY_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: radarr-guard, key: NTFY_TOKEN, optional: true }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - { name: script, mountPath: /scripts, readOnly: true }
+                - { name: ffmpeg, mountPath: /opt/ffmpeg, readOnly: true }
+                - { name: media, mountPath: /mnt/data, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: script
+              configMap:
+                name: radarr-runtime-check
+            - name: ffmpeg
+              # Kubernetes image volume: a static ffmpeg build (same reference as plex-courses; bump both by hand).
+              image:
+                reference: docker.io/mwader/static-ffmpeg:7.1.1@sha256:11a44711684c0b9f754c047dcd64235b8b52deab251bd0e0a86f22faa160749c
+                pullPolicy: IfNotPresent
+            - name: media
+              nfs:
+                server: ${NAS_IP}
+                path: ${NAS_PATH}/data
+                readOnly: true
+            - name: tmp
+              emptyDir: {}
