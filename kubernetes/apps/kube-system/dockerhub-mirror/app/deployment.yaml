@@ -31,7 +31,7 @@ spec:
         # The hostPath folder is made by hand and mounted at /disk itself (no subPath); root-owned at first.
         # FOWNER: on a later start the folder belongs to 1000, and chmod on it needs FOWNER.
         - name: prepare-disk
-          image: docker.io/library/registry:3.1.4
+          image: docker.io/library/registry:3.1.5
           command: [sh, -c, "chmod 0700 /disk && chown 1000:1000 /disk"]
           securityContext:
             runAsNonRoot: false
@@ -55,7 +55,7 @@ spec:
               mountPath: /disk
       containers:
         - name: registry
-          image: docker.io/library/registry:3.1.4
+          image: docker.io/library/registry:3.1.5
           args: [serve, /etc/registry-cache/config.yaml]
           ports:
             - name: registry
