@@ -6,13 +6,9 @@ metadata:
   name: trivy-operator
 spec:
   interval: 1h
-  chart:
-    spec:
-      chart: trivy-operator
-      version: "0.39.0"
-      sourceRef:
-        kind: HelmRepository
-        name: aqua
+  chartRef:
+    kind: OCIRepository
+    name: trivy-operator
   install:
     crds: CreateReplace
     remediation:

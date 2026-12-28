@@ -5,9 +5,9 @@ kind: Kustomization
 resources:
   - ./health.yaml
   - ./helmrelease.yaml
-  - ./helmrepository.yaml
   - ./java-db.yaml
   - ./network.yaml
+  - ./ocirepository.yaml
   - ./prometheusrule.yaml
   - ./rbac.yaml
   - ./scan-quota.yaml
