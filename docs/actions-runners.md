@@ -55,13 +55,15 @@ bytes reported by OpenEBS and used by the alerts. ZFS available space accounts f
 `ScratchPoolSpaceHigh` warns below 30% free and `ScratchPoolSpaceCritical` fires below 10% free, each
 after 15 minutes. The metrics come from OpenEBS `ZFSNode` pool usage and free space exported by
 kube-state-metrics. Check for leftover runner claims and datasets when space is low.
-`ScratchPoolMetricsMissing` warns when the scratch pool free space metric has been absent for 15 minutes.
+`ScratchPoolMetricsMissing` warns when either scratch pool capacity metric (free or used bytes) has been absent for 15 minutes.
 Check pool import and health, OpenEBS discovery and kube-state-metrics access and configuration.
 
 Scratch is rebuildable. To roll back the pool, drain runner jobs and builder Jobs, revert the workload
 storage changes, delete the disposable scratch claims and wait for their PVs to be reclaimed. Check
-that the pool contains only disposable data before destroying and recreating it. The pool settings and
-recovery checks are in [Builder scratch pool](builders.md#scratch-pool).
+that the pool contains only disposable data before destroying and recreating it. The `zpool create`
+command with its properties, how to find the mirror members (`zpool status` in a Talos node debug pod, as
+for `zfspv-pool` below) and how to confirm OpenEBS sees the pool again
+(`kubectl get zfsnode -n openebs-system -o yaml`) are in [Builder scratch pool](builders.md#scratch-pool).
 
 ## Runner storage
 

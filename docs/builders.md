@@ -29,16 +29,32 @@ slop reserve accounted for. The `ScratchPoolSpaceHigh` (below 30% free) and
 `ScratchPoolSpaceCritical` (below 10% free) alerts fire after 15 minutes. Kube-state-metrics exports
 `openebs_zfs_pool_free_bytes` and `openebs_zfs_pool_used_bytes` from the OpenEBS `ZFSNode` resource.
 After reconciliation, check that both metrics are present with `pool="zfspv-scratch"` in Prometheus
-and compare them with the `zfs list` values. `ScratchPoolMetricsMissing` warns when the scratch pool
-free space metric has been absent for 15 minutes. Check pool import and health, OpenEBS discovery
+and compare them with the `zfs list` values. `ScratchPoolMetricsMissing` warns when either scratch pool
+capacity metric (free or used bytes) has been absent for 15 minutes. Check pool import and health, OpenEBS discovery
 and kube-state-metrics access and configuration.
 
 If the scratch pool needs to be rolled back or rebuilt, drain builder and runner jobs, revert the
 workload storage changes and delete the disposable scratch claims. Wait for their PVs and datasets
-to be reclaimed. Verify the pool contains only rebuildable data, then destroy and recreate
-`zfspv-scratch` with the same mirror and properties on the two intended disks. Verify its health,
-capacity and OpenEBS discovery before resuming the scratch workloads. Recreate scratch through
-the Jobs and PVCs that use it.
+to be reclaimed. Verify the pool contains only rebuildable data, then rebuild it:
+
+1. "On the node" means a debug pod on Talos, which has no shell. Start a privileged debug pod with the ZFS
+   tools on the node, as in the `zpool status` step of [Actions runners](actions-runners.md).
+2. Record the two member disks with `zpool status zfspv-scratch` before destroying the pool, and note
+   their stable names under `/dev/disk/by-id/`. Then `zpool destroy zfspv-scratch`.
+3. Recreate it with the same mirror and properties:
+
+   ```sh
+   zpool create -o ashift=12 -O compression=lz4 -O atime=off -O xattr=sa -O mountpoint=legacy \
+     zfspv-scratch mirror /dev/disk/by-id/<disk-a> /dev/disk/by-id/<disk-b>
+   ```
+
+4. Check `zpool status zfspv-scratch`, then confirm OpenEBS sees the pool again with
+   `kubectl get zfsnode -n openebs-system -o yaml`: the pool is listed under `pools` with `free` and `used`.
+5. Resume the scratch workloads and recreate scratch through the Jobs and PVCs that use it.
+
+Before merge: pool verified live Mon 28 Dec 2026. The `zfspv-scratch` pool exists, the `ZFSNode` lists it
+with about 430 GiB free, the live CRD has `pools[].free` and `used`, and the five `openebs-zfs-*`
+StorageClasses are present.
 
 ## Dedicated work disk
 
