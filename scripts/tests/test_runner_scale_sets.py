@@ -295,3 +295,18 @@ def test_generated_runner_storage(slots):
         assert work["persistentVolumeClaim"]["claimName"] == "arc-docker-work", where
         assert not any("hostPath" in volume for volume in pod["volumes"]), where
     assert "k3s-runner-docker" in {r["metadata"]["name"] for r in docker}
+
+
+def test_dockerhub_mirror_init_targets_the_mounted_folder():
+    deploy = yaml.safe_load(
+        (RUNNERS.parent / "kube-system/dockerhub-mirror/app/deployment.yaml").read_text()
+    )
+    pod = deploy["spec"]["template"]["spec"]
+    init = pod["initContainers"][0]
+    mount = next(m for m in init["volumeMounts"] if m["name"] == "disk")
+    assert "subPath" not in mount
+    script = init["command"][-1]
+    # The mount is the hostPath folder itself: a subfolder of it does not exist.
+    assert script == f"chmod 0700 {mount['mountPath']} && chown 1000:1000 {mount['mountPath']}"
+    registry = next(c for c in pod["containers"] if c["name"] == "registry")
+    assert all("subPath" not in m for m in registry["volumeMounts"])

@@ -28,11 +28,11 @@ spec:
       nodeSelector:
         builders-disk: "true"
       initContainers:
-        # The folder is made by hand on the mount and is root-owned at first; registry runs as 1000.
+        # The hostPath folder is made by hand and mounted at /disk itself (no subPath); root-owned at first.
         # FOWNER: on a later start the folder belongs to 1000, and chmod on it needs FOWNER.
         - name: prepare-disk
           image: docker.io/library/registry:3.1.4
-          command: [sh, -c, "chmod 0700 /disk/dockerhub-mirror && chown 1000:1000 /disk/dockerhub-mirror"]
+          command: [sh, -c, "chmod 0700 /disk && chown 1000:1000 /disk"]
           securityContext:
             runAsNonRoot: false
             runAsUser: 0
