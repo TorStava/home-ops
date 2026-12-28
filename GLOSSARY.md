@@ -43,10 +43,21 @@ The set of limits that keep the shared BackupRidge test zone reachable only thro
 **etcd snapshot**:
 A point-in-time backup of Kubernetes API state. The Talos backup job encrypts it before uploading it to object storage. Persistent volume and database contents use their own backups.
 
+## Downloads
+
+**Allowed Hosts**
+
+The list of HTTP hostnames an app accepts. The downloads apps allow their internal
+gateway hostname and Kubernetes Service DNS names. See the
+[downloads operator notes](docs/downloads-hosts.md).
+
 ## Monitoring
 
 **Gateway certificate probe**:
 A blackbox-exporter `Probe` that reads the certificate one gateway (internal, external or direct) serves for a representative host; it feeds the `GatewayCert*` alerts (`docs/cert-expiry.md`).
+
+**Radarr import guard**:
+A Radarr Custom Script connection that checks each imported movie's duration with ffprobe and, when it is far shorter than the movie's runtime, deletes the file and blocklists the release. It starts in dry run (`docs/runbooks/radarr-import-guard.md`).
 
 ## Container images
 
@@ -57,3 +68,12 @@ A blackbox-exporter `Probe` that reads the certificate one gateway (internal, ex
 **Tuppr**
 A Kubernetes controller that reconciles Talos and Kubernetes version requests. See the
 [cluster upgrade decision](docs/adr/0008-manual-talos-kubernetes-upgrades.md).
+
+**Memory limit**
+The `limits.memory` of a container: past it the kernel OOM-kills that container, not its neighbours. Target is 1.5x the 30-day peak, with no CPU limit; current values are provisional until peaks are read (#1327). See [container memory limits](docs/memory-limits.md).
+
+## Networking
+
+**Host networking** — A pod shares the node's network namespace and
+address. Music Assistant uses it for LAN player discovery. See the
+[Music Assistant gateway decision](docs/adr/0010-music-assistant-gateway.md).

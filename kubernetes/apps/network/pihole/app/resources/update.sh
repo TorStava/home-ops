@@ -48,8 +48,7 @@ curl "https://v.firebog.net/hosts/lists.php?type=tick" | sort > /tmp/firebog.lis
 
 echo "Adding tholinka.github.io tracking lists"
 
-echo "https://tholinka.github.io/projects/hosts/wintracking/normal
-https://tholinka.github.io/projects/hosts/hosts" | sort > /tmp/tholinka.list
+echo "https://tholinka.github.io/projects/hosts/hosts" | sort > /tmp/tholinka.list
 
 cat /tmp/firebog.list /tmp/tholinka.list | sort > /tmp/combined.list
 
@@ -80,6 +79,12 @@ echo "$to_add" | xargs -I{} pihole-FTL sql /etc/pihole/gravity.db "INSERT INTO a
 to_add="$(comm -13 /tmp/current.list /tmp/tholinka.list)"
 echo "Inserting new tholinka.github.io lists into db: $to_add"
 echo "$to_add" | xargs -I{} pihole-FTL sql /etc/pihole/gravity.db "INSERT INTO adlist (address, comment, enabled, type) VALUES ('{}', 'tholinka.github.io, added `date +%F`', 1, 0);"
+
+### Regex deny entries
+# blocks every Alphonso subdomain (LG TV automatic content recognition); the lists only cover some of them
+echo;
+echo "Ensuring regex deny entries"
+pihole-FTL sql /etc/pihole/gravity.db "INSERT OR IGNORE INTO domainlist (type, domain, enabled, comment) VALUES (3, '(\.|^)alphonso\.tv$', 1, 'LG TV ACR Alphonso');"
 
 echo;
 echo "Running pihole gravity"

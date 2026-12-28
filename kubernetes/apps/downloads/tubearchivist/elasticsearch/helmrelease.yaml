@@ -23,6 +23,34 @@ spec:
       elasticsearch:
         containers:
           app:
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 9200
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 9200
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 9200
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 60
             securityContext:
               allowPrivilegeEscalation: false
               capabilities: { drop: [ALL] }
@@ -41,7 +69,10 @@ spec:
             resources:
               requests:
                 cpu: 1000m
-                memory: 512Mi
+                memory: 9Gi
+              limits:
+                # 8G heap + default direct memory (heap/2) + metaspace and stacks
+                memory: 16Gi
     defaultPodOptions:
       securityContext:
         seccompProfile: { type: RuntimeDefault }
