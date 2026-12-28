@@ -2,6 +2,8 @@
 
 Status: proposed in #1351.
 
+Update, Dec 2026: Karakeep replaced Linkwarden, which has been removed from the cluster.
+
 ## Context
 
 BentoPDF and IT-Tools cover PDF and general-purpose utilities. Draw.io, Excalidraw and Mermaid

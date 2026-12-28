@@ -76,6 +76,9 @@ spec:
         memory: 128Mi
       limits:
         memory: 512Mi
+    podSecurityContext:
+      seccompProfile:
+        type: RuntimeDefault
     operator:
       scanJobsConcurrentLimit: 1
       scanJobTimeout: 10m
@@ -98,6 +101,11 @@ spec:
     compliance:
       specs: []
     trivyOperator:
+      # The operator writes audit reports. Image scan Jobs need no Kubernetes API token.
+      scanJobAutomountServiceAccountToken: false
+      scanJobPodTemplatePodSecurityContext:
+        seccompProfile:
+          type: RuntimeDefault
       scanJobPodPriorityClassName: trivy-scan
       # In client mode the server owns the vulnerability database, but Trivy v0.77.0 still
       # downloads the Java database inside the scan container on the first JAR it finds, then
