@@ -22,8 +22,9 @@ The shared component [`kubernetes/components/volsync`](../../kubernetes/componen
 | ReplicationDestination | `<app>-dst` | Fills a newly created claim once (`trigger.manual: restore-once`). It does not touch a claim that already exists. |
 
 Both repositories are **restic** (VolSync's `restic` mover), not kopia. The restic repository path is `volsync/<app>`
-on both sides. Loki and Gatus take only the secrets and ReplicationSources ("sources only" in
+on both sides. Loki, Gatus, `mkfd` and `immich-pet-tagger` take only the secrets and ReplicationSources ("sources only" in
 [Backups](../backups.md)): their claim has another name, read it from the ReplicationSource's `spec.sourcePVC`.
+`task volsync:restore` works for `immich-pet-tagger`. It cannot work for `mkfd`: the Deployment is `freshrss-mkfd`, and the Flux objects are `mkfd-backup` and `freshrss`. Restore `mkfd` by hand: suspend the `freshrss` Kustomization and HelmRelease, pause `mkfd-local` and `mkfd-remote`, scale `deploy/freshrss-mkfd` to 0, then restore, or restore into a new claim.
 
 Pick the repository:
 

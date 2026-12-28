@@ -2,6 +2,9 @@
 
 The table records cluster backup coverage, rebuildable volumes and data that needs verification outside the cluster.
 
+Every persistent volume in the cluster is either backed up or listed here with the reason it is not. A new PVC-backed app
+gets one of the first three patterns below, or a row in the table.
+
 How each kind is covered:
 
 - **VolSync, shared component** (`kubernetes/components/volsync`): the app's `ks.yaml` lists the component and
@@ -41,12 +44,15 @@ the web login, so rolling back the scheduler image alone cannot restore those jo
 | `mkfd` | self-hosted | FreshRSS feed-filter configurations | VolSync, sources only |
 | `immich-pet-tagger` | self-hosted | Pet Tagger application data | VolSync, sources only |
 | `storage-loki-0` | observability | logs | VolSync, sources only |
-| `immich` (app data) | self-hosted | state | VolSync (`immich/immich/volsync.yaml`) |
 | `immich-photos` | self-hosted | photos, NFS | NFS, outside VolSync (backup is the NAS's concern, not verified here) |
-| `*-cache` (radarr, radarr-4k, sonarr, sonarr-4k, tautulli, jellyseerr, maintainerr, calibre-web-automated, jellyfin) | downloads, self-hosted | cache | Not backed up: cache the app rebuilds |
+| `*-cache` (radarr, radarr-4k, sonarr, sonarr-4k, tautulli, jellyseerr, maintainerr, jellyfin) | downloads, self-hosted | cache | Not backed up: cache the app rebuilds |
 | `immich-ml-cache` | self-hosted | cache (model downloads) | Not backed up: re-downloaded |
 | `turvis-garage` | self-hosted | demo photos | Nightly `rclone copy` to R2 (`turvis/photos-backup`), not VolSync |
 | Prometheus and Alertmanager volumes | observability | metrics, 14 days of retention | Not backed up: short-lived, rebuilt by scraping |
+| `builders-work` | builders | CI scratch | Not backed up: rebuildable |
+| `arc-docker-work` | actions-runners-docker | CI scratch | Not backed up: rebuildable |
+| `runner-cache` (zot) | runner-cache | registry cache | Not backed up: rebuildable |
+| `trivy-java-db` | security | vulnerability DB cache | Not backed up: rebuildable |
 | `config` (Pi-hole StatefulSet) | network | config | Not backed up: settings are declared in Git |
 | CNPG clusters | database and app namespaces | databases | Barman Cloud plugin |
 | NFS mounts (downloads, media, plex-courses) | downloads | media | NFS, outside VolSync (backup is the NAS's concern, not verified here) |
@@ -61,7 +67,7 @@ the web login, so rolling back the scheduler image alone cannot restore those jo
 | Draw.io | Client-managed diagram files | Client storage |
 | Nextcloud, Home Assistant, Zigbee2MQTT | External services reached through Kubernetes routes | External backup ownership. Verify retention and recovery with the service operator. |
 
-The Immich photo library is mounted from the NAS. The old direct VolSync manifest is disabled in the
+The Immich photo library (`immich-photos`) is mounted from the NAS; there is no app-data claim. The old direct VolSync manifest is disabled in the
 app's Kustomize resources. Confirm the NAS snapshot policy covers the photo dataset and check the
 latest successful snapshot and any configured replication. Immich's database is covered by Barman Cloud.
 
