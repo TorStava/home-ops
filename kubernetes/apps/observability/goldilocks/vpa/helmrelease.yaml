@@ -28,6 +28,10 @@ spec:
       enabled: false
     admissionController:
       enabled: false
+    tests:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
     recommender:
       enabled: true
       image:

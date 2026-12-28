@@ -22,11 +22,17 @@ spec:
       *app :
         annotations:
           reloader.stakater.com/auto: "true"
+        pod:
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
         containers:
           app:
             image:
               repository: ghcr.io/esphome/esphome
               tag: 2026.10.1
+            securityContext:
+              allowPrivilegeEscalation: false
             env:
               # The pod sees every host CPU; without a cap ninja starts ~80 compilers and the 2Gi limit OOMs.
               ESPHOME_DEFAULT_COMPILE_PROCESS_LIMIT: "4"
