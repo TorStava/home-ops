@@ -103,6 +103,8 @@ spec:
               INFERENCE_LANG: english
               INFERENCE_ENABLE_AUTO_SUMMARIZATION: "false"
               CRAWLER_NUM_WORKERS: "1"
+              # the parse subprocess is OOM-killed on large archives at the 512 default
+              CRAWLER_PARSER_MEM_LIMIT_MB: "2048"
             envFrom:
               - secretRef:
                   name: *app
@@ -110,7 +112,7 @@ spec:
               requests:
                 memory: 768Mi
               limits:
-                memory: 2Gi
+                memory: 4Gi
       chrome:
         annotations:
           reloader.stakater.com/auto: "true"
