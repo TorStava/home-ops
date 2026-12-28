@@ -23,8 +23,11 @@ The shared component [`kubernetes/components/volsync`](../../kubernetes/componen
 
 Both repositories are **restic** (VolSync's `restic` mover), not kopia. The restic repository path is `volsync/<app>`
 on both sides. Loki, Gatus, `mkfd` and `immich-pet-tagger` take only the secrets and ReplicationSources ("sources only" in
-[Backups](../backups.md)): their claim has another name, read it from the ReplicationSource's `spec.sourcePVC`.
-`task volsync:restore` works for `immich-pet-tagger`. It cannot work for `mkfd`: the Deployment is `freshrss-mkfd`, and the Flux objects are `mkfd-backup` and `freshrss`. Restore `mkfd` by hand: suspend the `freshrss` Kustomization and HelmRelease, pause `mkfd-local` and `mkfd-remote`, scale `deploy/freshrss-mkfd` to 0, then restore, or restore into a new claim.
+[Backups](../backups.md)): they have no `<app>-dst` and no `dataSourceRef`, so a new claim starts empty. Read the claim
+name from the ReplicationSource's `spec.sourcePVC`: for Loki and Gatus it differs from `APP`, for `mkfd` and
+`immich-pet-tagger` it is the same.
+`task volsync:restore` works for `immich-pet-tagger`. It cannot work for `mkfd`: the Deployment is `freshrss-mkfd`, and
+the Flux objects are `mkfd-backup` and `freshrss`. Use [Restore `mkfd` (FreshRSS feed filters)](#restore-mkfd-freshrss-feed-filters).
 
 Pick the repository:
 
@@ -249,6 +252,119 @@ k delete replicationdestination "${app}-restore-check"
 k delete pod "${app}-restore-check-reader"   # your throwaway pod; use its name
 k delete pvc "${app}-restore-check"
 ```
+
+## Restore `mkfd` (FreshRSS feed filters)
+
+`mkfd` is a second claim of the `freshrss` HelmRelease, mounted only by the `freshrss-mkfd` Deployment. Its sources
+come from the `mkfd-backup` Kustomization. There is no `mkfd-dst`: each path below creates its own
+ReplicationDestination from the template. Run from the repository root in bash.
+
+1. **Set the values** (all must be non-empty):
+
+   ```bash
+   export cluster=<context> ns=self-hosted app=mkfd repo=local previous=0
+   export ts="$(date +%H%M%S)"
+   k() { kubectl --context "$cluster" -n "$ns" "$@"; }
+   export claim="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.sourcePVC}')"   # mkfd
+   export puid="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.restic.moverSecurityContext.runAsUser}')"    # 0
+   export pgid="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.restic.moverSecurityContext.runAsGroup}')"   # 0
+   export cache_sc="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.restic.cacheStorageClassName}')"
+   export cache_capacity="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.restic.cacheCapacity}')"
+   export cache_access_mode="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.restic.cacheAccessModes[0]}')"
+   echo "claim=$claim uid=$puid gid=$pgid cache=$cache_sc/$cache_capacity/$cache_access_mode"
+   ```
+
+2. **Check the snapshot count.** "N snapshots" must be greater than `previous`:
+
+   ```bash
+   envsubst < .taskfiles/volsync/templates/list.tmpl.yaml | k apply -f -
+   bash .taskfiles/volsync/scripts/job.sh "list-mkfd-${repo}-${ts}" "$ns" "$cluster" list 300
+   ```
+
+### In place
+
+3. **Stop the writers.** Suspend both Flux objects so they do not undo the scale or the pause, then pause both
+   sources and scale the feed-filter Deployment to 0. The main FreshRSS Deployment keeps running:
+
+   ```bash
+   flux --context "$cluster" -n "$ns" suspend kustomization freshrss
+   flux --context "$cluster" -n "$ns" suspend kustomization mkfd-backup
+   flux --context "$cluster" -n "$ns" suspend helmrelease freshrss
+   k patch replicationsource mkfd-local --type merge -p '{"spec":{"paused":true}}'
+   k patch replicationsource mkfd-remote --type merge -p '{"spec":{"paused":true}}'
+   k scale deployment/freshrss-mkfd --replicas 0
+   k wait pod --for delete -l app.kubernetes.io/name=freshrss,app.kubernetes.io/controller=mkfd --timeout=2m
+   ```
+
+4. **Wipe the claim**, so files that are not in the snapshot do not stay behind (restic restores over existing files):
+
+   ```bash
+   envsubst < .taskfiles/volsync/templates/wipe.tmpl.yaml | k apply -f -
+   bash .taskfiles/volsync/scripts/job.sh "wipe-mkfd-${ts}" "$ns" "$cluster" wipe 7200   # logs end with "wiped"
+   ```
+
+5. **Restore** into `mkfd` with a one-off ReplicationDestination `mkfd-<time>`:
+
+   ```bash
+   envsubst < .taskfiles/volsync/templates/replicationdestination.tmpl.yaml | k apply -f -
+   k get replicationdestination "mkfd-${ts}" -w \
+     -o custom-columns=LAST:.status.lastSyncTime,RESULT:.status.latestMoverStatus.result   # Ctrl-C once RESULT is set
+   k get replicationdestination "mkfd-${ts}" -o jsonpath='{.status.latestMoverStatus.logs}{"\n"}'
+   k delete replicationdestination "mkfd-${ts}"
+   ```
+
+   `No eligible snapshots found` in the logs means nothing was restored: do not resume yet, go back to step 2.
+
+6. **Resume**, in this order:
+
+   ```bash
+   flux --context "$cluster" -n "$ns" resume helmrelease freshrss
+   flux --context "$cluster" -n "$ns" resume kustomization freshrss
+   flux --context "$cluster" -n "$ns" resume kustomization mkfd-backup
+   k patch replicationsource mkfd-local --type merge -p '{"spec":{"paused":null}}'
+   k patch replicationsource mkfd-remote --type merge -p '{"spec":{"paused":null}}'
+   k scale deployment/freshrss-mkfd --replicas 1
+   k rollout status deployment/freshrss-mkfd --timeout=5m
+   ```
+
+   Then take fresh backups: `task volsync:snapshot cluster=<context> ns=self-hosted app=mkfd repo=local`, then
+   `repo=remote`.
+
+### Into a new claim
+
+3. **Restore into `mkfd-restore-check`.** The app keeps running and `mkfd` is not touched. Run the block in
+   [Restore into a new claim](#restore-into-a-new-claim) with the values from step 1; it creates the claim
+   `mkfd-restore-check` (the live claim's size, class `$cache_sc`) and the ReplicationDestination
+   `mkfd-restore-check`. Wait for RESULT, then check the logs for `No eligible snapshots found`:
+
+   ```bash
+   k get replicationdestination mkfd-restore-check -o jsonpath='{.status.latestMoverStatus.logs}{"\n"}'
+   ```
+
+4. **Read or copy files** with a throwaway pod (root, as the mover; the namespace allows it):
+
+   ```bash
+   k run mkfd-restore-check-reader --image=public.ecr.aws/docker/library/busybox:latest --restart=Never \
+     --overrides='{"spec":{"containers":[{"name":"r","image":"public.ecr.aws/docker/library/busybox:latest","command":["sleep","3600"],"volumeMounts":[{"name":"d","mountPath":"/data"}]}],"volumes":[{"name":"d","persistentVolumeClaim":{"claimName":"mkfd-restore-check"}}]}}'
+   k wait pod/mkfd-restore-check-reader --for condition=Ready --timeout=2m
+   k exec mkfd-restore-check-reader -- ls -la /data
+   k cp mkfd-restore-check-reader:/data/<file> ./<file>
+   ```
+
+   To switch the app to the restored files, copy them into the live claim with the in-place steps 3 and 6 around
+   the copy, or use the in-place path.
+
+5. **Clean up:**
+
+   ```bash
+   k delete pod mkfd-restore-check-reader
+   k delete replicationdestination mkfd-restore-check
+   k delete pvc mkfd-restore-check
+   ```
+
+For `mkfd`, the checks in [Verify](#verify) use `-l app.kubernetes.io/name=freshrss,app.kubernetes.io/controller=mkfd`
+for the pods, the `freshrss` and `mkfd-backup` Kustomizations and the `freshrss` HelmRelease, and `mkfd-local` and
+`mkfd-remote`.
 
 ## Verify
 

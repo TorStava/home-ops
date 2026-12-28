@@ -7,6 +7,8 @@ Changing that reference would require replacing a bound claim.
 
 Use the standard nightly local and remote snapshots. Give the feed-filter claim its own Flux
 Kustomization so its restic repositories are separate from the primary FreshRSS repositories.
-The new sources preserve the existing application manifests and PVC ownership. Recovery requires
-an explicit restore to a separate claim before any cutover. See [Backups](../backups.md) for the
-coverage and rollout checks.
+The new sources preserve the existing application manifests and PVC ownership. With no restore
+destination, a new claim starts empty, so recovery is an explicit restore: `task volsync:restore` in
+place for Immich Pet Tagger, and the manual steps for the feed filters, in place or into a separate
+claim. See [Restore one app's volume](../runbooks/restore-volsync.md) for the steps and
+[Backups](../backups.md) for the coverage and rollout checks.

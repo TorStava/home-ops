@@ -65,11 +65,12 @@ the web login, so rolling back the scheduler image alone cannot restore those jo
 | Afterword, Joplin, Slektly, Umami | CloudNativePG | Barman Cloud |
 | Homepage | Git-backed ConfigMaps | Git |
 | Draw.io | Client-managed diagram files | Client storage |
-| Nextcloud, Home Assistant, Zigbee2MQTT | External services reached through Kubernetes routes | External backup ownership. Verify retention and recovery with the service operator. |
+| Nextcloud, Home Assistant, Zigbee2MQTT | External services reached through Kubernetes routes | External backup ownership, not yet verified: [#1904](https://github.com/TorStava/home-ops/issues/1904) |
 
 The Immich photo library (`immich-photos`) is mounted from the NAS; there is no app-data claim. The old direct VolSync manifest is disabled in the
 app's Kustomize resources. Confirm the NAS snapshot policy covers the photo dataset and check the
-latest successful snapshot and any configured replication. Immich's database is covered by Barman Cloud.
+latest successful snapshot and any configured replication; that check is tracked in
+[#1904](https://github.com/TorStava/home-ops/issues/1904). Immich's database is covered by Barman Cloud.
 
 ## VolSync alerts
 
@@ -104,5 +105,6 @@ Fixtures: `scripts/tests/volsync-alerts.yaml` (see [alert rule tests](alert-rule
    and claim. Use a separate Flux Kustomization for an additional claim when the app already uses `APP`.
 2. After the first scheduled runs, check each source's last sync, Successful mover result, and new restic
    snapshot. For this rollout, check `mkfd-local`, `mkfd-remote`, `immich-pet-tagger-local` and
-   `immich-pet-tagger-remote` in `self-hosted`. Check that `VolSyncMoverFailing` and `VolSyncBackupStale`
-   stay clear for those sources.
+   `immich-pet-tagger-remote` in `self-hosted`. Check that `VolSyncMoverFailing` and `VolSyncNeverSynced` (a
+   source whose first backup never succeeds; `VolSyncBackupStale` cannot see it) stay clear for those sources,
+   and `VolSyncBackupStale` after the first sync.
