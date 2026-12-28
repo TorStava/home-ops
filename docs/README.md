@@ -32,7 +32,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
 - [Scripts index](../scripts/README.md): every script in `scripts/`, the workflow that runs it and the command to run it locally.
 - [Image version pins](image-pins.md) covers digest verification and the `latest@sha256` audit.
-- [Kubeconform schema check](kubeconform.md): CRD-aware schema validation of the rendered cluster, its allow-list and known real findings.
+- [Kubeconform schema check](kubeconform.md): CRD-aware schema validation of the rendered cluster, its fixture types and allow-list.
 - [Alert rule tests](alert-rule-tests.md): promtool unit tests for the custom PrometheusRules, and how to add one.
 - [Scrutiny disk health](scrutiny.md): SMART coverage, alerts and first-reconcile checks.
 - [Flux Kustomization audit](flux-reconcile-audit.md): timeouts, health checks and dependsOn per Kustomization, and what was left.

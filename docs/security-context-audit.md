@@ -221,7 +221,7 @@ verify the listed behavior with the deployed image and representative mounts bef
 | Watchstate | Changed | Add all three controls. The rootless process keeps the existing data group and listener on 8080. |
 | Actual, AFFiNE | Skipped | Verify data ownership on startup and AFFiNE migration access to both volume subpaths before dropping capabilities. |
 | Audiobookshelf | Skipped | The listener uses port 80. Test an unprivileged port with the probes, Service and existing library mounts together. |
-| Bambu Studio | Skipped | Verify storage sidecar access to shared desktop files. Its container-level group settings cannot establish volume ownership. |
+| Bambu Studio | Skipped | Verify storage sidecar access to shared desktop files. It has no pod-level group setting to establish volume ownership. |
 | Grocy | Skipped | Exercise the s6 bootstrap, ownership changes and user switching under the runtime profile. |
 | Excalidraw | Skipped | Verify the image entrypoint and worker startup on port 80 with privilege escalation disabled. |
 | Firefly III | Skipped | Verify crontab installation and job execution with privilege escalation disabled. |

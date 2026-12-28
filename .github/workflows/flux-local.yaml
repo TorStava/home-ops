@@ -132,11 +132,12 @@ jobs:
             CLUSTER_LB_IMMICH: "192.0.2.10"
             CLUSTER_LB_FORGEJO: "192.0.2.12"
             CLUSTER_LB_TDARR: "192.0.2.11"
-            CNPG_DISABLED_SERVICES: ""
+            # Kubeconform substitutes these values as YAML. Keep the list and inner quotes.
+            CNPG_DISABLED_SERVICES: "['ro', 'r']"
             CNPG_IMAGE: "ghcr.io/cloudnative-pg/postgresql:16"
             CNPG_LIMITS_MEMORY: "512Mi"
             CNPG_LIMITS_MEMORY_HUGEPAGES: "0"
-            CNPG_MAX_CONNECTIONS: "100"
+            CNPG_MAX_CONNECTIONS: '"100"'
             CNPG_REPLICAS: "1"
             CNPG_REQUESTS_CPU: "100m"
             CNPG_REQUESTS_MEMORY: "256Mi"
@@ -158,14 +159,14 @@ jobs:
             PLEX_IP: "192.0.2.22"
             S3_POSTGRES_BUCKET: "test-bucket"
             SCALER_API_VERSION: "v2"
-            SCALER_CPU_TARGET: "80"
-            SCALER_IGNORE_NULL: "true"
+            SCALER_CPU_TARGET: '"80"'
+            SCALER_IGNORE_NULL: '"true"'
             SCALER_MAX_REPLICAS: "3"
             SCALER_MIN_REPLICAS: "1"
             SCALER_NAME: "cpu"
             SCALER_QUERY: ""
             SCALER_SILENT: "false"
-            SCALER_THRESHOLD: "80"
+            SCALER_THRESHOLD: '"80"'
             SCALER_TYPE: "cpu"
             SECRET_DOMAIN: "example.com"
             SECRET_DOMAIN_SLEKTLY: "example.no"
@@ -329,11 +330,12 @@ jobs:
             CLUSTER_LB_IMMICH: "192.0.2.10"
             CLUSTER_LB_FORGEJO: "192.0.2.12"
             CLUSTER_LB_TDARR: "192.0.2.11"
-            CNPG_DISABLED_SERVICES: ""
+            # Kubeconform substitutes these values as YAML. Keep the list and inner quotes.
+            CNPG_DISABLED_SERVICES: "['ro', 'r']"
             CNPG_IMAGE: "ghcr.io/cloudnative-pg/postgresql:16"
             CNPG_LIMITS_MEMORY: "512Mi"
             CNPG_LIMITS_MEMORY_HUGEPAGES: "0"
-            CNPG_MAX_CONNECTIONS: "100"
+            CNPG_MAX_CONNECTIONS: '"100"'
             CNPG_REPLICAS: "1"
             CNPG_REQUESTS_CPU: "100m"
             CNPG_REQUESTS_MEMORY: "256Mi"
@@ -355,14 +357,14 @@ jobs:
             PLEX_IP: "192.0.2.22"
             S3_POSTGRES_BUCKET: "test-bucket"
             SCALER_API_VERSION: "v2"
-            SCALER_CPU_TARGET: "80"
-            SCALER_IGNORE_NULL: "true"
+            SCALER_CPU_TARGET: '"80"'
+            SCALER_IGNORE_NULL: '"true"'
             SCALER_MAX_REPLICAS: "3"
             SCALER_MIN_REPLICAS: "1"
             SCALER_NAME: "cpu"
             SCALER_QUERY: ""
             SCALER_SILENT: "false"
-            SCALER_THRESHOLD: "80"
+            SCALER_THRESHOLD: '"80"'
             SCALER_TYPE: "cpu"
             SECRET_DOMAIN: "example.com"
             SECRET_DOMAIN_SLEKTLY: "example.no"
