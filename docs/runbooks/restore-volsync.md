@@ -89,7 +89,8 @@ What it does, in order:
    scheduled backup never snapshots a half-restored volume), pauses the KEDA ScaledObject that targets the app at
    0 replicas (KEDA would scale it back up otherwise), scales the Deployment or StatefulSet to 0 and waits for its
    pods (`app.kubernetes.io/name=<app>`) to go.
-3. **Wipes** the claim with a one-off Job (`wipe-<app>-<time>`).
+3. **Wipes** the claim with a one-off Job (`wipe-<app>-<time>`). It runs as root without `privileged`, so the
+   Pod Security baseline that app namespaces enforce admits it; a privileged Job would never start there.
 4. **Restores** with a temporary ReplicationDestination `<app>-<time>`: `copyMethod: Direct` into the claim, the
    cache settings and mover UID/GID copied from `<app>-<repo>`. It waits up to 2 h for the result, then deletes it.
 5. **Resumes** the HelmRelease, Kustomization, ReplicationSources and KEDA, and scales the app back to its replica
@@ -384,8 +385,8 @@ After either restore path:
 
 ## Whole cluster
 
-On a rebuilt cluster, each claim is new, so `<app>-dst` fills it from the latest **local** backup on first create;
-no task is needed. That path needs the local repository, and it fails in two ways:
+On a rebuilt cluster, each claim with an `<app>-dst` is new, so `<app>-dst` fills it from the latest **local**
+backup on first create; no task is needed. That path needs the local repository, and it fails in two ways:
 
 - **Repository unreachable:** the claim stays `Pending`, because its `dataSourceRef` still points at `<app>-dst`.
 - **Repository reachable but empty or re-created:** VolSync reports "No eligible snapshots found" as Successful. The
@@ -395,6 +396,19 @@ In either case, once the rebuild is done, restore each app from the remote repos
 `task volsync:restore cluster=<context> ns=<ns> app=<app> repo=remote previous=0`. Pause the app's
 ReplicationSources first (or finish before 03:00, when the nightly backups run), so an empty volume is not taken as
 the newest backup.
+
+The sources-only claims have no `<app>-dst`, so a rebuild creates them **empty** and their apps start on empty
+data: Gatus (`gatus`), Loki (`storage-loki-0`), `mkfd` and `immich-pet-tagger`. Their sources still run at 03:00
+(local) and 03:30 (remote) and would store the empty volume as the newest snapshot, so a later `previous=0`
+restore would bring back nothing. Restore each one explicitly after the rebuild, and pause its ReplicationSources
+first or finish before 03:00:
+
+- `immich-pet-tagger`: `task volsync:restore cluster=<context> ns=self-hosted app=immich-pet-tagger previous=0`
+  (add `repo=remote` if the local repository is lost).
+- Gatus: `task volsync:restore cluster=<context> ns=observability app=gatus previous=0`; the task reads the claim
+  from `gatus-local`.
+- `mkfd`: [Restore `mkfd` (FreshRSS feed filters)](#restore-mkfd-freshrss-feed-filters), in place.
+- Loki: the live restore in [Logs: backup of Loki's volume](../logs-backup.md).
 
 To restore every app on a running cluster, the Taskfile has a one-line loop above the `restore` task (4 at a time,
 from the local repositories). The loop passes no `previous=`, so it restores the third newest snapshot of every app.
