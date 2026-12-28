@@ -24,7 +24,7 @@ The shared component [`kubernetes/components/volsync`](../../kubernetes/componen
 Both repositories are **restic** (VolSync's `restic` mover), not kopia. The restic repository path is `volsync/<app>`
 on both sides. Loki, Gatus, `mkfd` and `immich-pet-tagger` take only the secrets and ReplicationSources ("sources only" in
 [Backups](../backups.md)): they have no `<app>-dst` and no `dataSourceRef`, so a new claim starts empty. Read the claim
-name from the ReplicationSource's `spec.sourcePVC`: for Loki and Gatus it differs from `APP`, for `mkfd` and
+name from the ReplicationSource's `spec.sourcePVC`: for Loki it differs from `APP`; for Gatus, `mkfd` and
 `immich-pet-tagger` it is the same.
 `task volsync:restore` works for `immich-pet-tagger`. It cannot work for `mkfd`: the Deployment is `freshrss-mkfd`, and
 the Flux objects are `mkfd-backup` and `freshrss`. Use [Restore `mkfd` (FreshRSS feed filters)](#restore-mkfd-freshrss-feed-filters).
@@ -90,7 +90,8 @@ What it does, in order:
    0 replicas (KEDA would scale it back up otherwise), scales the Deployment or StatefulSet to 0 and waits for its
    pods (`app.kubernetes.io/name=<app>`) to go.
 3. **Wipes** the claim with a one-off Job (`wipe-<app>-<time>`). It runs as root without `privileged`, so the
-   Pod Security baseline that app namespaces enforce admits it; a privileged Job would never start there.
+   Pod Security baseline that app namespaces enforce admits its pod; a privileged Job would be created there, but its
+   pod refused (`FailedCreate`), and the task would wait until its timeout.
 4. **Restores** with a temporary ReplicationDestination `<app>-<time>`: `copyMethod: Direct` into the claim, the
    cache settings and mover UID/GID copied from `<app>-<repo>`. It waits up to 2 h for the result, then deletes it.
 5. **Resumes** the HelmRelease, Kustomization, ReplicationSources and KEDA, and scales the app back to its replica
