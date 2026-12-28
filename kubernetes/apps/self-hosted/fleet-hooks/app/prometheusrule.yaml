@@ -1,0 +1,32 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+# Tested by scripts/tests/fleet-hooks-alerts.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: fleet-hooks-rules
+spec:
+  groups:
+    - name: fleet-hooks.rules
+      rules:
+        - alert: FleetHooksDown
+          expr: |
+            up{namespace="self-hosted", service="fleet-hooks-ops"} == 0
+            or
+            absent(up{namespace="self-hosted", service="fleet-hooks-ops"})
+          for: 5m
+          annotations:
+            summary: >-
+              The fleet-hooks receiver is not scraped: GitHub deliveries are failing or lost
+          labels:
+            severity: critical
+
+        - alert: FleetHooksNotReady
+          expr: |
+            kube_pod_status_ready{namespace="self-hosted", pod=~"fleet-hooks-[a-z0-9]+-[a-z0-9]+", condition="true"} == 0
+          for: 10m
+          annotations:
+            summary: >-
+              Pod {{ $labels.pod }} fails /readyz (migrations not done or Postgres unreachable)
+          labels:
+            severity: critical

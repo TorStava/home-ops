@@ -94,6 +94,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | drawio | self-hosted | drawio | internal | no | yes | — |
 | excalidraw | self-hosted | excalidraw | internal | no | yes | openebs-system/openebs |
 | firefly-iii | self-hosted | alpine, core, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, observability/keda, openebs-system/openebs, volsync-system/volsync |
+| fleet-hooks | self-hosted | — | external | no | yes | database/cnpg-crds, openebs-system/openebs, self-hosted/postgres-fleet-hooks |
 | fleet-status | self-hosted | nginx-unprivileged | external, internal | no | yes | security/authentik |
 | forgejo | self-hosted | — | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
 | freshrss | self-hosted | fivefilters-full-text-rss, freshrss, mkfd, postgres-init | internal | yes | yes | self-hosted/freshrss, volsync-system/volsync |

@@ -1,0 +1,115 @@
+---
+# The webhook receiver's own Postgres (docs/fleet-hooks.md): one instance, backed up by barman-cloud to the shared
+# postgres bucket (a base backup daily, WAL archived as it fills), so no bucket or credential of its own.
+# CNPG creates database fleet-hooks owned by user fleet-hooks and the secret postgres-fleet-hooks-app,
+# whose uri key is the app's DATABASE_URL.
+# yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app postgres-fleet-hooks
+  namespace: &namespace self-hosted
+spec:
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  interval: 1h
+  retryInterval: 2m
+  path: ./kubernetes/apps/self-hosted/fleet-hooks/db
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: *namespace
+  timeout: 5m
+  dependsOn:
+    - name: cnpg-crds
+      namespace: database
+    - name: openebs
+      namespace: openebs-system
+  postBuild:
+    substitute:
+      APP: fleet-hooks
+      CNPG_REPLICAS: '1'
+      # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
+      CNPG_VERSION: 17.12-standard-bookworm@sha256:c9b09756f0d36b1a38a4dc7b88ad2cd2b368790461dcace4000f6770ec2b07bb
+      # 2-5k deliveries a day, payloads up to 5 MiB: room for the retention window.
+      CNPG_SIZE: 10Gi
+      CNPG_REQUESTS_CPU: 50m
+      CNPG_REQUESTS_MEMORY: 256Mi
+      CNPG_LIMITS_MEMORY: 512Mi
+      CNPG_LIMITS_MEMORY_HUGEPAGES: 128Mi
+      CNPG_SHARED_BUFFERS: 64MB
+      # Inner quotes on purpose: CNPG wants parameters as strings and rejects a bare number.
+      CNPG_MAX_CONNECTIONS: '"50"'
+  components:
+    - ../../../../components/cnpg/backup
+  patches:
+    - target:
+        kind: Cluster
+      patch: |-
+        apiVersion: postgresql.cnpg.io/v1
+        kind: Cluster
+        metadata:
+          name: not-used
+        spec:
+          bootstrap:
+            initdb:
+              database: fleet-hooks
+              owner: fleet-hooks
+              dataChecksums: true
+    # To restore this cluster from its backup: switch the component above to
+    # ../../../../components/cnpg/restore and replace the initdb patch with this one. database and
+    # owner are required: without them CNPG names both "app" and postgres-fleet-hooks-app then
+    # points at a new empty database. Optional: recoveryTarget.targetTime for a point in time.
+    # - target:
+    #     kind: Cluster
+    #   patch: |-
+    #     apiVersion: postgresql.cnpg.io/v1
+    #     kind: Cluster
+    #     metadata:
+    #       name: not-used
+    #     spec:
+    #       bootstrap:
+    #         recovery:
+    #           database: fleet-hooks
+    #           owner: fleet-hooks
+  healthChecks:
+    - apiVersion: &postgresVersion postgresql.cnpg.io/v1
+      kind: &postgresKind Cluster
+      name: *app
+      namespace: *namespace
+  healthCheckExprs:
+    - apiVersion: *postgresVersion
+      kind: *postgresKind
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      inProgress: status.conditions.exists(c, c.type == 'Ready' && c.status == 'False') && !status.phase.contains('manual intervention')
+      failed: status.phase.contains('manual intervention')
+---
+# yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: &app fleet-hooks
+  namespace: &namespace self-hosted
+spec:
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: *app
+  dependsOn:
+    - name: postgres-fleet-hooks
+      namespace: *namespace
+  interval: 1h
+  retryInterval: 2m
+  path: ./kubernetes/apps/self-hosted/fleet-hooks/app
+  postBuild:
+    substitute:
+      APP: *app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: *namespace
+  timeout: 5m

@@ -1,0 +1,57 @@
+# promtool fixtures; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="self-hosted",service="fleet-hooks-ops"}'
+        values: '0x20'
+      - series: 'kube_pod_status_ready{namespace="self-hosted",pod="fleet-hooks-abc12-xyz34",condition="true"}'
+        values: '0x20'
+      # Other pods of the family (Postgres) never match.
+      - series: 'kube_pod_status_ready{namespace="self-hosted",pod="postgres-fleet-hooks-1",condition="true"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FleetHooksDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: FleetHooksDown
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: self-hosted, service: fleet-hooks-ops}
+            exp_annotations:
+              summary: "The fleet-hooks receiver is not scraped: GitHub deliveries are failing or lost"
+      - eval_time: 5m
+        alertname: FleetHooksNotReady
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FleetHooksNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: self-hosted, pod: fleet-hooks-abc12-xyz34, condition: "true"}
+            exp_annotations:
+              summary: "Pod fleet-hooks-abc12-xyz34 fails /readyz (migrations not done or Postgres unreachable)"
+  - interval: 1m
+    # Healthy: scraped, ready, no alert; and a vanished target (no series) fires.
+    input_series:
+      - series: 'up{namespace="self-hosted",service="fleet-hooks-ops"}'
+        values: '1x20'
+      - series: 'kube_pod_status_ready{namespace="self-hosted",pod="fleet-hooks-abc12-xyz34",condition="true"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: FleetHooksDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FleetHooksNotReady
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'unrelated{x="y"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: FleetHooksDown
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: self-hosted, service: fleet-hooks-ops}
+            exp_annotations:
+              summary: "The fleet-hooks receiver is not scraped: GitHub deliveries are failing or lost"
