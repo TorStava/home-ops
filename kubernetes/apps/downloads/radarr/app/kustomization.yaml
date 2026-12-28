@@ -14,14 +14,14 @@ configMapGenerator:
   - name: radarr-guard
     files:
       - radarr-guard.sh=./radarr-guard.sh
-  # Pinned copy of machine-scripts bin/radarr-runtime-check; update steps in docs/runbooks/radarr-import-guard.md.
+  # Pinned copy of the external runtime checker (maintained outside this repo); update steps in docs/runbooks/radarr-import-guard.md.
   - name: radarr-runtime-check
     files:
       - radarr-runtime-check=./radarr-runtime-check.py
     options:
       annotations:
         kustomize.toolkit.fluxcd.io/substitute: disabled
-        home-ops/source: machine-scripts bin/radarr-runtime-check
+        home-ops/source: external runtime checker, maintained outside this repo
         home-ops/source-sha: 3732e99734ea186c02a919cd94baf5804a7fa0c9
   - name: radarr-loki-rules
     files:

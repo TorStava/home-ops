@@ -1,6 +1,6 @@
 ---
-# Read-only sweep for fake releases: movies imported in the last 2 days (Radarr and Radarr 4K), daily. Runs the pinned copy of
-# machine-scripts bin/radarr-runtime-check (ConfigMap radarr-runtime-check, see
+# Read-only sweep for fake releases: movies imported in the last 2 days (Radarr and Radarr 4K), daily except Sunday (the full sweep runs then). Runs the pinned copy of
+# the external runtime checker (ConfigMap radarr-runtime-check, see
 # docs/runbooks/radarr-import-guard.md). The checker sends its own ntfy alert for suspects and for
 # its own failures (exit 2, which also fails the Job).
 apiVersion: batch/v1
@@ -8,7 +8,7 @@ kind: CronJob
 metadata:
   name: radarr-sweep
 spec:
-  schedule: "30 3 * * *"
+  schedule: "30 3 * * 1-6"
   timeZone: ${TIMEZONE}
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
@@ -18,7 +18,7 @@ spec:
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: 1800
-      ttlSecondsAfterFinished: 604800
+      ttlSecondsAfterFinished: 86400
       template:
         spec:
           restartPolicy: Never
@@ -96,7 +96,7 @@ spec:
               emptyDir: {}
 ---
 # Read-only sweep for fake releases: every movie (Radarr and Radarr 4K), weekly. Runs the pinned copy of
-# machine-scripts bin/radarr-runtime-check (ConfigMap radarr-runtime-check, see
+# the external runtime checker (ConfigMap radarr-runtime-check, see
 # docs/runbooks/radarr-import-guard.md). The checker sends its own ntfy alert for suspects and for
 # its own failures (exit 2, which also fails the Job).
 apiVersion: batch/v1
@@ -114,7 +114,7 @@ spec:
     spec:
       backoffLimit: 0
       activeDeadlineSeconds: 14400
-      ttlSecondsAfterFinished: 604800
+      ttlSecondsAfterFinished: 86400
       template:
         spec:
           restartPolicy: Never
