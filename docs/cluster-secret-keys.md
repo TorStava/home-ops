@@ -49,8 +49,9 @@ without `spec.path` (or with an empty one) is not a consumer, so its substitute 
 nothing. The pathless Kustomizations in the real tree (the CRD ones under
 `kubernetes/apps/database/`) build another GitRepository, so skipping them is right. A
 pathless Kustomization on this repo's own source would build the whole repo; that case is
-not modelled. A
-disabled generator skips only its own input file. Another generator or resource that uses the
+not modelled.
+
+A disabled generator skips only its own input file. Another generator or resource that uses the
 same file, even in the same `kustomization.yaml`, still has its references checked.
 A `spec.path` that points to a missing directory builds nothing and is not an error.
 
