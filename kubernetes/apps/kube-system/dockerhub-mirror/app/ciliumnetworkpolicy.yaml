@@ -1,0 +1,36 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: dockerhub-mirror
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: dockerhub-mirror
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:app.kubernetes.io/component: runner
+            k8s:io.kubernetes.pod.namespace: actions-runners-docker
+      toPorts:
+        - ports:
+            - {port: "5000", protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: ANY}
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: ${RUNNERS_CACHE_DOCKER_DOMAIN}
+        - matchName: ${RUNNERS_CACHE_AUTH_DOMAIN}
+        - matchName: ${RUNNERS_DOCKER_CDN_DOMAIN}
+        - matchName: ${RUNNERS_DOCKER_LEGACY_CDN_DOMAIN}
+      toPorts:
+        - ports:
+            - {port: "443", protocol: TCP}

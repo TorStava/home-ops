@@ -1,0 +1,14 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dockerhub-mirror
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: dockerhub-mirror
+  ports:
+    - name: registry
+      port: 5000
+      targetPort: registry
+      protocol: TCP

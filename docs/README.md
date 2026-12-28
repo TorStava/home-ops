@@ -12,7 +12,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [App inventory](apps.md): generated app, route, backup, monitoring and dependency overview.
 
 - [Self-hosted Actions runners](actions-runners.md): ARC controller, runner scale sets, limits, egress and how to add a repository.
-- [Runner image cache](runbooks/runner-cache.md) covers NFS setup, public pulls, isolation, the Hub and MCR mirrors and the [manual daemon probe](runbooks/runner-cache-probe.sh).
+- [Runner image cache](runbooks/runner-cache.md) covers NFS setup, prefixed public pulls, isolation, the MCR mirror and the [manual daemon probe](runbooks/runner-cache-probe.sh).
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
 - [Container memory limits](memory-limits.md): the rule for `limits.memory`, every limit, the post-merge checklist and the OOM check.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
@@ -53,7 +53,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Music Assistant namespace migration](music-assistant.md): the staged move to its own namespace.
 - [Cluster node exporter](node-exporter.md): the standalone HelmRelease and the access it needs.
 - [qBittorrent VPN](qbittorrent-vpn.md) covers DNS, the VPN health target and rollout checks.
-- [Registry pull-through cache](registry-cache.md) covers rollout, verification and rollback.
+- [Registry pull-through cache](registry-cache.md) covers the node mirrors and the Docker runner Hub mirror, with rollout, verification and rollback steps.
 - [Seerr migration and rollback](seerr.md): the one-way Jellyseerr migration and how to roll back.
 - [securityContext audit](security-context-audit.md): per-app pod and container context, what blocks hardening, and the apps hardened so far.
 - [Workload probes](workload-probes.md): which app-template containers have readiness, liveness and startup probes, which were skipped and why.
@@ -82,3 +82,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0010](adr/0010-music-assistant-gateway.md) records the proxy path for the Music Assistant internal route.
 - [ADR 0011](adr/0011-downloads-host-allow-lists.md) records how the downloads apps receive their host allow-lists.
 - [ADR 0012](adr/0012-back-up-existing-app-claims.md) covers attaching VolSync backups to bound application claims.
+- [ADR 0013](adr/0013-runner-dockerhub-mirror.md): Docker runners pull unprefixed Hub images through a mirror without the runner cache's per-read check.

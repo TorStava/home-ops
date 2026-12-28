@@ -108,6 +108,10 @@ To roll back, revert the storage commit in Git. New Docker pods and the cleanup 
 hostPath on the same XFS directory, and new ordinary pods use their writable layer again. The static PV and
 claim are retained by the platform Kustomization. Existing ordinary scratch claims follow their pod lifecycle.
 
+The [Docker Hub mirror](registry-cache.md#storage) also keeps its cache on this disk, in
+`/var/mnt/builders/dockerhub-mirror`. The cleanup job does not touch it; its entries expire after 72 hours. Check
+its size too when a builders disk alert fires.
+
 ## Runner image: what is in it, how to add a tool
 
 All sets run the same [image](../images/actions-runner/Dockerfile) as UID 1001.
@@ -375,9 +379,9 @@ unconfined profiles and a TUN device succeeded under privileged namespace enforc
 subordinate ID ranges fit within the 65,536 IDs mapped into the pod. Baseline rejects the
 unconfined profiles; a future node-local seccomp profile may allow a lower enforcement level.
 
-The rootless daemon uses the [runner cache](runbooks/runner-cache.md#daemon-wiring)
-on TCP 5000 for Hub and TCP 5001 for public MCR pulls. Both fall back to
-their origins. Keep private pulls direct.
+The rootless daemon uses the [Distribution mirror](registry-cache.md#docker-runners)
+on TCP 5000 for public Hub pulls and the [runner cache](runbooks/runner-cache.md#daemon-wiring)
+on TCP 5001 for public MCR pulls. Both fall back to their origins. Keep private pulls direct.
 
 ### Organization Docker jobs
 
