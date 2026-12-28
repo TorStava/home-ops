@@ -36,6 +36,9 @@ spec:
                   httpGet:
                     path: /ping
                     port: 80
+                    httpHeaders:
+                      - name: Host
+                        value: ${APP}
                   periodSeconds: 30
                   timeoutSeconds: 5
                   failureThreshold: 5
@@ -46,6 +49,9 @@ spec:
                   httpGet:
                     path: /ping
                     port: 80
+                    httpHeaders:
+                      - name: Host
+                        value: ${APP}
                   periodSeconds: 10
                   timeoutSeconds: 5
                   failureThreshold: 3
@@ -56,6 +62,9 @@ spec:
                   httpGet:
                     path: /ping
                     port: 80
+                    httpHeaders:
+                      - name: Host
+                        value: ${APP}
                   periodSeconds: 10
                   timeoutSeconds: 5
                   failureThreshold: 30
@@ -69,7 +78,9 @@ spec:
               RADARR__AUTH__REQUIRED: DisabledForLocalAddresses
               RADARR__LOG__DBENABLED: "False"
               RADARR__LOG__LEVEL: info
+              RADARR__SERVER__ALLOWEDHOSTS: "${APP}.${SECRET_DOMAIN},${APP},${APP}.downloads,${APP}.downloads.svc,${APP}.downloads.svc.cluster.local"
               RADARR__SERVER__PORT: &port 80
+              RADARR__SERVER__URLBASE: ""
               TZ: ${TIMEZONE}
             envFrom:
               - secretRef:
