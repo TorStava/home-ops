@@ -5,6 +5,7 @@ kind: Kustomization
 metadata:
   name: &app umami
   namespace: &namespace self-hosted
+# Umami stores analytics in CloudNativePG, backed up by Barman Cloud.
 spec:
   commonMetadata:
     labels:

@@ -5,6 +5,7 @@ kind: HelmRelease
 metadata:
   name: ${APP}
 spec:
+  timeout: 10m
   interval: 1h
   chartRef:
     kind: OCIRepository
@@ -23,10 +24,37 @@ spec:
         strategy: RollingUpdate
         containers:
           app:
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 8080
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 8080
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 8080
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 30
             image:
               repository: jgraph/drawio
-              # No published version tag matches this pinned digest.
-              tag: latest@sha256:5a022a7a46622e2affee26a7c3128b91dd380cd8b1b5934a94e3195f590a18ba
+              tag: 33.0.9@sha256:81fd604e330b2c96fd057a7225361e2032b95a9bdafaeb19c84906fccd9a112d
             securityContext:
               capabilities:
                 drop:

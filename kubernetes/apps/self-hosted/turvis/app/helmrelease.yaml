@@ -5,6 +5,7 @@ kind: HelmRelease
 metadata:
   name: &app turvis
 spec:
+  timeout: 10m
   interval: 1h
   chartRef:
     kind: OCIRepository
@@ -31,7 +32,7 @@ spec:
           app:
             image:
               repository: ghcr.io/torstava/turvis-web
-              tag: sha-2a8ab9a@sha256:8d614562f8372d0978be3838cd84626cc02da2f6560d4237066d96e31b5832f6
+              tag: sha-421755b@sha256:724283d167d16246121e8507cf7d1fcdd45e9a39c1075108b404df10eb4f654b
             env: &env
               # Kubernetes sets HOSTNAME to the pod's name, and Next.js listens on HOSTNAME.
               HOSTNAME: 0.0.0.0
@@ -167,7 +168,7 @@ spec:
           wait-for-web:
             image: &schedulerImage
               repository: ghcr.io/torstava/turvis-scheduler
-              tag: sha-2a8ab9a@sha256:d7cd9c9cecba40a927e4cb199d84ebb71d0ea104c7d6fee90e6237cbb9d185dd
+              tag: sha-421755b@sha256:e87290c53185e9ffcd842539ae7cd5db7135d0f0222d5b6cadfe01107247d73e
             command:
               - node
               - -e

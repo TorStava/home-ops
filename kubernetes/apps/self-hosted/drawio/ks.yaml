@@ -5,6 +5,7 @@ kind: Kustomization
 metadata:
   name: &app drawio
   namespace: &namespace self-hosted
+# Draw.io has no server-side storage. Diagram files are saved by the client.
 spec:
   targetNamespace: *namespace
   commonMetadata:

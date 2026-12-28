@@ -10,3 +10,7 @@ rules:
   truthy: disable
   empty-lines: disable
   colons: disable
+
+# Vendored upstream CRD, kept byte-for-byte so an update is a plain download.
+ignore: |
+  kubernetes/apps/database/dragonfly/app/crd.yaml

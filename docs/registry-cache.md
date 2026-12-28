@@ -8,7 +8,7 @@ Rootless Docker uses the `dockerhub-mirror` ClusterIP Service in `kube-system` o
 
 Warm digest pulls make no upstream request, and tag checks use `HEAD`, which Hub does not count as a pull. Cold pulls still count against Hub's anonymous limit, shared with every other client on the node's public address. Docker retains the HTTPS origin as fallback. Use the direct Hub registry API for authenticated pulls and keep credentials off the HTTP Service. The [runner image cache](runbooks/runner-cache.md) continues to serve MCR and explicitly prefixed pulls with its per-read upstream check.
 
-This mirror has no per-read check: a cached digest stays available for up to 72 hours after an upstream takedown or visibility change, and while Hub is down. Tag references fall back to the cached tag on any upstream error (404 after a takedown, 401 after a visibility change, 429 or an outage), so the 72-hour window covers tags as well as digests. [ADR 0010](adr/0010-runner-dockerhub-mirror.md) records why that is acceptable and limits the mirror to Docker runners.
+This mirror has no per-read check: a cached digest stays available for up to 72 hours after an upstream takedown or visibility change, and while Hub is down. Tag references fall back to the cached tag on any upstream error (404 after a takedown, 401 after a visibility change, 429 or an outage), so the 72-hour window covers tags as well as digests. [ADR 0013](adr/0013-runner-dockerhub-mirror.md) records why that is acceptable and limits the mirror to Docker runners.
 
 The cause of the rate-limit errors on the earlier Zot path was not established (see the ADR). Treat the budget check below as the test of this change.
 

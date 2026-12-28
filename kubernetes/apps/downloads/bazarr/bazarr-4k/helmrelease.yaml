@@ -55,6 +55,9 @@ spec:
             resources:
               requests:
                 cpu: 10m
+                memory: 128Mi
+              limits:
+                memory: 512Mi
           subcleaner:
             image:
               repository: registry.k8s.io/git-sync/git-sync
@@ -69,6 +72,9 @@ spec:
             resources:
               requests:
                 cpu: 10m
+                memory: 16Mi
+              limits:
+                memory: 128Mi
             securityContext: *securityContext
 
     defaultPodOptions:

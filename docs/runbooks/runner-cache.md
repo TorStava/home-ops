@@ -106,7 +106,7 @@ Use the direct Hub registry API host for authenticated Hub pulls when mirroring 
   images whose visibility changed. Never relax this check for offline use.
   This covers prefixed pulls and MCR only. Unprefixed Hub pulls from Docker
   runners use the separate [Docker Hub mirror](../registry-cache.md#docker-runners),
-  which serves cached digests without this check ([ADR 0010](../adr/0010-runner-dockerhub-mirror.md)).
+  which serves cached digests without this check ([ADR 0013](../adr/0013-runner-dockerhub-mirror.md)).
 * [Zot](../../kubernetes/apps/runner-cache/zot/app/config.json) listens only on
   pod loopback. Each prefix has one on-demand upstream with verified TLS.
   There is no upstream credential file, environment credential, mounted Secret
@@ -305,8 +305,8 @@ map directly, inner 1000 maps to pod 65535, and 1001–65534 map directly.
 This keeps the runner and `nobody` mapped while excluding pod ID 0.
 
 Run this in a fresh Docker job on the runner. The daemon must see the
-same path on the shared work volume. Expect owner 1001 on both entries
-and group 1000 when the parent has the setgid bit.
+same path on the shared work volume. Expect `1001:1001` on both entries:
+the pod's `work` directory has no setgid bit and Docker pods set no `fsGroup`.
 
 ```sh
 set -eu
