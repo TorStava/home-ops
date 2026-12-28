@@ -4,11 +4,13 @@ metadata:
   name: actions-runners-docker
 spec:
   hard:
-    pods: "4"
-    requests.cpu: "4"
-    limits.cpu: "10"
-    requests.memory: 8Gi
-    # Two org jobs each need 16Gi for the runner and 3Gi for the daemon.
-    limits.memory: 38Gi
-    requests.ephemeral-storage: 16Gi
-    limits.ephemeral-storage: 40Gi
+    # 38 repository jobs and 2 organization jobs plus 10% rounded up.
+    # CPU limits: 34 × 5 + 6 × 9 = 224 before headroom.
+    # Memory limits: 32 × 13Gi + 6 × 19Gi + 2 × 22Gi = 574Gi before headroom.
+    pods: "44"
+    requests.cpu: 26400m
+    limits.cpu: "247"
+    requests.memory: 93Gi
+    limits.memory: 632Gi
+    requests.ephemeral-storage: 264Gi
+    limits.ephemeral-storage: 836Gi

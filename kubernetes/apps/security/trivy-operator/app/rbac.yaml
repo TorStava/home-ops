@@ -96,8 +96,13 @@ rules:
     verbs: ["get", "list", "watch"]
   - apiGroups: ["aquasecurity.github.io"]
     # The findings metrics collector lists cluster compliance reports on every scrape.
-    resources: ["clusterconfigauditreports", "clusterrbacassessmentreports", "clustercompliancereports"]
+    resources: ["clusterrbacassessmentreports", "clustercompliancereports"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["aquasecurity.github.io"]
+    # Config audit writes one report per PersistentVolume (the only cluster-scoped kind audited
+    # with the default values); read-only access gives "forbidden" on create and update.
+    resources: ["clusterconfigauditreports"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

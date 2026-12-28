@@ -63,8 +63,11 @@ spec:
               requests:
                 cpu: 100m
                 memory: 512Mi
+              limits:
+                memory: 3Gi
     defaultPodOptions:
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         runAsNonRoot: true
         runAsUser: 568
         runAsGroup: 568

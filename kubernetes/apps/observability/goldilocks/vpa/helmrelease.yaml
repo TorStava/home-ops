@@ -9,7 +9,7 @@ spec:
   chart:
     spec:
       chart: vpa
-      version: 5.2.1
+      version: 5.2.3
       sourceRef:
         kind: HelmRepository
         name: fairwinds
@@ -28,6 +28,10 @@ spec:
       enabled: false
     admissionController:
       enabled: false
+    tests:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
     recommender:
       enabled: true
       image:

@@ -12,6 +12,7 @@
 #   wp-test-stack wp NAME ARGS...        run wp-cli in the stack
 #
 # Needs kubectl (a kubeconfig for the stack-manager ServiceAccount), curl, jq, openssl, envsubst, tar.
+# Plugins with composer.json need flock, plus Docker if vendor/autoload.php is missing.
 # Nothing here uses cluster-admin: the ServiceAccount only reaches the wp-test namespace.
 
 set -euo pipefail
@@ -70,6 +71,29 @@ ttl_minutes() {
 check_slug() {
   [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "plugin slug '$1' may only hold letters, digits, '.', '_' and '-'"
 }
+
+prepare_plugin() (
+  local dir="$1" autoload="$1/vendor/autoload.php" src
+  [ -f "$dir/composer.json" ] || return 0
+  # Composer writes the autoloader before its post-install scripts finish. Lock
+  # the checkout even on a cache hit, and release it when this subshell exits.
+  exec 9<"$dir"
+  flock 9 || die "could not lock '$dir' for Composer (check that flock is installed)"
+  [ ! -f "$autoload" ] || return 0
+  command -v docker >/dev/null 2>&1 ||
+    die "'$dir' needs vendor/autoload.php: install Docker or run 'composer install --no-dev -o' in the plugin first"
+  src="$(CDPATH='' cd -- "$dir" && pwd -P)"
+  echo "installing Composer dependencies in '$dir'..."
+  # Invalidate partial builds before this subshell releases the lock, even
+  # when timeout terminates the whole process group during a Composer script.
+  trap 'exit 1' HUP INT TERM
+  trap 'rm -f -- "$autoload" || die "remove $autoload before retrying"' EXIT
+  docker run --rm --user "$(id -u):$(id -g)" --volume "$src:/app" --workdir /app \
+    composer:2 composer install --no-dev -o --no-interaction ||
+    die "composer install failed in '$dir' (check Docker and the Composer output above)"
+  [ -f "$autoload" ] || die "composer install in '$dir' did not produce vendor/autoload.php"
+  trap - EXIT
+)
 
 domain() {
   local d="${WP_TEST_DOMAIN:-}"
@@ -311,6 +335,10 @@ cmd_up() {
       volumeMounts: [{name: "html", mountPath: "/html"}]}]')"
   fi
 
+  # Fail before claiming a stack. The later cp reuses the generated autoloader.
+  if [ -n "$plugin" ]; then
+    prepare_plugin "$plugin"
+  fi
   echo "creating stack '$name' ($mode)..."
   create "$name" "$ttl_min"
   if ! wait_ready "$name"; then
@@ -407,6 +435,7 @@ cmd_cp() {
   [ -d "$dir" ] || die "'$dir' is not a directory"
   [ -n "$slug" ] || slug="$(basename "$(cd "$dir" && pwd)")"
   check_slug "$slug"
+  prepare_plugin "$dir"
   # Plain `kubectl cp` would also ship .git and node_modules: stream a filtered tar through exec instead (same
   # mechanism, same permissions, no registry).
   local dest="/var/www/html/wp-content/plugins/$slug"

@@ -1,0 +1,67 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: public-pulls
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: runner-cache
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: actions-runners-docker
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: runner
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: builders
+      ports:
+        - {protocol: TCP, port: 5000}
+        - {protocol: TCP, port: 5001}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cache-egress
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: runner-cache
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toFQDNs:
+        - matchName: ${RUNNERS_CACHE_DOCKER_DOMAIN}
+        - matchName: ${RUNNERS_CACHE_AUTH_DOMAIN}
+        - matchName: ${RUNNERS_DOCKER_CDN_DOMAIN}
+        - matchName: ${RUNNERS_DOCKER_LEGACY_CDN_DOMAIN}
+        - matchName: ${RUNNERS_GHCR_DOMAIN}
+        - matchName: ${RUNNERS_CACHE_GHCR_CDN_DOMAIN}
+        - matchName: ${RUNNERS_MCR_DOMAIN}
+        - matchPattern: "*.data.${RUNNERS_MCR_DOMAIN}"
+        - matchName: ${RUNNERS_QUAY_DOMAIN}
+        - matchPattern: "*.${RUNNERS_QUAY_DOMAIN}"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

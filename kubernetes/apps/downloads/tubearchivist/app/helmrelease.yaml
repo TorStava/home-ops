@@ -5,6 +5,7 @@ kind: HelmRelease
 metadata:
   name: &app "${APP}"
 spec:
+  timeout: 15m
   interval: 1h
   chartRef:
     kind: OCIRepository
@@ -24,11 +25,40 @@ spec:
   values:
     defaultPodOptions:
       securityContext:
+        seccompProfile: { type: RuntimeDefault }
         supplementalGroups: [568]
     controllers:
       tubearchivist:
         containers:
           app:
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 8000
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 8000
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  tcpSocket:
+                    port: 8000
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 60
             image:
               repository: bbilly1/tubearchivist
               tag: v0.6.1@sha256:f316baf5263588f47f63343e9145c59c59c1b37489249c2c303f5ea8c430a9e6
@@ -54,6 +84,8 @@ spec:
               requests:
                 cpu: 1000m
                 memory: 512Mi
+              limits:
+                memory: 4Gi
             lifecycle:
               postStart:
                 exec:
@@ -62,9 +94,9 @@ spec:
                     - -c
                     - echo 'ta:x:568:root' >> /etc/group
             securityContext:
-              capabilities:
-                add:
-                  - CHOWN
+              allowPrivilegeEscalation: false
+              # /youtube is owned 568:ta with modes 640/750: root needs DAC_OVERRIDE and FOWNER to write it.
+              capabilities: { drop: [ALL], add: [DAC_OVERRIDE, FOWNER] }
     service:
       app:
         controller: tubearchivist

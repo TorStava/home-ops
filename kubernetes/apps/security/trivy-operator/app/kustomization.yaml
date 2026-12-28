@@ -6,6 +6,8 @@ resources:
   - ./health.yaml
   - ./helmrelease.yaml
   - ./helmrepository.yaml
+  - ./java-db.yaml
+  - ./network.yaml
   - ./prometheusrule.yaml
   - ./rbac.yaml
   - ./scan-quota.yaml

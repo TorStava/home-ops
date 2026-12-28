@@ -44,6 +44,11 @@ camera scanning work locally over HTTPS.
          - name: internal
            namespace: kube-system
            sectionName: https
+       annotations:
+         gethomepage.dev/enabled: "true"
+         gethomepage.dev/group: Home
+         gethomepage.dev/name: Grocy
+         gethomepage.dev/icon: grocy.svg
    ```
 
    From the same internal client, confirm the HTTPS hostname now returns the

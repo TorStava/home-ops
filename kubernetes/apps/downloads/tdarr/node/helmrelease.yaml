@@ -22,7 +22,9 @@ spec:
       strategy: rollback
       retries: 3
   values:
-    defaultPodOptions: {}
+    defaultPodOptions:
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
       # affinity:
       #   nodeAffinity:
       #     preferredDuringSchedulingIgnoredDuringExecution:
@@ -54,7 +56,7 @@ spec:
           node:
             image:
               repository: haveagitgat/tdarr_node
-              tag: 3.11.00@sha256:02fc2fc17c29165297111604de3a5c362d831f7f63061f65e9052eec1dbdf66d
+              tag: 3.14.00@sha256:4487beb6578ebbdfdcc28e28320e5c02265af372356384df646a5a721f8f3c4b
             env:
               TZ: ${TIMEZONE}
               PUID: "568"
@@ -70,7 +72,10 @@ spec:
               requests:
                 cpu: 10m
                 memory: 250Mi
+              limits:
+                memory: 4Gi
             securityContext:
+              allowPrivilegeEscalation: false
               runAsUser: 0
               runAsGroup: 0
               fsGroup: 568

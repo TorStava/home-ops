@@ -6,16 +6,31 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 
 | Workflow `runs-on` | Maximum runners per set |
 | --- | --- |
-| `k3s-runner` and `k3s-runner-2` (slots 1 and 2) | 4 each |
-| `k3s-runner-docker` (slot 2, independently managed) | 2 |
-| `k3s-runner-<id>` (slots 3–5 and 8–17) | 2 each by default |
-| Organization slug in lowercase (Docker only) | 2 |
+| `k3s-runner` and `k3s-runner-2` (slots 1 and 2) | 1 each |
+| `k3s-runner-docker` (slot 2 Docker set, label kept) | 1 |
+| `k3s-runner-<id>` (slots 3, 9–24) | 1 each |
+| `k3s-runner-4`, `k3s-runner-5` | 4 each |
+| `k3s-runner-8` | 3 |
+| `k3s-runner-<id>-docker` (slots 3, 9, 12, 13, 14, 18) | 1 each |
+| `k3s-runner-4-docker`, `k3s-runner-5-docker` | 4 each |
+| `k3s-runner-8-docker` | 3 |
+| Organization slug in lowercase (Docker only) | 1 |
+
+Caps are 1 except slots 4, 5 and 8, raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
+CPU at 13–17% (128 CPUs) and the builders XFS disk at 440Gi free. etcd shares the system disk with other node
+data, so job checkouts and Docker data use [separate storage](#runner-storage). Keep other sets at one job
+until a loaded test shows that etcd latency holds. Roll back by reverting the cap commit if p99 exceeds 100 ms
+for 15 minutes. New inputs still default to two runners per set. Set `maxRunners` explicitly.
+
+### Raising caps
+
+Raise one cap at a time, in Git. The 17 Dec 2026 raise of slots 4, 5 and 8 together was a one-off waiver by Tor. The loaded test below is its post-merge check. Run a loaded test with the new cap first. The etcd WAL fsync p99 must stay
+under 100 ms for 15 minutes while the jobs run, and none of the `BuildersDisk*` alerts may fire. Also check
+host load, free space and [node capacity](#limits-and-isolation). Jobs queue below the cap until then.
 
 Slots 6 and 7 are deliberately unused. Their URL keys duplicate slots 1 and 2
 respectively. Keep both marked entries and CI placeholders, and use the original
 workflow labels for those repositories.
-
-Only raise a maximum when host load is GREEN. Quotas can reduce concurrency below these maxima.
 
 ## Layout
 
@@ -24,20 +39,117 @@ Only raise a maximum when host load is GREEN. Quotas can reduce concurrency belo
 | `kubernetes/apps/actions-runners/platform/` | PriorityClass `runners-low`, ResourceQuota, LimitRange, network policies, the ExternalSecret `gha-runner-app` |
 | `kubernetes/apps/actions-runners/controller/` | the ARC controller HelmRelease |
 | `kubernetes/apps/actions-runners/scale-sets/` | ResourceSet for ordinary sets, optional Docker sets and the organization set |
-| `kubernetes/apps/actions-runners/repo-1/` | temporary ownership handoff for slot 1 |
-| `kubernetes/apps/actions-runners/repo-2/` | temporary ownership handoff for slot 2 |
-| `kubernetes/apps/actions-runners-docker/` | Docker platform, two separate App credentials and the slot 2 Docker set |
+| `kubernetes/apps/actions-runners-docker/` | Docker platform and two separate App credentials |
+
+## Runner storage
+
+Ordinary ARC runners mount a 9Gi filesystem at `/home/runner/_work`, including the default tool cache.
+Kubernetes creates one PVC per runner pod using `openebs-zfs-16k` on `zfspv-pool`. ARC removes the pod
+when the job ends, and Kubernetes and OpenEBS reclaim the claim and its dataset. Allow up to 270Gi of
+scratch usage at the current caps (30 ordinary pods × 9Gi = 270Gi), plus space for existing datasets on the
+thin-provisioned pool. Docker pods use XFS, not this pool. The 270Gi stays well under the roughly 740Gi the pool had free.
+
+Docker runners keep using XFS for their rootless overlayfs storage. All Docker sets mount the
+`arc-docker-work` claim, which binds to a static `builders-local` PV at the existing
+`/var/mnt/builders/runners` path on the node labeled `builders-disk=true`. The PVC is separate from the
+[conductor's builders-work claim](builders.md#dedicated-work-disk). Check that the existing runners
+directory is on the XFS mount and unavailable on the underlying filesystem if the disk is absent.
+The local PV does not create the directory. Its 20Gi binding capacity does not limit writes.
+
+Each Docker pod gets `<pod>/work` and `<pod>/docker` subdirectories. The runner and daemon share
+`/home/runner/_work` through the work subdirectory. Only the daemon mounts its data root at
+`/home/rootless/.local/share/docker`. The `prepare-disk` init container assigns ownership inside the pod's
+user namespace and prepares the emptyDir for `copy-externals`. The runner has supplemental GID 1000 for the
+socket. The pod omits `fsGroup` to avoid changing group ownership recursively on other pods' directories.
+Only the init container and the cleanup Job mount the claim's root. The heartbeat sidecar mounts its own
+pod directory and touches `.alive` every minute.
+
+The CronJob `runners-disk-cleanup` in `actions-runners-docker` runs every 30 minutes. It removes a pod directory when
+its `.alive` file (or the directory, if there is none) has not changed for 30 minutes.
+
+PVC writes are outside ephemeral-storage limits and quota. Container writable layers, logs, and the Docker
+socket and externals emptyDirs still use the system disk. Watch free space and inodes of the builders volume.
+The alerts `BuildersDiskSpaceHigh` and `BuildersDiskInodesHigh` (warning, over
+70% for 15 minutes) and `BuildersDiskSpaceCritical` and `BuildersDiskInodesCritical` (critical, over 90%) come from the
+standalone node-exporter metrics of the `/var/mnt/builders` mount.
+
+When one fires: check that the `runners-disk-cleanup` CronJob runs and its last Job succeeded, then list
+`runners/` on the disk for pod directories of pods that no longer exist (a stale `.alive` file keeps a directory for 30
+minutes; an older one is left over). Remove those, or run the job by hand. Many inodes with little space means a
+build left a large tree of small files (for example `node_modules`) in a live pod.
+
+### Storage rollout and rollback
+
+1. Before rollout, confirm the existing XFS path and node label, and check that the OpenEBS ZFS CSI driver
+   is Ready and the pool has headroom. Confirm which device backs the install disk's EPHEMERAL (`/var`)
+   partition, for example with `talosctl get mountstatus` or `findmnt /host/var` in a node debug pod; `sdX`
+   letters can change across reboots, so use that device below as `<install-disk>`.
+   Schedule the change when runner jobs have drained so ARC can replace its runner templates between jobs.
+2. After reconciliation, verify `arc-docker-work` is Bound. Run a plain job and verify its claim binds to
+   `openebs-zfs-16k`, `/home/runner/_work` is writable, and its claim disappears after the pod is removed.
+3. Run a Docker job and verify the two scratch mounts point to XFS on the builders disk. Check `docker info`
+   for the overlayfs snapshotter and verify a cold pull, a bind-mounted write as UID 1001, and an Actions
+   `container:` job. Check that the cleanup CronJob succeeds and that current pod directories survive it.
+4. Compare equivalent CI load before and after for 30 minutes. Scope
+   `rate(node_disk_written_bytes_total{device="<install-disk>"}[5m]) / 1e6` to the cluster node's single node-exporter
+   target. Check `histogram_quantile(0.99, sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))`
+   against the 100 ms ceiling. Expect fewer write bytes on the install disk when ordinary runner jobs are
+   active. The actual reduction depends on checkout and build size.
+5. `zfspv-pool` is the data pool, which also holds the app and CNPG volumes, so watch it under the same load.
+   List its member devices with `zpool status zfspv-pool` on the node (Talos: a debug pod with the ZFS tools), and
+   record a 30-minute baseline before rollout of the average write latency per member device,
+   `rate(node_disk_write_time_seconds_total{device="<member>"}[5m]) / rate(node_disk_writes_completed_total{device="<member>"}[5m])`,
+   and of node IO pressure, `rate(node_pressure_io_stalled_seconds_total[5m])`, both on the node's node-exporter target.
+   Roll back (below) if, under CI load, the member write latency stays above twice its baseline and above 20 ms for
+   15 minutes, if IO stall exceeds 0.20 for 15 minutes, or if a CNPG cluster reports replication or backup
+   lag that it did not have at baseline.
+
+To roll back, revert the storage commit in Git. New Docker pods and the cleanup CronJob use their previous
+hostPath on the same XFS directory, and new ordinary pods use their writable layer again. The static PV and
+claim are retained by the platform Kustomization. Existing ordinary scratch claims follow their pod lifecycle.
+
+## Runner image: what is in it, how to add a tool
+
+All sets run the same [image](../images/actions-runner/Dockerfile) as UID 1001.
+The stock runner provides Git and the Docker CLI. The image includes `zip`, `unzip`,
+`gh`, `jq`, `rsync`, `curl`, `wget`, `xmllint` (libxml2-utils), ShellCheck, SQLite,
+the MySQL and PostgreSQL clients, Python 3 with pip and venv, and Make.
+The Docker CLI includes Buildx and the pinned Compose v2 plugin (`docker compose`).
+Keep PHP, Composer and Node versions in workflow setup steps. Jobs cannot install
+system packages with sudo.
+
+1. Add the package to the existing apt install list and its executable to the
+   [workflow smoke test](../.github/workflows/build-actions-runner.yaml). Keep
+   the final `USER runner`. Renovate tracks the base in `FROM`. The build checks
+   the GitHub CLI keyring checksum and installs the current signed stable package.
+2. Open a PR. The workflow builds and checks the image as the runner user.
+   A Dockerfile change on `main` publishes the tested build to GHCR. The
+   `df-` tag is the SHA-256 of the Dockerfile, so a squash merge keeps the tag.
+3. After publication, copy the tag from the build summary into the `&runnerImage`
+   anchor in the [Docker pod spec source](../kubernetes/apps/actions-runners/scale-sets/docker-source/helmrelease.yaml)
+   in a rollout PR. The runner and its init container share that pin. Kustomize
+   also copies it to every ordinary set. To roll back, restore the previous pin.
+
+For first use, set `RUNNERS_GHCR_OWNER` to the lowercase package owner in
+`cluster-secrets` before merge. Keep the package private. Both runner platforms
+create a namespace-local `ghcr-pull` through the
+[shared ExternalSecret](../kubernetes/apps/tools/platform/app/externalsecret-ghcr-pull.yaml).
+Grant its read-only identity package access. Check that the secret is Ready in
+both namespaces and the tag is published before starting jobs. If Flux reconciles
+the initial pin before publication, pods may report `ImagePullBackOff` until
+Kubernetes retries. Verify with `zip --version`, `unzip -v` and `gh --version`
+on an ordinary runner and a Docker runner.
 
 ## Add a repository
 
-1. Choose an unused numeric slot. Slots 18–20 are reserved for expansion. Check listener capacity first. Keep the mapping private. Tor installs the
+1. Choose an unused numeric slot. Slots 25 and above need new keys first. Check listener capacity first. Keep the mapping private. Tor installs the
    runner GitHub App on the repository or grants it access to all repositories under that installation.
-   Only enable trusted private workflows. Require approval for fork PRs.
+   Only enable trusted private workflows; for a public repository follow [Public repository slot](#public-repository-slot). Require approval for fork PRs.
 2. Tor adds the repository URL as `RUNNERS_REPO_<id>_URL` in the cluster secret store item.
-   Before enabling the input, confirm the key has synced. For slot 18, this prints only a boolean.
+   Before enabling the input, confirm the key has synced. For slot 25, this prints only a boolean.
 
    ```sh
-   kubectl -n flux-system get secret cluster-secrets -o json | jq -e '.data | has("RUNNERS_REPO_18_URL")'
+   kubectl -n flux-system get secret cluster-secrets -o json | jq -e '.data | has("RUNNERS_REPO_25_URL")'
    ```
 
 3. Add **one line** under `spec.inputs` in
@@ -45,14 +157,13 @@ Only raise a maximum when host load is GREEN. Quotas can reduce concurrency belo
    Keep slots 1 and 2 and the organization input intact. Never repeat a slot.
 
    ```yaml
-   - { id: 18 }
+   - { id: 25 }
    ```
 
-   If two listener slots are free, request an additional Docker set with `- { id: 18, docker: true, maxRunners: 1 }`
-   instead. Read [Docker scale set](#docker-scale-set) first. The maximum applies separately
-   to each set. Zero drains new work. Each Docker set adds another listener.
+   For a new pair of plain and Docker sets, budget two listeners and follow
+   [Add Docker to a repository](#add-docker-to-a-repository).
 4. After reconciliation, [verify](#verify) the listener and run a small workflow with
-   `runs-on: k3s-runner-18`. Docker jobs use `runs-on: k3s-runner-18-docker`.
+   `runs-on: k3s-runner-25`. Docker jobs use `runs-on: k3s-runner-25-docker`.
    To retire a slot, move workflows off both labels, wait for jobs to finish, then remove
    the input and confirm its releases are gone before removing the store key.
 
@@ -63,33 +174,67 @@ Helm installs the chart into the appropriate runner namespace, where the App Sec
 An input with `disabled: true` generates no objects. Do not use it to pause a set, since
 the operator prunes objects that disappear from its output.
 
-The [key list](../scripts/cluster-secrets.keys) reserves slots 3–20 for `valuesFrom`
+The [key list](../scripts/cluster-secrets.keys) reserves slots 3–24 for `valuesFrom`
 and [both CI fixtures](../.github/workflows/flux-local.yaml) have placeholders.
-CI caps the fleet at 20 listeners. The rollout uses 17, one for each of 15 repository
-sets, one for the separate Docker set and one for the organization. Each additional
-Docker option needs another listener. A set with `maxRunners: 0` still has a listener.
-To extend the range, update all three lists and check listener capacity first.
+To extend the range, update the key list and both fixtures.
+
+All 33 listener slots are in use. There are 22 plain sets, nine paired Docker sets,
+the slot 2 Docker set (label `k3s-runner-docker`) and the organization set. A set with `maxRunners: 0`
+still has a listener. Before adding a set, check the [ordinary namespace quota](#limits-and-isolation)
+and update the [CI listener budget](../scripts/check-cluster-secret-keys.py) and its
+[boundary test](../scripts/tests/test_ci_checks.py) together.
 See [cluster secret keys](cluster-secret-keys.md).
 
-## Handing off slots 1 and 2
+## Public repository slot
 
-The ResourceSet renders these two OCIRepositories and HelmReleases in `actions-runners`
-with their original names, chart references, inline URL variables, Helm storage and
-values. Keep the original release identities, including the unsuffixed slot 1 name.
+Slot 18 serves a public repository, which has a higher risk than the private slots because anyone can open a pull request.
+It has both labels: `k3s-runner-18` and `k3s-runner-18-docker`. Its URL comes from `RUNNERS_REPO_18_URL`, like every
+slot above 2.
 
-The old Flux Kustomizations switch to separate empty paths with `prune: false` and
-`deletionPolicy: Orphan`. Their previous paths disappear so an old revision with pruning
-enabled cannot build an empty directory and uninstall live releases. If a child observes
-the new source before the parent updates its path, it may briefly report a missing path.
-Let the parent reconcile. Never delete a HelmRelease to resolve this.
+- The `runs-on` expression below only routes trusted runs. It does not stop a fork: a `pull_request` run from a fork
+  uses the fork's own copy of the workflow, so a fork can name `k3s-runner-18-docker` directly. The cluster does not
+  enforce the rule either.
+  `runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.CI_RUNNER || 'k3s-runner-18') || 'ubuntu-latest' }}`
+- Approval is the gate. In the repository, set Settings > Actions > "Fork pull request workflows from outside
+  collaborators" to require approval for all outside contributors. Before approving, read every change under
+  `.github/` in the fork PR, and never approve one that touches `runs-on`.
+- Never use `pull_request_target` with a checkout of PR code.
+- The `vars.CI_RUNNER` part lets a repository variable switch the jobs back to a hosted runner. The timer that sets that variable as a fallback is a separate task and
+  is not part of this repository.
 
-Before rollout, record release UIDs and running job counts privately. After reconciliation,
-verify both old Kustomizations are Ready on the new revision with empty inventories,
-both releases retain their UIDs and have the ResourceSet ownership labels, and existing
-jobs finish normally. Only then remove the two handoff Kustomizations and their dependencies
-in a follow-up. To roll back, first suspend ResourceSet reconciliation and arrange an
-orphaning handoff back to the original manifests. Removing inputs from an active
-ResourceSet can uninstall releases.
+## Add Docker to a repository
+
+For a trusted repository in slot 3 or above, budget one additional listener and
+check the [Docker quota and TUN capacity](#docker-scale-set). Edit the existing
+input in [resourceset.yaml](../kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml).
+For example, add `docker: true` to slot 10 and keep `maxRunners: 1`. Both sets reuse
+the same URL key. Keep plain jobs on `k3s-runner-10` and route jobs that need a
+daemon to `k3s-runner-10-docker` after [verification](#verify).
+
+`maxRunners` applies independently to each label. Use `dockerMaxRunners` only
+when the Docker label needs a different cap (the repository inputs set it to 1 explicitly). To drain both
+labels, set `maxRunners: 0` and remove any Docker override. Leave slots 1 and 2 unchanged.
+Slot 2's Docker set is generated from the same input as its plain set and keeps the label `k3s-runner-docker`.
+
+## Ownership of slots 1 and 2
+
+The `actions-runner-sets` ResourceSet in `flux-system` owns both OCIRepositories
+and HelmReleases in `actions-runners`. It also owns slot 2's Docker release
+`k3s-runner-docker`: its HelmRelease and Helm storage are in `actions-runners`,
+and it installs into `actions-runners-docker`. Removing `docker: true` from slot 2
+uninstalls it. That release was recreated, not handed over: the old standalone release kept its Helm
+storage in `flux-system` and the new one stores in `actions-runners`, so the
+identity-preserving handover below could not apply. Both use the release name and target
+namespace `k3s-runner-docker` / `actions-runners-docker`, so the new release can adopt the
+old objects, and pruning the old HelmRelease then uninstalls them. Recreating kills any job
+running on `k3s-runner-docker` and leaves the label without a runner until the new release
+is reinstalled. Merge only when no job runs on that label, and after the old HelmRelease is
+gone run `flux reconcile hr -n actions-runners k3s-runner-docker --force`. Keep the original release names
+(`k3s-runner` and `k3s-runner-2`), chart references, inline URL variables and
+Helm storage namespace. Removing or disabling an input can uninstall its release.
+Before transferring ownership again, suspend ResourceSet reconciliation and
+arrange for the current owner to orphan the objects. Verify that the new owner
+adopted them with unchanged UIDs before retiring the old owner.
 
 ## Limits and isolation
 
@@ -98,35 +243,120 @@ ResourceSet can uninstall releases.
 - No Docker socket and no Docker-in-Docker. Use the separate Docker label for trusted jobs that
   need a daemon. `sudo` and `apt-get` do not work either (no privilege escalation).
 - `runners-low` has a negative value and does not preempt: runners wait behind normal workloads and may be evicted first.
-- ResourceQuota covers 32 pods, CPU requests 8 / limits 16, memory requests 16Gi / limits 32Gi, ephemeral storage requests 20Gi /
-  limits 40Gi. A runner pod requests 1 CPU, 2Gi memory and 2Gi ephemeral storage, with limits 3 CPU, 7Gi and 9Gi. The
-  controller and **all** listeners count against this quota. With 20 listeners at 500m each and the controller
-  at 500m, 5.5 CPUs of limits remain. Only one 3-CPU ordinary runner fits then. Extra jobs wait for
-  capacity while ARC retries pod creation. Docker job pods have a separate quota.
+- The [ordinary quota](../kubernetes/apps/actions-runners/platform/app/limits.yaml) covers
+  60 jobs, 33 listeners and one controller plus 10% rounded up. It allows 104 pods.
+  Requests can total 33385m CPU, 68Gi memory and 142Gi ephemeral storage.
+  Limits can total 202 CPU, 465Gi memory and 632Gi ephemeral storage. Each ordinary runner
+  requests 500m CPU, 1Gi memory and 2Gi ephemeral storage, with limits of 3 CPU, 7Gi and 9Gi.
+- The controller requests 20m CPU and 128Mi memory, with limits of 200m and 512Mi. Each listener
+  requests 10m CPU and 32Mi memory, with limits of 100m and 64Mi. Docker listeners count against
+  this quota. The LimitRange adds a 256Mi ephemeral request and 1Gi limit to each listener
+  and the controller. Docker job pods have a separate quota.
+- At the earlier caps of 4 and 6 (now an upper bound), plain jobs request 120Gi of ephemeral storage, Docker jobs 240Gi
+  and the controller and listeners 8.5Gi. Compare the 368.5Gi total plus other
+  workloads' requests with node allocatable storage. Check actual free space
+  separately. A burst of image pulls and builds can trigger disk pressure even
+  when the scheduler accepts the requests.
 - Egress of runner pods (label `app.kubernetes.io/component: runner`) is denied except DNS and HTTPS to the names in
   `platform/app/network.yaml`: GitHub, GitHub's content, the Actions service host (a separate variable: Cilium's `*` does not cross dots, so the content rule does not cover it) and Actions blob storage, GHCR, npm, PyPI, Packagist, Docker Hub, Quay, Node, mise and Sigstore for artifact attestations.
   The names come from `RUNNERS_*` Flux variables in `cluster-secrets`. Cilium learns addresses from DNS, so this is a
   strong filter, not a complete exfiltration boundary. A job that fails to reach a host needs that host added to the
   list: add a variable, never a literal name.
 - Pods use `ndots: 1`, so lookups of external names do not walk the cluster search domains first.
-- Private repositories only. In each repository set Settings > Actions > "Fork pull request workflows" to require approval,
+- Private repositories only, except slot 18 (see [Public repository slot](#public-repository-slot)). In each repository set Settings > Actions > "Fork pull request workflows" to require approval,
   and never use `pull_request_target` with a checkout of PR code.
 
 ### Docker scale set
 
-The existing set and generated Docker sets share `actions-runners-docker`.
-The namespace allows four pods and caps CPU at 4 requested and 10 limited.
-Each Docker pod has a 5 CPU limit, so at most two run in total. Memory requests
-are capped at 8Gi and limits at 38Gi. The repository Docker pod retains its
-7Gi runner and 3Gi daemon limits. Only the organization runner gets 16Gi. A namespace-wide
-NetworkPolicy denies ingress and egress; the runner-specific Cilium policy allows DNS and the
-same HTTPS destinations as the ordinary runners. The Docker namespace also allows the registry CDN over HTTPS and the package archive and security
-repositories over HTTP and HTTPS, using the three additional `RUNNERS_*` variables below. HTTP is
-limited to those two hosts; APT verifies signed package indexes. Add variables to the policy, key
-list and both CI fixtures if tests need additional endpoints.
+> The quota and the job counts in this section were sized for the earlier caps of 4 and 6 runners per set.
+> At the current caps (19 Docker pods at most) they are an upper bound, not the current load.
 
-The Docker daemon uses a pinned rootless Docker image with a shared pod-local socket and work directory;
-there is no host socket or hostPath. The runner gets no service-account token. ARC needs the App
+All eleven Docker sets (slots 2, 3, 4, 5, 8, 9, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slots 4 and 5 run up to 4 Docker pods and slot 8 up to 3, the rest 1, so at most 19 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare. The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
+and two organization pods fit the [44-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
+with 10% headroom rounded up. Each pair below gives requests / limits for the runner and daemon combined.
+
+| Scope | CPU | Memory | Ephemeral storage |
+| --- | --- | --- | --- |
+| Repository pod except slot 5 (32 jobs) | 0.6 / 5 | 2Gi / 13Gi | 6Gi / 19Gi |
+| Slot 5 pod (6 jobs) | 0.6 / 9 | 2Gi / 19Gi | 6Gi / 19Gi |
+| Organization pod | 0.6 / 5 | 4Gi / 22Gi | 6Gi / 19Gi |
+| All 40 jobs | 24 / 224 | 84Gi / 574Gi | 240Gi / 760Gi |
+| Namespace quota | 26.4 / 247 | 93Gi / 632Gi | 264Gi / 836Gi |
+
+The daemon and its child containers share limits of 2 CPU and 6Gi by default.
+Only `k3s-runner-5-docker` uses `dindCpuLimit: "6"` and `dindMemoryLimit: 12Gi`
+to reduce throttling during database and web tests. Either override can be set
+on a `docker: true` input using quoted whole CPUs or whole Gi of memory.
+Removing an override restores the [pod spec source](../kubernetes/apps/actions-runners/scale-sets/docker-source/helmrelease.yaml)
+default. Daemon requests stay at 100m CPU and 1Gi. Recalculate the quota with
+10% headroom whenever a limit changes.
+
+Each daemon also needs one TUN slot. The [device plugin](../kubernetes/apps/kube-system/generic-device-plugin/app/helmrelease.yaml)
+advertises 45 shared slots, allowing 44 Docker pods alongside one other consumer.
+Check node availability before increasing concurrency. If node CPU exceeds 50%,
+review the quotas in a follow-up PR.
+
+A namespace-wide NetworkPolicy denies ingress and egress by default. The
+[Docker runner policy](../kubernetes/apps/actions-runners-docker/platform/app/network.yaml)
+allows the same DNS and HTTPS destinations as ordinary runners, plus the registry
+CDN and these Docker-only destinations on TCP port 443. Port 80 is limited to package repositories.
+
+| Variable | Allowed destinations |
+| --- | --- |
+| `RUNNERS_MCR_DOMAIN` | Microsoft Container Registry for Playwright images and its blob hosts under `*.data.${RUNNERS_MCR_DOMAIN}` |
+| `RUNNERS_WORDPRESS_DOMAIN` | WordPress and `*.${RUNNERS_WORDPRESS_DOMAIN}` for API, source and package downloads |
+| `RUNNERS_GOOGLE_FONTS_DOMAIN` | Google Fonts stylesheet host only |
+| `RUNNERS_GOOGLE_FONTS_CDN_DOMAIN` | Google Fonts file host only |
+| `RUNNERS_PLAYWRIGHT_DOMAIN`, `RUNNERS_PLAYWRIGHT_CDN_DOMAIN` | Playwright and its direct subdomains for browser downloads. Only the exact Playwright CDN host is allowed. |
+| `RUNNERS_COMPOSER_DOMAIN`, `RUNNERS_COMPOSER_SIG_DOMAIN` | Dockerfile builds can download the Composer installer and its signature from these two exact hosts only. |
+| `RUNNERS_ALPINE_DOMAIN`, `RUNNERS_DEBIAN_DOMAIN` | Alpine and Debian mirrors and their direct subdomains also allow port 80 because APK and APT can fetch signed package indexes over HTTP and verify their signatures. |
+
+The runner base image's archive and security repositories also allow HTTP and HTTPS.
+Add new destinations to the policy, key list and both CI fixtures. Confirm the keys are live before merge.
+
+The [rootless daemon image](../images/actions-runner-dind/Dockerfile) adds
+`passt` to the pinned Docker base. Large MCR layers reset mid-pull with
+`slirp4netns`, so RootlessKit uses `pasta` with MTU 65520. The Docker
+entrypoint hardcodes `builtin` and ignores `DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER`.
+Its trailing `DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS` selects the compatible
+`implicit` driver for published service ports.
+
+The [image workflow](../.github/workflows/build-actions-runner.yaml) publishes
+daemon builds to the same private package under `dind-df-<Dockerfile SHA-256>`.
+For upgrades, wait for publication on `main`, then update the `dind` tag in
+the pod spec source. Smoke-test a cold Playwright pull and a published
+service port from the runner. To revert to the stock image, restore the
+stock pin and remove all three RootlessKit overrides together.
+
+For a workflow with `container:`, the daemon resolves bind sources in its
+own filesystem. Both containers mount `/home/runner/_work` (including the
+default `_tool` cache) and `/home/runner/externals` at identical paths.
+`copy-externals` seeds the latter from the runner image before both mount
+it read-only. If checkout fails before its first step, check the init
+container logs and verify that `/__e/node24/bin/node` runs in the job
+container. Until verified, use explicit `docker run` with the working
+directory mounted from `_work`.
+
+When a Compose service writes to the checkout, run it as the runner. For
+example, with a `tools` service that mounts the checkout as its working directory,
+run `docker compose run --build --rm --user "$(id -u):$(id -g)" tools composer install`.
+The rootless daemon maps UID and GID 1001 to the same IDs in the pod. Docker pods
+set no `fsGroup`: `prepare-disk` creates each pod's `work` directory as
+1001:1001 without the setgid bit, so files the runner or a container running as
+1001 creates belong to 1001:1001. Remove any workaround that runs as UID 1000
+once the new pods are in use.
+
+Container root (including `--user 0`) writes as pod UID and GID 1000. The runner
+has supplemental group 1000, so it can remove such files only where the
+directory is group-writable. With the default umask, a populated `vendor/`
+created by container root has mode `755` and the runner cannot clean it out.
+If a tool requires root, set `umask 002` inside that container before it
+creates directories, so they are group-writable (`775`) for group 1000, or
+`chown -R 1001:1001` the output as the last step in that container. See
+[checking bind mounts](runbooks/runner-cache.md#check-bind-mount-ownership).
+
+The Docker socket is pod-local and the scratch mounts are per-pod subdirectories of the
+[Docker work claim](#runner-storage). The runner gets no service-account token. ARC needs the App
 credential Secret in the namespace and creates a short-lived registration Secret per runner; no
 other Secrets are supplied to the job containers. The existing controller and its listener run in
 `actions-runners`. The nested mapping covers IDs 0–65534, including the unprivileged account used by package tools.
@@ -145,6 +375,10 @@ unconfined profiles and a TUN device succeeded under privileged namespace enforc
 subordinate ID ranges fit within the 65,536 IDs mapped into the pod. Baseline rejects the
 unconfined profiles; a future node-local seccomp profile may allow a lower enforcement level.
 
+The rootless daemon uses the [runner cache](runbooks/runner-cache.md#daemon-wiring)
+on TCP 5000 for Hub and TCP 5001 for public MCR pulls. Both fall back to
+their origins. Keep private pulls direct.
+
 ### Organization Docker jobs
 
 The `org` input derives the workflow label from the last path component of
@@ -157,7 +391,7 @@ are Ready before routing work. Do not give jobs the App credentials.
 
 The 8Gi LimitRange applies only to ordinary pods. The Docker namespace has no
 LimitRange. Each organization job requests 3Gi for the runner and 1Gi for the
-daemon. Limits are 16Gi and 3Gi respectively. MySQL and other workflow
+daemon. Limits are 16Gi and 6Gi respectively. MySQL and other workflow
 `services` share the daemon budget. For a job running directly on the runner,
 publish the service port and use the assigned host port. Smoke-test readiness,
 a query and cleanup, then measure both containers during two concurrent jobs.
@@ -195,7 +429,6 @@ The names below are proposed variables only. No policy grants them yet.
 
 | Proposed variable | Host to resolve for the pinned version |
 | --- | --- |
-| `RUNNERS_PLAYWRIGHT_CDN_DOMAIN` | Playwright CDN for browser builds, FFmpeg and Chrome for Testing |
 | `RUNNERS_PLAYWRIGHT_DOWNLOAD_DOMAIN` | Microsoft PRSS download host for the ESRP mirror and redirects |
 | `RUNNERS_PLAYWRIGHT_STORAGE_DOMAIN` | Google Cloud Storage host for the Chrome for Testing redirect |
 
@@ -217,6 +450,9 @@ All live in the store's cluster secret item and are listed in `scripts/cluster-s
 `RUNNERS_GITHUB_DOMAIN`, `RUNNERS_GITHUB_CONTENT_DOMAIN`, `RUNNERS_ACTIONS_SERVICE_DOMAIN`, `RUNNERS_ACTIONS_BLOB_DOMAIN`, `RUNNERS_GHCR_DOMAIN`,
 `RUNNERS_NPM_DOMAIN`, `RUNNERS_PYPI_DOMAIN`, `RUNNERS_PYPI_FILES_DOMAIN`, `RUNNERS_PACKAGIST_DOMAIN`,
 `RUNNERS_DOCKER_DOMAIN`, `RUNNERS_DOCKER_CDN_DOMAIN`, `RUNNERS_DOCKER_LEGACY_CDN_DOMAIN`,
+`RUNNERS_MCR_DOMAIN`, `RUNNERS_WORDPRESS_DOMAIN`, `RUNNERS_GOOGLE_FONTS_DOMAIN`, `RUNNERS_GOOGLE_FONTS_CDN_DOMAIN`,
+`RUNNERS_ALPINE_DOMAIN`, `RUNNERS_DEBIAN_DOMAIN`, `RUNNERS_PLAYWRIGHT_DOMAIN`, `RUNNERS_PLAYWRIGHT_CDN_DOMAIN`,
+`RUNNERS_COMPOSER_DOMAIN`, `RUNNERS_COMPOSER_SIG_DOMAIN`,
 `RUNNERS_APT_ARCHIVE_DOMAIN`, `RUNNERS_APT_SECURITY_DOMAIN`, `RUNNERS_SIGSTORE_DOMAIN`, `RUNNERS_QUAY_DOMAIN`, `RUNNERS_NODE_DOMAIN`, `RUNNERS_MISE_DOMAIN` (service root hostnames, no wildcard; the policy
 adds the subdomain patterns), `RUNNERS_APP_SECRET_ITEM`, `RUNNERS_APP_BR_SECRET_ITEM`, `RUNNERS_BR_ORG_URL`, and `RUNNERS_REPO_<n>_URL` (the repository URL a scale set
 registers against). Confirm each required key reached the live Secret before enabling the set
@@ -226,16 +462,20 @@ registers against). Confirm each required key reached the live Secret before ena
 
 Use the Flux Operator CLI matching the deployed version. Flux Local checks the
 Kustomization and ResourceSet manifest. Expand an enabled example separately to
-check the generated chart sources and releases. Kustomize copies the chart spec and both
-images from the existing Docker manifests into each input. Renovate tracks those manifests.
+check the generated chart sources and releases. Kustomize copies the chart, runner
+image and Docker pod spec from the values-only [source](../kubernetes/apps/actions-runners/scale-sets/docker-source/helmrelease.yaml) (no HelmRelease is deployed from it) into each input. The organization
+set overrides only runner memory in that pod spec. Renovate tracks the chart in
+that source and the daemon base in its Dockerfile.
 The local reference resources are excluded from the output. CI checks the generated chart tag
 against the controller and the runner image against the Docker source. Renovate groups both
 ARC charts in one PR. Keep them together because a minor mismatch can delete live sets.
-Keep the Docker version sources in place when removing the old handoff paths.
 
 ```sh
 app=kubernetes/apps/actions-runners/scale-sets/app
 kubectl kustomize --load-restrictor LoadRestrictionsNone "$app" |
+  RUNNERS_GHCR_DOMAIN=registry.example.com RUNNERS_GHCR_OWNER=example-owner \
+    RUNNERS_MCR_DOMAIN=mcr.example.com \
+    envsubst '$RUNNERS_GHCR_DOMAIN $RUNNERS_GHCR_OWNER $RUNNERS_MCR_DOMAIN' |
   yq '(.spec.inputs[] | select(.url) | .url) = "fixture/preview"' |
   flux-operator build rset -f - | kubectl apply --server-side --dry-run=server --force-conflicts -f -
 ```

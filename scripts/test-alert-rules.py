@@ -24,6 +24,7 @@ RULES = {
     "trivy-alerts.yaml": f"{APPS}/security/trivy-operator/app/prometheusrule.yaml",
     "flux-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/flux-prometheusrule.yaml",
     "volsync-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/volsync-prometheusrule.yaml",
+    "builders-disk-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/builders-disk-prometheusrule.yaml",
     "cnpg-backup-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/cnpg-prometheusrule.yaml",
     "cnpg-alerts.yaml": f"{APPS}/database/cnpg/app/prometheusrule.yaml",
     "cloudflare-dns-alerts.yaml": f"{APPS}/network/cloudflare-dns/app/prometheusrule.yaml",

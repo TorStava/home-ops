@@ -38,12 +38,18 @@ spec:
         memory: 128Mi
       limits:
         memory: 512Mi
+    podSecurityContext:
+      seccompProfile:
+        type: RuntimeDefault
     operator:
       scanJobsConcurrentLimit: 1
       scanJobTimeout: 10m
       scanJobTTL: 5m
       vulnerabilityScannerEnabled: true
       configAuditScannerEnabled: true
+      # ClientServer mode: one in-cluster Trivy server owns the vulnerability database and the
+      # layer cache; scan pods only talk to it (the Java database is the exception, see below) (home-ops#1702).
+      builtInTrivyServer: true
       sbomGenerationEnabled: false
       exposedSecretScannerEnabled: false
       rbacAssessmentScannerEnabled: false
@@ -57,13 +63,55 @@ spec:
     compliance:
       specs: []
     trivyOperator:
+      # The operator writes audit reports. Image scan Jobs need no Kubernetes API token.
+      scanJobAutomountServiceAccountToken: false
+      scanJobPodTemplatePodSecurityContext:
+        seccompProfile:
+          type: RuntimeDefault
       scanJobPodPriorityClassName: trivy-scan
+      # In client mode the server owns the vulnerability database, but Trivy v0.77.0 still
+      # downloads the Java database inside the scan container on the first JAR it finds, then
+      # removes and re-extracts the directory. Without a volume that is a per-scan write to the
+      # chart's /tmp emptyDir on the system disk that also holds etcd, and two containers of one
+      # pod (Paperless: gotenberg and tika) would do it at once. java-db.yaml is a PVC on the data
+      # pool mounted here, so the database (1.5 GiB extracted) persists and is fetched about every
+      # 3 days (home-ops#1702). Each refresh still stages about 1.9 GiB of download in the scan
+      # container's /tmp on the system disk (tarball plus go-getter's copy), and a refresh while
+      # two containers find JARs can overlap: see docs/trivy-operator.md.
+      scanJobCustomVolumes:
+        - name: trivy-java-db
+          persistentVolumeClaim:
+            claimName: trivy-java-db
+      scanJobCustomVolumesMount:
+        - name: trivy-java-db
+          mountPath: /tmp/trivy/.cache/java-db
       reportResourceLabels: app.kubernetes.io/instance
     trivy:
+      mode: ClientServer
+      # The server keeps its databases on a PVC on the data pool, not on the system disk that
+      # also holds etcd, so they are downloaded once and refreshed in place.
+      storageClassEnabled: true
+      storageClassName: openebs-zfs-128k
+      storageSize: 5Gi
       image:
         registry: ghcr.io
         repository: aquasecurity/trivy
         tag: "0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
+      server:
+        # These values merge with the chart defaults (only a null removes a key); every default key
+        # is repeated here on purpose. The tokenless server gets the same hardening as the scan containers.
+        podSecurityContext:
+          runAsUser: 65534
+          runAsNonRoot: true
+          fsGroup: 65534
+          seccompProfile:
+            type: RuntimeDefault
+        securityContext:
+          privileged: false
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
       resources:
         requests:
           cpu: 100m
@@ -71,8 +119,8 @@ spec:
           ephemeralStorage: 512Mi
         limits:
           cpu: 200m
-          memory: 512Mi
-          ephemeralStorage: 2Gi
+          memory: 1Gi
+          ephemeralStorage: 4Gi
     serviceMonitor:
       enabled: true
       interval: 1m

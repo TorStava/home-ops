@@ -27,6 +27,14 @@ spec:
           rules:
             dns:
               - matchPattern: "*"
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: runner-cache
+            k8s:app.kubernetes.io/name: runner-cache
+      toPorts:
+        - ports:
+            - {port: "5000", protocol: TCP}
+            - {port: "5001", protocol: TCP}
     - toFQDNs:
         - matchName: ${RUNNERS_GITHUB_DOMAIN}
         - matchPattern: "*.${RUNNERS_GITHUB_DOMAIN}"
@@ -47,6 +55,17 @@ spec:
         - matchPattern: "*.${RUNNERS_DOCKER_DOMAIN}"
         - matchName: ${RUNNERS_DOCKER_CDN_DOMAIN}
         - matchName: ${RUNNERS_DOCKER_LEGACY_CDN_DOMAIN}
+        - matchName: ${RUNNERS_MCR_DOMAIN}
+        - matchPattern: "*.data.${RUNNERS_MCR_DOMAIN}"
+        - matchName: ${RUNNERS_WORDPRESS_DOMAIN}
+        - matchPattern: "*.${RUNNERS_WORDPRESS_DOMAIN}"
+        - matchName: ${RUNNERS_GOOGLE_FONTS_DOMAIN}
+        - matchName: ${RUNNERS_GOOGLE_FONTS_CDN_DOMAIN}
+        - matchName: ${RUNNERS_PLAYWRIGHT_DOMAIN}
+        - matchPattern: "*.${RUNNERS_PLAYWRIGHT_DOMAIN}"
+        - matchName: ${RUNNERS_PLAYWRIGHT_CDN_DOMAIN}
+        - matchName: ${RUNNERS_COMPOSER_DOMAIN}
+        - matchName: ${RUNNERS_COMPOSER_SIG_DOMAIN}
         - matchName: ${RUNNERS_NODE_DOMAIN}
         - matchPattern: "*.${RUNNERS_NODE_DOMAIN}"
         - matchName: ${RUNNERS_MISE_DOMAIN}
@@ -59,7 +78,19 @@ spec:
         - ports:
             - port: "443"
               protocol: TCP
-    # The base image uses signed package indexes over HTTP; restrict port 80 to these hosts.
+    # Some container images fetch signed package indexes over HTTP.
+    - toFQDNs:
+        - matchName: ${RUNNERS_ALPINE_DOMAIN}
+        - matchPattern: "*.${RUNNERS_ALPINE_DOMAIN}"
+        - matchName: ${RUNNERS_DEBIAN_DOMAIN}
+        - matchPattern: "*.${RUNNERS_DEBIAN_DOMAIN}"
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+    # The runner base image also uses signed package indexes over HTTP.
     - toFQDNs:
         - matchName: ${RUNNERS_APT_ARCHIVE_DOMAIN}
         - matchName: ${RUNNERS_APT_SECURITY_DOMAIN}

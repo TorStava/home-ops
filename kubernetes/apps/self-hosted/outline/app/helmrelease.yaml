@@ -23,6 +23,8 @@ spec:
   values:
     defaultPodOptions:
       securityContext:
+        seccompProfile:
+          type: RuntimeDefault
         fsGroup: 1001
         fsGroupChangePolicy: OnRootMismatch
     controllers:
@@ -31,6 +33,11 @@ spec:
           reloader.stakater.com/auto: 'true'
         initContainers:
           init-db:
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
             image:
               repository: ghcr.io/home-operations/postgres-init
               tag: 19
@@ -43,7 +50,7 @@ spec:
           app:
             image:
               repository: outlinewiki/outline
-              tag: 1.13.0@sha256:4583bb244dbb4464d8a632c75044d3b2f9fe44382b6a4b84d97995f473b823e4
+              tag: 1.14.1@sha256:72281a2664d5128729f28c649595a3f32e3910db272b5c97da3389e759958c87
             env:
               URL: https://outline.${SECRET_DOMAIN}
               PORT: &port 3000
@@ -68,6 +75,10 @@ spec:
               - secretRef:
                   name: *app
             securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
               runAsNonRoot: true
               runAsUser: 1001
               runAsGroup: 1001
