@@ -90,7 +90,7 @@ Two limits:
   host network counts as host. The policy does not stop these from reading `:8080` without Authentik, or from
   reaching `:8081` (where the token is still needed):
   - the node itself;
-  - any `hostNetwork` pod, such as `music-assistant` in this namespace;
+  - any `hostNetwork` pod, such as Music Assistant in its own namespace;
   - anyone allowed to use `pods/portforward` or `services/proxy`.
 
   **Accepted.** Each of these is already cluster-admin, or a compromise of the node or of a host-network pod.

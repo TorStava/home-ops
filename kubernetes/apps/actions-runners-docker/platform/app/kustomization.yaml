@@ -4,5 +4,6 @@ resources:
   - ./quota.yaml
   - ./network.yaml
   - ./runners-disk-cleanup.yaml
+  - ./storage.yaml
   - ./externalsecret.yaml
   - ../../../tools/platform/app/externalsecret-ghcr-pull.yaml

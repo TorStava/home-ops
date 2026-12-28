@@ -3,7 +3,8 @@
 
 Usage: python3 scripts/securitycontext-inventory.py [--count]
 Needs PyYAML. Read from the manifests only; a chart or image may add defaults the values do not show.
-Columns: path (namespace/app/...), release, chart, user, seccomp, caps, rootfs, privileged, ports<1024.
+Columns: path (namespace/app/...), release, chart, user, seccomp, caps, rootfs, privileged, probes.
+probes is `with/total` for the containers of long-running controllers (not cronjob or job); `-` when there are none.
 """
 import pathlib
 import sys
@@ -32,11 +33,15 @@ def summarize(d):
     v = spec.get("values") or {}
     pod = ((v.get("defaultPodOptions") or {}).get("securityContext")) or {}
     ctrs = []
+    probed = total = 0
     for c in (v.get("controllers") or {}).values():
         pod_c = (c.get("pod") or {}).get("securityContext") or {}
         pod = {**pod, **pod_c} if pod_c else pod
         for k, ct in (c.get("containers") or {}).items():
             ctrs.append(ct.get("securityContext") or {})
+            if c.get("type") not in ("cronjob", "job"):
+                total += 1
+                probed += any((pr or {}).get("enabled") for pr in (ct.get("probes") or {}).values())
         for k, ct in (c.get("initContainers") or {}).items():
             ctrs.append(ct.get("securityContext") or {})
     is_at = bool(v.get("controllers"))
@@ -51,7 +56,7 @@ def summarize(d):
     caps = "ALL" if any(((c.get("capabilities") or {}).get("drop") or []) == ["ALL"] for c in ctrs) else "no"
     ro = "ro" if any(c.get("readOnlyRootFilesystem") for c in ctrs) else "rw"
     priv = "yes" if any(c.get("privileged") for c in ctrs) else "-"
-    return chart, (user, seccomp, caps, ro, priv)
+    return chart, (user, seccomp, caps, ro, priv, f"{probed}/{total}" if total else "-")
 
 
 def main():

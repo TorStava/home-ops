@@ -52,6 +52,9 @@ spec:
             resources:
               requests:
                 cpu: 25m
+                memory: 32Mi
+              limits:
+                memory: 256Mi
             securityContext:
               allowPrivilegeEscalation: false
               readOnlyRootFileSystem: true
@@ -60,6 +63,8 @@ spec:
       hostUsers: false
       securityContext:
         runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000

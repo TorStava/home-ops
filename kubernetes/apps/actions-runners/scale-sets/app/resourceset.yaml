@@ -8,37 +8,34 @@ spec:
   # Existing releases stay in their original namespace with inline URLs.
   # New repositories need just a slot. The org input creates only a Docker set.
   inputs:
-    # Caps: etcd shares the system disk, so every Docker set writes its
-    # work dir and Docker data root to the builders disk (hostDisk), and every set stays at one runner
-    # until a loaded test shows the disk latency p99 holds (see docs/actions-runners.md, "Raising caps").
+    # Sets stay at one runner unless raised below (ids 4, 5 and 8). Raise a cap only
+    # while etcd WAL fsync p99 holds (see docs/actions-runners.md, "Raising caps").
     - { id: 1, url: "${RUNNERS_REPO_1_URL}", maxRunners: 1 }
     # Slot 2's Docker set keeps the runner label k3s-runner-docker.
-    - { id: 2, url: "${RUNNERS_REPO_2_URL}", docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
-    - { id: 3, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
-    - { id: 4, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
-    # hostDisk puts the job work dir and the Docker data root on the builders disk instead of
-    # the system disk (home-ops#1703).
-    - { id: 5, docker: true, maxRunners: 1, dockerMaxRunners: 1, dindCpuLimit: "6", dindMemoryLimit: 12Gi, hostDisk: true }
+    - { id: 2, url: "${RUNNERS_REPO_2_URL}", docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 3, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 4, docker: true, maxRunners: 4, dockerMaxRunners: 4 }
+    - { id: 5, docker: true, maxRunners: 4, dockerMaxRunners: 4, dindCpuLimit: "6", dindMemoryLimit: 12Gi }
     # Slots 6 and 7 duplicate the first two URLs. Keep their original labels.
-    - { id: 8, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
-    - { id: 9, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: 8, docker: true, maxRunners: 3, dockerMaxRunners: 3 }
+    - { id: 9, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
     - { id: 10, maxRunners: 1 }
     - { id: 11, maxRunners: 1 }
-    - { id: 12, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
-    - { id: 13, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
-    - { id: 14, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: 12, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 13, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
+    - { id: 14, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
     - { id: 15, maxRunners: 1 }
     - { id: 16, maxRunners: 1 }
     - { id: 17, maxRunners: 1 }
     # Slot 18 is a public repository: see docs/actions-runners.md, "Public repository slot".
-    - { id: 18, docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: 18, docker: true, maxRunners: 1, dockerMaxRunners: 1 }
     - { id: 19, maxRunners: 1 }
     - { id: 20, maxRunners: 1 }
     - { id: 21, maxRunners: 1 }
     - { id: 22, maxRunners: 1 }
     - { id: 23, maxRunners: 1 }
     - { id: 24, maxRunners: 1 }
-    - { id: org, url: "${RUNNERS_BR_ORG_URL}", maxRunners: 1, dockerMaxRunners: 1, hostDisk: true }
+    - { id: org, url: "${RUNNERS_BR_ORG_URL}", maxRunners: 1, dockerMaxRunners: 1 }
   resourcesTemplate: |
     <<- if not (get inputs "disabled") >>
     <<- $id := inputs.id | toString >>
@@ -149,42 +146,6 @@ spec:
     <<- $_ := set $limits "memory" (dig "dindMemoryLimit" $limits.memory inputs) >>
     <<- end >>
     <<- end >>
-    <<- if dig "hostDisk" false inputs >>
-    <<- $dindImage := "" >>
-    <<- range $container := $pod.containers >>
-    <<- if eq $container.name "dind" >><< $dindImage = $container.image >><< end >>
-    <<- end >>
-    <<- /* The kubelet creates subPath dirs as host root, which the runner (1001) and rootless dockerd (1000) cannot write or chmod. An init container creates and chowns them from inside the user namespace first. */ ->>
-    <<- $init := dict "name" "prepare-disk" "image" $dindImage "command" (list "sh" "-c" "mkdir -p /disk/$POD_NAME/work /disk/$POD_NAME/docker && chown 1001:1001 /disk/$POD_NAME/work && chown 1000:1000 /disk/$POD_NAME/docker && chmod 0711 /disk/$POD_NAME") "env" (list (dict "name" "POD_NAME" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.name")))) "securityContext" (dict "runAsUser" 0 "allowPrivilegeEscalation" false "capabilities" (dict "drop" (list "ALL") "add" (list "CHOWN" "FOWNER")) "seccompProfile" (dict "type" "RuntimeDefault")) "volumeMounts" (list (dict "name" "work" "mountPath" "/disk")) "resources" (dict "requests" (dict "cpu" "10m" "memory" "16Mi" "ephemeral-storage" "16Mi") "limits" (dict "cpu" "100m" "memory" "64Mi" "ephemeral-storage" "64Mi")) >>
-    <<- $_ := set $pod "initContainers" (append ($pod.initContainers | default list) $init) >>
-    <<- range $container := $pod.containers >>
-    <<- $mounts := list >>
-    <<- range $mount := $container.volumeMounts >>
-    <<- if eq $mount.name "work" >>
-    <<- $mounts = append $mounts (dict "name" "work" "mountPath" $mount.mountPath "subPathExpr" "$(POD_NAME)/work") >>
-    <<- else >>
-    <<- $mounts = append $mounts $mount >>
-    <<- end >>
-    <<- end >>
-    <<- if eq $container.name "dind" >>
-    <<- $mounts = append $mounts (dict "name" "work" "mountPath" "/home/rootless/.local/share/docker" "subPathExpr" "$(POD_NAME)/docker") >>
-    <<- end >>
-    <<- $_ := set $container "volumeMounts" $mounts >>
-    <<- $_ := set $container "env" (append ($container.env | default list) (dict "name" "POD_NAME" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.name")))) >>
-    <<- end >>
-    <<- /* Heartbeat: the cleanup CronJob keeps a pod dir while its .alive file is fresh. */ ->>
-    <<- $beat := dict "name" "disk-heartbeat" "image" $dindImage "command" (list "sh" "-c" "while :; do touch /disk/$POD_NAME/.alive; sleep 60; done") "env" (list (dict "name" "POD_NAME" "valueFrom" (dict "fieldRef" (dict "fieldPath" "metadata.name")))) "securityContext" (dict "runAsUser" 0 "allowPrivilegeEscalation" false "capabilities" (dict "drop" (list "ALL")) "seccompProfile" (dict "type" "RuntimeDefault")) "volumeMounts" (list (dict "name" "work" "mountPath" "/disk")) "resources" (dict "requests" (dict "cpu" "5m" "memory" "8Mi" "ephemeral-storage" "16Mi") "limits" (dict "cpu" "50m" "memory" "32Mi" "ephemeral-storage" "64Mi")) >>
-    <<- $_ := set $pod "containers" (append $pod.containers $beat) >>
-    <<- $volumes := list >>
-    <<- range $volume := $pod.volumes >>
-    <<- if eq $volume.name "work" >>
-    <<- $volumes = append $volumes (dict "name" "work" "hostPath" (dict "path" "/var/mnt/builders/runners" "type" "Directory")) >>
-    <<- else >>
-    <<- $volumes = append $volumes $volume >>
-    <<- end >>
-    <<- end >>
-    <<- $_ := set $pod "volumes" $volumes >>
-    <<- end >>
           spec: << $pod | toJson >>
     <<- else >>
           spec:
@@ -209,6 +170,8 @@ spec:
               - name: runner
                 image: << inputs.runnerImage >>
                 command: ["/home/runner/run.sh"]
+                volumeMounts:
+                  - {name: work, mountPath: /home/runner/_work}
                 securityContext:
                   allowPrivilegeEscalation: false
                   privileged: false
@@ -223,6 +186,16 @@ spec:
                     cpu: "3"
                     memory: 7Gi
                     ephemeral-storage: 9Gi
+            volumes:
+              - name: work
+                ephemeral:
+                  volumeClaimTemplate:
+                    spec:
+                      accessModes: [ReadWriteOnce]
+                      storageClassName: openebs-zfs-16k
+                      resources:
+                        requests:
+                          storage: 9Gi
     <<- end >>
     <<- end >>
     <<- end >>

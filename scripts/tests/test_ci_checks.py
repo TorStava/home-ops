@@ -269,6 +269,59 @@ def test_markdown_doc_missing_from_index(tmp_path):
     assert "docs/a.md" not in result.stdout
 
 
+
+def adrs(root, names):
+    for name in names:
+        write(root, f"docs/adr/{name}", "# ADR\n")
+    return run_check(root, "check-adr-numbers.py")
+
+
+def test_adr_numbers_clean(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0002-b.md", "0003-c.md"])
+    assert result.returncode == 0, result.stdout
+    assert result.stdout == ""
+
+
+def test_adr_numbers_no_adrs(tmp_path):
+    assert run_check(tmp_path, "check-adr-numbers.py").returncode == 0
+
+
+def test_adr_duplicate_number(tmp_path):
+    result = adrs(tmp_path, ["0006-a.md", "0007-b.md", "0007-c.md", "0008-d.md"]
+                  + [f"000{n}-x.md" for n in range(1, 6)])
+    assert result.returncode == 1
+    assert result.stdout == ("duplicate ADR number 0007: "
+                             "docs/adr/0007-b.md, docs/adr/0007-c.md\n")
+
+
+def test_adr_skipped_number(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0002-b.md", "0005-e.md"])
+    assert result.returncode == 1
+    assert "skipped ADR number 0003: next is docs/adr/0005-e.md" in result.stdout
+    assert "skipped ADR number 0004: next is docs/adr/0005-e.md" in result.stdout
+
+
+def test_adr_skipped_number_names_next_adr(tmp_path):
+    result = adrs(tmp_path, ["0001-a.md", "0004-d.md", "0006-f.md"])
+    assert result.returncode == 1
+    assert result.stdout == (
+        "skipped ADR number 0002: next is docs/adr/0004-d.md\n"
+        "skipped ADR number 0003: next is docs/adr/0004-d.md\n"
+        "skipped ADR number 0005: next is docs/adr/0006-f.md\n")
+
+
+def test_adr_first_number_skipped(tmp_path):
+    result = adrs(tmp_path, ["0002-b.md"])
+    assert result.returncode == 1
+    assert "skipped ADR number 0001" in result.stdout
+
+
+@pytest.mark.parametrize("name", ["002-b.md", "00002-b.md", "0002.md", "0002_b.md"])
+def test_adr_malformed_number(tmp_path, name):
+    result = adrs(tmp_path, ["0001-a.md", name, "template.md"])
+    assert result.returncode == 1
+    assert result.stdout == f"docs/adr/{name}: name must be NNNN-title.md (four-digit number)\n"
+
 WORKFLOW_FIXTURE = """steps:
   - run: |
       cat <<'EOF' > fixture.yaml
@@ -340,9 +393,7 @@ def test_reserved_runner_url_cannot_also_be_listed_as_live(tmp_path):
     ("[{id: 3, docker: true, maxRunners: 0}]", 0),
     ("[{id: 3, docker: true, maxRunners: 4, dockerMaxRunners: 6}]", 0),
     ('[{id: 3, docker: true, dindCpuLimit: "6", dindMemoryLimit: 12Gi}]', 0),
-    ('[{id: 3, docker: true, hostDisk: true}]', 0),
-    ('[{id: 3, hostDisk: true}]', 1),
-    ('[{id: 3, docker: true, hostDisk: "yes"}]', 1),
+    ('[{id: 3, docker: true, hostDisk: true}]', 1),
     ('[{id: 3, dindCpuLimit: "6"}]', 1),
     ("[{id: 3, dindMemoryLimit: 12Gi}]", 1),
     ('[{id: 3, docker: true, dindCpuLimit: "0"}]', 1),
@@ -355,10 +406,10 @@ def test_reserved_runner_url_cannot_also_be_listed_as_live(tmp_path):
     ("[{id: 2}]", 1),  # migration requires its original URL and maximum
     ("[{id: 1, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1}]", 0),
     ("[{id: 2, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1}]", 1),
-    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}]", 0),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1}]", 0),
     ("[{id: org, url: '${RUNNERS_BR_ORG_URL}'}]", 1),
-    ("[{id: org, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}]", 1),
-    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 3, dockerMaxRunners: 1, hostDisk: true}]", 1),
+    ("[{id: org, url: '${RUNNERS_REPO_1_URL}', maxRunners: 1, dockerMaxRunners: 1}]", 1),
+    ("[{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 3, dockerMaxRunners: 1}]", 1),
     ("[{id: 3, url: '${RUNNERS_BR_ORG_URL}'}]", 1),
     ("[{id: 4}]", 1),  # no reserved key
     ("[{id: 3, docker: 'false'}]", 1),
@@ -380,11 +431,11 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
     ("{id: 19}", 0),                         # slot 2 pair + 28 paired + 2 plain + last
     ("{id: 19, docker: true}", 1),
     ("{id: 19, docker: true, disabled: true}", 0),
-    ("{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}", 0),  # Docker only
+    ("{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1}", 0),  # Docker only
 ])
 def test_runner_listener_budget(tmp_path, last, expected):
     slots = range(3, 20)
-    fixed = "{id: 2, url: '${RUNNERS_REPO_2_URL}', docker: true, maxRunners: 1, dockerMaxRunners: 1, hostDisk: true}"
+    fixed = "{id: 2, url: '${RUNNERS_REPO_2_URL}', docker: true, maxRunners: 1, dockerMaxRunners: 1}"
     entries = [fixed] + [f"{{id: {n}, docker: true}}" for n in range(3, 17)] + ["{id: 17}", "{id: 18}", last]
     write(tmp_path, "kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml",
           f"spec:\n  inputs: [{', '.join(entries)}]\n")
@@ -426,6 +477,15 @@ def test_secret_keys_default_does_not_hide_prefix_match(tmp_path):
 def test_secret_keys_per_kustomization_substitute(tmp_path):
     result = secret_keys(tmp_path, {"a.yaml": "x: ${SCALER_NAME}\n", "ks.yaml": KS_SUBSTITUTE})
     assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("path", ["", "  path: null\n", "  path: ''\n"],
+                         ids=["absent", "null", "empty"])
+def test_secret_keys_kustomization_without_path_cannot_supply_a_key(tmp_path, path):
+    ks = f"kind: Kustomization\nspec:\n{path}  postBuild:\n    substitute:\n      SECRET_NEW: demo\n"
+    result = secret_keys(tmp_path, {"ks.yaml": ks, "app/config.yaml": SHARED_CONFIG})
+    assert result.returncode == 1, result.stdout
+    assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/app/config.yaml" in result.stdout
 
 
 def test_secret_keys_substitute_is_scoped_to_its_kustomization(tmp_path):
@@ -561,6 +621,47 @@ def test_secret_keys_shared_disabled_generator_input(tmp_path, enabled_use, extr
         assert result.returncode == 0, result.stdout
     else:
         assert result.returncode == 1, result.stdout
+        assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout
+
+
+def test_secret_keys_disabled_and_enabled_generators_in_same_build(tmp_path):
+    manifests = {
+        "ks.yaml": "kind: Kustomization\nspec:\n  path: ./kubernetes/app\n",
+        "app/kustomization.yaml": """configMapGenerator:
+  - name: literal
+    files: [config.txt]
+    options:
+      annotations:
+        kustomize.toolkit.fluxcd.io/substitute: disabled
+  - name: substituted
+    files: [config.txt]
+""",
+        "app/config.txt": "${SECRET_NEW}\n",
+    }
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 1, result.stdout
+    assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/app/config.txt" in result.stdout
+
+
+@pytest.mark.parametrize("second_local_value, third_local_value", [
+    (True, False),
+    (False, True),
+    (True, True),
+], ids=["second-only", "third-only", "both"])
+def test_secret_keys_disabled_generator_and_two_enabled_consumers(tmp_path, second_local_value, third_local_value):
+    manifests = shared_generator_input(SHARED_GENERATOR, "KEY=${SECRET_NEW}\n", local_value=second_local_value)
+    manifests["third/kustomization.yaml"] = """configMapGenerator:
+  - name: variables
+    envs: [../shared/nested/config.yaml]
+"""
+    manifests["ks.yaml"] += "---\nkind: Kustomization\nspec:\n  path: ./kubernetes/third\n"
+    if third_local_value:
+        manifests["ks.yaml"] += "  postBuild:\n    substitute:\n      SECRET_NEW: demo\n"
+
+    result = secret_keys(tmp_path, manifests)
+    all_local = second_local_value and third_local_value
+    assert result.returncode == (0 if all_local else 1), result.stdout
+    if not all_local:
         assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/shared/nested/config.yaml" in result.stdout
 
 
