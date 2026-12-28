@@ -81,3 +81,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0009](adr/0009-gateway-client-address.md) records the trusted-hop decision for Cloudflare, LAN and direct ingress.
 - [ADR 0010](adr/0010-music-assistant-gateway.md) records the proxy path for the Music Assistant internal route.
 - [ADR 0011](adr/0011-downloads-host-allow-lists.md) records how the downloads apps receive their host allow-lists.
+- [ADR 0012](adr/0012-back-up-existing-app-claims.md) covers attaching VolSync backups to bound application claims.

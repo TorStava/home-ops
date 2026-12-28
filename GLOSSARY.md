@@ -72,6 +72,9 @@ A Kubernetes controller that reconciles Talos and Kubernetes version requests. S
 **Memory limit**
 The `limits.memory` of a container: past it the kernel OOM-kills that container, not its neighbours. Target is 1.5x the 30-day peak, with no CPU limit; current values are provisional until peaks are read (#1327). See [container memory limits](docs/memory-limits.md).
 
+**VolSync sources-only backup** — Scheduled restic snapshots and repository credentials for an
+existing persistent volume claim. See [Backups](docs/backups.md).
+
 ## Networking
 
 **Host networking** — A pod shares the node's network namespace and
