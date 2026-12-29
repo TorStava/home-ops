@@ -128,11 +128,18 @@ spec:
         existingClaim: whisparr-cache
         globalMounts:
           - path: /config/MediaCover
+      # Download client's completed-download path only; the library is `library` below.
       media:
         type: nfs
         server: ${NAS_IP}
         path: ${NAS_PATH}/data
         globalMounts:
           - path: /mnt/data
+      library:
+        type: nfs
+        server: ${NAS_IP}
+        path: ${NAS_PATH}/whisparr
+        globalMounts:
+          - path: /mnt/whisparr
       tmp:
         type: emptyDir
