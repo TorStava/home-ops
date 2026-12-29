@@ -108,15 +108,16 @@ spec:
               EMBEDDING_TEXT_MODEL: nomic-embed-text
               # nomic-embed-text returns 768 values; the default is 1536
               EMBEDDING_DIMENSIONS: "768"
-              # new bookmarks only; existing ones are not re-crawled
+              # applies to every crawl, including a recrawl of an existing bookmark
               CRAWLER_STORE_PDF: "true"
               # the 50 default rejected archives of 59 and 75 MB
               MAX_ASSET_SIZE_MB: "100"
-              # two crawl jobs at once (default 1); each can start its own parser subprocess
-              CRAWLER_NUM_WORKERS: "2"
-              # also keep a full local copy of each page (monolith); archives over 100 MB are discarded
-              CRAWLER_FULL_PAGE_ARCHIVE: "true"
-              CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB: "100"
+              # Karakeep runs two independent crawler queues, each with this many workers, so 1 means
+              # 2 crawl slots in total (~2 GiB parser heap each, 4 GiB of the 6Gi limit)
+              CRAWLER_NUM_WORKERS: "1"
+              # automatic HTML archiving (monolith) stays off: a full copy per page would not fit the 5 GiB PVC
+              # shared with the database and Meilisearch
+              CRAWLER_FULL_PAGE_ARCHIVE: "false"
               # opt out of cookie consent dialogs while crawling (Karakeep's default is already true)
               CRAWLER_ENABLE_AUTOCONSENT: "true"
               # the parse subprocess is OOM-killed on large archives at the 512 default
