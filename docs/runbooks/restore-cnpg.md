@@ -21,9 +21,9 @@ Each cluster uses the `cnpg/backup` component (`kubernetes/components/cnpg/backu
 | Cluster | Namespace | Notes |
 | --- | --- | --- |
 | `postgres-cluster` | `database` | Shared cluster, several databases |
+| `postgres-fleet-hooks` | `self-hosted` | Shared postgres bucket, database `fleet_hooks` |
 | `postgres-immich` | `self-hosted` | vectorchord image, `shared_preload_libraries` |
 | `postgres-slektly` | `self-hosted` | Own bucket |
-| `postgres-fleet-hooks` | `self-hosted` | Shared postgres bucket, database `fleet_hooks` |
 | `postgres-turvis` | `self-hosted` | Own bucket in the EU jurisdiction, databases `turvis` and `keycloak` |
 
 The plugin resolves an `ObjectStore` only in the namespace of the Cluster that uses it. A scratch cluster in another

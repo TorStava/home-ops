@@ -8,6 +8,8 @@ tests:
         values: '0x20'
       - series: 'kube_pod_status_ready{namespace="self-hosted",pod="fleet-hooks-abc12-xyz34",condition="true"}'
         values: '0x20'
+      - series: 'kube_pod_status_phase{namespace="self-hosted",pod="fleet-hooks-abc12-xyz34",phase="Running"}'
+        values: '1x20'
       # Other pods of the family (Postgres) never match.
       - series: 'kube_pod_status_ready{namespace="self-hosted",pod="postgres-fleet-hooks-1",condition="true"}'
         values: '0x20'
@@ -37,10 +39,23 @@ tests:
         values: '1x20'
       - series: 'kube_pod_status_ready{namespace="self-hosted",pod="fleet-hooks-abc12-xyz34",condition="true"}'
         values: '1x20'
+      - series: 'kube_pod_status_phase{namespace="self-hosted",pod="fleet-hooks-abc12-xyz34",phase="Running"}'
+        values: '1x20'
     alert_rule_test:
       - eval_time: 15m
         alertname: FleetHooksDown
         exp_alerts: []
+      - eval_time: 15m
+        alertname: FleetHooksNotReady
+        exp_alerts: []
+  - interval: 1m
+    # A Failed pod object left by an eviction or a node reboot is not "not ready".
+    input_series:
+      - series: 'kube_pod_status_ready{namespace="self-hosted",pod="fleet-hooks-old11-old22",condition="true"}'
+        values: '0x20'
+      - series: 'kube_pod_status_phase{namespace="self-hosted",pod="fleet-hooks-old11-old22",phase="Failed"}'
+        values: '1x20'
+    alert_rule_test:
       - eval_time: 15m
         alertname: FleetHooksNotReady
         exp_alerts: []

@@ -21,6 +21,5 @@ This repo has no gateway-level rate limiting for public routes; the only edge li
 
 ## Operating
 
-- A rollout (Recreate) or a scale to zero drops deliveries during startup (while migrations run the startup probe uses `/healthz`, which is served during migrations; the pod takes traffic only once `/readyz` is true): check GitHub "Recent deliveries" and redeliver. A planned scale to zero fires `FleetHooksDown` after 5 min: silence it first.
-- Scale to zero and back through the HelmRelease like any app; deliveries sent while it is down are lost unless GitHub redelivers (use the App's "Recent deliveries" page).
+- A rollout (Recreate) or a scale to zero drops deliveries until `/readyz` is true (migrations run first; the startup probe uses `/healthz`, which is served meanwhile). GitHub does not retry: redeliver them by hand from the App's "Recent deliveries" page. A planned scale to zero fires `FleetHooksDown` after 5 min: silence it first. Scale through the HelmRelease like any app.
 - Restore of the database follows [restore-cnpg](runbooks/restore-cnpg.md).

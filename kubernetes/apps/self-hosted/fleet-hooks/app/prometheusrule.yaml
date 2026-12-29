@@ -24,6 +24,8 @@ spec:
         - alert: FleetHooksNotReady
           expr: |
             kube_pod_status_ready{namespace="self-hosted", pod=~"fleet-hooks-[a-z0-9]+-[a-z0-9]+", condition="true"} == 0
+            and on(namespace, pod)
+            kube_pod_status_phase{namespace="self-hosted", phase=~"Pending|Running"} == 1
           for: 10m
           annotations:
             summary: >-
