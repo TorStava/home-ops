@@ -84,9 +84,10 @@ spec:
     # note: remove bootstrap when switching to restore. could probably also remove managed and the init step, since the user is already created?
     # Restores to the latest archived WAL. For a point in time, add recoveryTarget.targetTime under
     # bootstrap.recovery. Do not leave one pinned: a rebuild would restore to that old date.
-    # Do not set database/owner under bootstrap.recovery without secret: CNPG reads them continuously
-    # and would create a postgres-immich-app Secret with a random password for the immich role.
-    # Immich connects with immich-postgres-user, so the restored immich database is used as is.
+    # bootstrap.recovery sets no database/owner, so CNPG names both "app": postgres-immich-app holds
+    # role app and points at an empty app database that immich does not use. Immich connects with
+    # immich-postgres-user, and the immich database and role come back with the restored data.
+    # Do not set owner: immich without secret: CNPG would apply a random password to the immich role.
     - target:
         kind: *postgresKind
       patch: |-
