@@ -8,7 +8,7 @@ spec:
   # Existing releases stay in their original namespace with inline URLs.
   # New repositories need just a slot. The org input creates only a Docker set.
   inputs:
-    # Sets stay at one runner unless raised below (ids 4, 5 and 8). Raise a cap only
+    # Sets stay at one runner unless raised below (ids 4, 5 and 8, and the Docker set of id 9). Raise a cap only
     # while etcd WAL fsync p99 holds (see docs/actions-runners.md, "Raising caps").
     - { id: 1, url: "${RUNNERS_REPO_1_URL}", maxRunners: 1 }
     # Slot 2's Docker set keeps the runner label k3s-runner-docker.
