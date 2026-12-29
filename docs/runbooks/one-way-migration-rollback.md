@@ -61,12 +61,16 @@ for k in $ks_apps; do flux -n flux-system suspend kustomization "$k"; done
 kubectl -n "$ns" scale deploy -l 'app.kubernetes.io/name in (turvis,turvis-keycloak)' --replicas=0   # adjust the selector
 ```
 
+Neither HelmRelease sets `driftDetection`, so resuming a Kustomization does not undo `kubectl scale`. Step 4 scales
+back by hand.
+
 A `dependsOn` chain would otherwise restart apps mid-restore. If an
 app is scaled by KEDA, pause the ScaledObject with the pause annotation instead of scaling by hand. Confirm no pod
 holds a connection:
 
 ```sh
-kubectl -n "$ns" exec "${cluster}-1" -c postgres -- psql -U postgres -Atc \
+primary=$(kubectl -n "$ns" get pod -l cnpg.io/cluster="$cluster",cnpg.io/instanceRole=primary -o name)
+kubectl -n "$ns" exec "$primary" -c postgres -- psql -U postgres -Atc \
   "select datname, count(*) from pg_stat_activity where datname in ('turvis','keycloak') group by 1"
 ```
 
@@ -131,11 +135,17 @@ database must exist.
 The previous image is already pinned (PR 1). Resume:
 
 ```sh
-for k in turvis-keycloak turvis; do flux -n flux-system resume kustomization "$k"; done
+flux -n flux-system resume kustomization turvis-keycloak
+kubectl -n "$ns" scale deploy turvis-keycloak --replicas=1   # or: flux reconcile hr turvis-keycloak --force
+kubectl -n "$ns" rollout status deploy turvis-keycloak
+flux -n flux-system resume kustomization turvis
+kubectl -n "$ns" scale deploy turvis --replicas=1            # repeat for the scheduler Deployment
 ```
 
-Resume Keycloak first; the app dependsOn it. Check the app health endpoint and a login. Reset anything you scaled or
-paused by hand (replicas, KEDA annotation) if Flux does not do it.
+PR 1 changes nothing in `turvis-keycloak`, so resuming it runs no Helm upgrade and Keycloak stays at 0 until you scale
+it. Its Kustomization has no `healthChecks`, so wait for the Keycloak rollout yourself before resuming and scaling
+`turvis`. Check the app health endpoint and a login. Reset anything else you paused by hand (KEDA annotation); Flux
+does not.
 
 ## 5. PR 3: restore `cnpg/backup` and the `initdb` patch
 
@@ -146,7 +156,7 @@ Once the cluster is Ready, open the last PR, **and merge it before anything else
 
 After the first successful bootstrap, `spec.bootstrap` is not read again, so this PR changes nothing on the running
 cluster. It matters for the next rebuild: leaving `cnpg/restore` in place would silently restore an old backup the
-next time the Cluster is recreated. Confirm Flux shows no drift (`flux-local diff kustomization`) and that the next
+next time the Cluster is recreated. PR 3 changes only bootstrap-time fields. To confirm, run `flux diff kustomization postgres-turvis --path kubernetes/apps/self-hosted/turvis/db` (it compares against the cluster) and expect no drift on the running Cluster. Check also that that the next
 `ScheduledBackup` completes. The old timeline's WAL stays in the bucket until retention removes it.
 
 ## 6. Afterwards
@@ -160,5 +170,11 @@ next time the Cluster is recreated. Confirm Flux shows no drift (`flux-local dif
 
 Before step 3 the old data is still there: revert PR 2 **and PR 1** (the old image pin), so the image matches the
 migrated schema again, then resume in order: the database Kustomization first, then Keycloak, then the app. Reverting
-only PR 2 would start the old image on the migrated schema. After step 3 the old volume is deleted.
-Only the manual `Backup` from "What to know first", or the bucket's WAL on the original timeline, brings it back.
+only PR 2 would start the old image on the migrated schema. With PR 1 reverted the `turvis` HelmRelease matches the
+live release, so resuming runs no upgrade: scale Keycloak back to 1 and wait for it to be Ready, then scale `turvis`
+web and scheduler back to 1, as in step 4.
+
+After step 3 the old volume is deleted. The manual `Backup` from "What to know first" brings it back. The bucket's WAL
+alone does too, but only with `recoveryTarget.targetTLI` set to the original timeline: the restored cluster archives
+to the same `serverName` on a new timeline, and recovery follows the latest timeline by default. Do this before
+retention removes the old timeline's WAL.
