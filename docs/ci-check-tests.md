@@ -8,8 +8,15 @@ python3 -m pytest -q scripts/tests
 
 The workflow also runs `node --test scripts/tests/runner-cache.mjs` with synthetic registry responses. This checks prefix routing and refusal of private requests, including after a visibility change. See the [live probe](runbooks/runner-cache.md) before enabling clients.
 
-The tests invoke the Authentik blueprint and external route validators and the tools site renderer against
-temporary manifests. They need no cluster or credentials. The CI Check Script
+The tests invoke the Authentik blueprint, external route and cluster-secret key validators, the app inventory
+generator and the tools site renderer against temporary manifests. Inventory tests cover apps without a
+HelmRelease, Kustomizations without a path or spec, identical app names across namespaces, `dependsOn`
+namespace order, gateway filtering, image-name parsing, invalid directory names and stale Markdown output.
+Cluster-secret key tests cover shared generator inputs, including enabled and disabled generators in the
+same build, and require every substituting consumer to supply a key locally or in the cluster-wide list.
+They also cover Kustomizations with a missing or empty `spec.path`, a path to a missing directory, a null
+`postBuild.substitute`, and ks files with empty, list or GitRepository documents.
+They need no cluster or credentials. The CI Check Script
 Tests workflow runs them for pull requests that change files under `scripts/`
 or change the runner manifests or workflow itself. The runner test uses `kubectl kustomize`
 to compare generated chart and image versions with the controller and existing runner.
@@ -75,3 +82,13 @@ Before opening an ADR PR, take the next free number on `main`. A check that pass
 before another PR merged the same number is stale: merge `main` and re-run it before
 this PR merges, and renumber yours (and its line in [README.md](README.md)) if it
 fails.
+
+## Flux Local Success (required check)
+
+`Flux Local Success` in `.github/workflows/flux-local.yaml` is the only required check
+of the Flux Local workflow. It needs `pre-job`, `test` and `diff`, and passes only when
+`pre-job` succeeded and `test` and `diff` either succeeded (the PR modified something
+under `kubernetes/`) or were skipped because it modified nothing there. A failed,
+cancelled or unexpectedly skipped job turns it red, so a failing `pre-job` can no longer
+slip through as two skipped jobs. `pre-job` uses `any_modified`, which counts deleted
+files, so a PR that only deletes manifests still runs the tests.

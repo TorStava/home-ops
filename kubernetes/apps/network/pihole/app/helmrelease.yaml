@@ -22,6 +22,9 @@ spec:
   values:
     defaultPodOptions:
       hostUsers: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
 
     controllers:
       *app :
@@ -68,6 +71,8 @@ spec:
               requests:
                 cpu: 200m
                 memory: 64Mi
+              limits:
+                memory: 512Mi
         containers:
           *app :
             image:
@@ -107,6 +112,9 @@ spec:
               requests:
                 cpu: 100m
                 memory: 256Mi
+              limits:
+                # covers the 512Mi shm emptyDir (charged to this container) plus FTL headroom
+                memory: 1536Mi
           exporter: &exporter
             image:
               repository: ekofr/pihole-exporter
@@ -122,6 +130,8 @@ spec:
               requests:
                 cpu: 10m
                 memory: 32Mi
+              limits:
+                memory: 128Mi
             probes:
               liveness: &exporter-probes
                 enabled: true
@@ -134,16 +144,16 @@ spec:
                   tcpSocket:
                     port: &exporter-port 9617
                   timeoutSeconds: 1
-              readiness: *exporter-probes
+              # no readiness probe: the exporter's start does not delay DNS readiness.
+              # A crash or liveness restart still unreadies the pod (kubelet counts a
+              # non-running container as not ready); see docs/workload-probes.md.
+              readiness: { enabled: false }
             securityContext:
               allowPrivilegeEscalation: false
-              readOnlyRootFileSystem: true
               capabilities: { drop: ['ALL'] }
               runAsNonRoot: true
               runAsUser: 1000
               runAsGroup: 1000
-              fsGroup: 1000
-              fsGroupChangePolicy: OnRootMismatch
 
     service:
       *app :

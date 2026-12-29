@@ -139,15 +139,19 @@ def test_rootless_mirrors(docker_values, tmp_path):
         env={"HOME": str(tmp_path), "PATH": f"{tmp_path}:/usr/bin:/bin"}, text=True,
     )
     assert "containerd-snapshotter=true" in args.splitlines()
+    hub_mirror = "dockerhub-mirror.kube-system.svc.cluster.local:5000"
+    assert f"--registry-mirror=http://{hub_mirror}" in args.splitlines()
     config = tmp_path / ".config/docker"
     assert list((config / "certs.d").iterdir()) == [config / "certs.d" / origin]
-    cache = "http://runner-cache.runner-cache.svc.cluster.local"
+    cache = "runner-cache.runner-cache.svc.cluster.local"
     hosts = config / "certs.d" / origin / "hosts.toml"
     assert tomllib.loads(hosts.read_text()) == {
         "server": f"https://{origin}",
-        "host": {f"{cache}:5001/v2/mcr": {"capabilities": ["pull", "resolve"], "override_path": True}},
+        "host": {f"http://{cache}:5001/v2/mcr": {"capabilities": ["pull", "resolve"], "override_path": True}},
     }
-    assert json.loads((config / "daemon.json").read_text())["registry-mirrors"] == [f"{cache}:5000"]
+    assert json.loads((config / "daemon.json").read_text()) == {
+        "insecure-registries": [hub_mirror, f"{cache}:5000", f"{cache}:5001"],
+    }
 
 
 def storage_mi(value):
@@ -321,3 +325,18 @@ def test_generated_runner_storage(slots):
         assert_docker_job_mounts(pod)
         assert not any("hostPath" in volume for volume in pod["volumes"]), where
     assert "k3s-runner-docker" in {r["metadata"]["name"] for r in docker}
+
+
+def test_dockerhub_mirror_init_targets_the_mounted_folder():
+    deploy = yaml.safe_load(
+        (RUNNERS.parent / "kube-system/dockerhub-mirror/app/deployment.yaml").read_text()
+    )
+    pod = deploy["spec"]["template"]["spec"]
+    init = pod["initContainers"][0]
+    mount = next(m for m in init["volumeMounts"] if m["name"] == "disk")
+    assert "subPath" not in mount
+    script = init["command"][-1]
+    # The mount is the hostPath folder itself: a subfolder of it does not exist.
+    assert script == f"chmod 0700 {mount['mountPath']} && chown 1000:1000 {mount['mountPath']}"
+    registry = next(c for c in pod["containers"] if c["name"] == "registry")
+    assert all("subPath" not in m for m in registry["volumeMounts"])

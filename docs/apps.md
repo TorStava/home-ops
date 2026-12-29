@@ -48,6 +48,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | photos-direct | immich-direct | curl | direct | no | yes | kube-system/cilium-gateway, network/cloudflare-dns, self-hosted/immich |
 | cilium | kube-system | — | external, internal | no | yes | cert-manager/cert-manager, kube-system/gateway-api-crds |
 | coredns | kube-system | coredns | — | no | no | — |
+| dockerhub-mirror | kube-system | — | — | no | no | — |
 | etcd-backup | kube-system | — | — | no | no | — |
 | gateway-api-crds | kube-system | — | — | no | no | — |
 | generic-device-plugin | kube-system | generic-device-plugin | — | no | no | — |
@@ -56,7 +57,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | registry-cache | kube-system | — | — | no | no | — |
 | reloader | kube-system | — | — | no | no | — |
 | snapshot-controller | kube-system | — | — | no | no | — |
-| music-assistant | music-assistant | server | internal | yes | no | volsync-system/volsync |
+| music-assistant | music-assistant | nginx-unprivileged, server | internal | yes | yes | volsync-system/volsync |
 | cloudflare-dns | network | — | — | no | no | — |
 | cloudflare-tunnel | network | cloudflared | — | no | no | — |
 | dnscrypt-proxy | network | dnscrypt-proxy | — | no | no | — |
@@ -87,8 +88,6 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | bentopdf | self-hosted | bentopdf-simple | internal | no | yes | — |
 | bookorbit | self-hosted | bookorbit, postgres-init | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
 | browserless | self-hosted | chromium | — | yes | no | volsync-system/volsync |
-| calibre | self-hosted | calibre | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
-| calibre-web-automated | self-hosted | calibre-web-automated | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | changedetection | self-hosted | — | internal | yes | yes | self-hosted/browserless, self-hosted/ntfy, volsync-system/volsync |
 | collabora | self-hosted | code | external | no | yes | — |
 | docmost | self-hosted | docmost, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
@@ -97,21 +96,18 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | firefly-iii | self-hosted | alpine, core, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, observability/keda, openebs-system/openebs, volsync-system/volsync |
 | fleet-status | self-hosted | nginx-unprivileged | external, internal | no | yes | security/authentik |
 | forgejo | self-hosted | — | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
-| freshrss | self-hosted | fivefilters-full-text-rss, freshrss, mkfd, postgres-init | internal | yes | yes | volsync-system/volsync |
+| freshrss | self-hosted | fivefilters-full-text-rss, freshrss, mkfd, postgres-init | internal | yes | yes | self-hosted/freshrss, volsync-system/volsync |
 | frigate | self-hosted | frigate | internal | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | gods-eye-view | self-hosted | caddy, gods-eye-view | external | no | yes | security/authentik |
 | grocy | self-hosted | grocy | — | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | healthchecks | self-hosted | healthchecks | internal | yes | yes | external-secrets/bitwarden, volsync-system/volsync |
 | homebox | self-hosted | homebox, postgres-init | internal | yes | yes | database/postgres-cluster, external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | homepage | self-hosted | homepage | internal | no | yes | — |
-| immich | self-hosted | immich-pet-tagger | external, internal | no | yes | database/cnpg-crds, database/dragonfly-cluster, observability/keda, openebs-system/openebs, self-hosted/immich, self-hosted/immich-init, self-hosted/postgres-immich |
+| immich | self-hosted | immich-pet-tagger | external, internal | yes | yes | database/cnpg-crds, database/dragonfly-cluster, observability/keda, openebs-system/openebs, self-hosted/immich, self-hosted/immich-init, self-hosted/postgres-immich, volsync-system/volsync |
 | it-tools | self-hosted | it-tools | internal | no | yes | — |
 | jellyfin | self-hosted | jellyfin | internal | yes | yes | volsync-system/volsync |
 | joplin | self-hosted | postgres-init, server | internal | no | yes | database/postgres-cluster |
 | karakeep | self-hosted | karakeep, karakeep-chrome, meilisearch | internal | yes | yes | volsync-system/volsync |
-| kavita | self-hosted | kavita | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
-| komga | self-hosted | komga | internal | yes | yes | external-secrets/bitwarden, observability/keda, openebs-system/openebs, volsync-system/volsync |
-| linkwarden | self-hosted | linkwarden, postgres-init | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
 | localai | self-hosted | localai | internal | yes | yes | volsync-system/volsync |
 | mermaid | self-hosted | mermaid-live-editor | internal | no | yes | — |
 | n8n | self-hosted | n8n, postgres-init | internal | yes | yes | database/postgres-cluster, observability/keda, openebs-system/openebs, volsync-system/volsync |
@@ -143,5 +139,4 @@ Apps with a route on the internal, external or direct gateway and no Gatus check
 | App | Namespace | Route gateway | Why no check |
 | --- | --- | --- | --- |
 | flux-instance | flux-system | external | The route matches only the `/hook/` path prefix. The Gatus app's own `flux-webhook` check requests `/`, which the route does not match (the gateway answers `404`), so it proves the gateway and host, not the receiver. The receiver answers only a signed POST to its token path. |
-| music-assistant | music-assistant | internal | The internal gateway returns `503` for the host-network backend, so a check would be red on merge. Add `gatus/internal` with the route fix (#1639). |
 | gatus | observability | external | Gatus cannot report its own outage; the kube-prometheus-stack default `TargetDown` rule covers its metrics scrape. |

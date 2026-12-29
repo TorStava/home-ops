@@ -45,4 +45,3 @@ An app with a second route needs its own `ConfigMap` labelled
 | `kube-prometheus-stack-alertmanager` | Same release as the Prometheus check, which is the one we alert on. |
 | `afterword-old-host`, `turvis-apex` | Redirect hosts to `afterword` and `turvis`, which have checks. |
 | `bambu-studio-storage`, `freshrss-fivefilters`, `freshrss-mkfd`, `immich-pet-tagger`, `turvis-keycloak-admin` | Second route of a workload whose main route has a check. |
-| `music-assistant` | The pod answers `200` in-cluster, but the internal gateway returns `503` for its host-network backend. A check would be red on merge. Add `gatus/internal` with the route fix (#1639). |

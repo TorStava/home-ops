@@ -14,6 +14,8 @@
 kubeconfig
 talosconfig
 # Misc.
+__pycache__/
+*.pyc
 .private/
 .task/
 .venv/
@@ -32,8 +34,10 @@ secret.yaml
 /docs/*
 !/docs/adr/
 !/docs/changedetection.md
+!/docs/downloads-hosts.md
 !/docs/runbooks/
 !/docs/ci-lint.md
+!/docs/image-pins.md
 !/docs/cluster-secret-keys.md
 !/docs/alert-rule-tests.md
 !/docs/flux-alerts.md
@@ -54,8 +58,9 @@ secret.yaml
 !/docs/tools-hosting.md
 !/docs/design.md
 !/docs/actions-runners.md
+!/docs/workload-probes.md
+!/docs/memory-limits.md
 
 # Python
 __pycache__/
 *.pyc
-!/docs/linkwarden-ai.md

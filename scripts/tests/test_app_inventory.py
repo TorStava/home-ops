@@ -2,6 +2,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 spec = importlib.util.spec_from_file_location('app_inventory', Path(__file__).parents[1] / 'gen-app-inventory.py')
 inventory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inventory)
@@ -49,6 +51,14 @@ def write_app(root, namespace, app, ks, files):
         (folder / name).write_text(text)
 
 
+def rows(root):
+    # Only the app table: it ends at the first blank line (a gatus-gaps table follows).
+    table = inventory.inventory(root).split('\n\n')
+    lines = [line for block in table if block.startswith('| App | ') and 'Why no check' not in block
+             for line in block.splitlines() if line.startswith('| ')]
+    return lines[2:]  # drop the header and its separator
+
+
 ROUTE = '''kind: HelmRelease
 spec:
   values:
@@ -56,6 +66,160 @@ spec:
       app:
         parentRefs: [{name: internal}]
 '''
+
+
+def test_app_without_helmrelease(tmp_path):
+    write_app(tmp_path, 'demo', 'worker', 'kind: Kustomization\n', {
+        'app/deployment.yaml': '''kind: Deployment
+spec:
+  template:
+    spec:
+      containers:
+        - name: worker
+          image: example.com/worker:1
+''',
+        'app/route.yaml': '''kind: HTTPRoute
+spec:
+  parentRefs: [{name: internal}]
+''',
+    })
+    # Non-Helm workload images are outside the inventory's declared image sources.
+    assert '| worker | demo | — | internal | no | no | — |' in inventory.inventory(tmp_path)
+
+
+def test_app_ks_without_path(tmp_path):
+    write_app(tmp_path, 'demo', 'sample', '''kind: Kustomization
+spec:
+  dependsOn: [{name: database}]
+  components: [../../components/volsync]
+''', {'app/helmrelease.yaml': ROUTE})
+    assert '| sample | demo | — | internal | yes | no | demo/database |' in inventory.inventory(tmp_path)
+
+
+def test_duplicate_app_names_across_namespaces(tmp_path):
+    ks = 'kind: Kustomization\nspec:\n  dependsOn: [{name: database}]\n'
+    write_app(tmp_path, 'second', 'sample', ks, {'app/helmrelease.yaml': ROUTE})
+    write_app(tmp_path, 'first', 'sample', ks, {
+        'app/helmrelease.yaml': ROUTE.replace('internal', 'external'),
+    })
+    (tmp_path / 'scripts').mkdir()
+    (tmp_path / inventory.EXCEPTIONS).write_text('second/sample Checked elsewhere.\n')
+
+    result = inventory.inventory(tmp_path)
+    rows = [line for line in result.splitlines() if line.startswith('| sample |')]
+    assert rows == [
+        '| sample | first | — | external | no | no | first/database |',
+        '| sample | second | — | internal | no | no | second/database |',
+        '| sample | first | external | **No check yet.** |',
+        '| sample | second | internal | Checked elsewhere. |',
+    ]
+
+
+def test_app_multi_document_helmreleases_deduplicate_images(tmp_path):
+    write_app(tmp_path, 'demo', 'sample', 'kind: Kustomization\n', {
+        'app/helmrelease.yaml': '''kind: HelmRelease
+spec:
+  values:
+    containers:
+      - image: example.com/worker:1
+      - image: {repository: example.com/helper, tag: '2'}
+---
+kind: HelmRelease
+spec:
+  values:
+    containers:
+      - image: example.com/worker@sha256:abcdef
+      - image: example.com/sidecar@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+---
+kind: HelmRelease
+spec: null
+''',
+    })
+    assert '| sample | demo | helper, sidecar, worker | — | no | no | — |' in inventory.inventory(tmp_path)
+
+
+def test_inventory_ignores_sops_files(tmp_path):
+    write_app(tmp_path, 'demo', 'sample', 'kind: Kustomization\n', {
+        'app/encrypted.sops.yaml': '''kind: HelmRelease
+spec:
+  values:
+    image: example.com/ignored:1
+''',
+    })
+    result = inventory.inventory(tmp_path)
+    assert '| sample | demo | — | — | no | no | — |' in result
+    assert 'ignored' not in result
+
+
+def test_route_without_helmrelease_reports_only_known_gateways(tmp_path):
+    route = 'kind: HTTPRoute\nspec:\n  parentRefs: [{name: internal}, {name: other}]\n'
+    write_app(tmp_path, 'demo', 'routed', 'kind: Kustomization\n', {'app/httproute.yaml': route})
+    assert rows(tmp_path) == ['| routed | demo | — | internal | no | no | — |']
+
+
+@pytest.mark.parametrize('ks', [
+    'kind: Kustomization\nspec:\n',
+    'kind: Kustomization\n',
+    '',
+], ids=['null-spec', 'no-spec', 'empty-file'])
+def test_ks_without_spec_is_still_listed(tmp_path, ks):
+    write_app(tmp_path, 'demo', 'nospec', ks, {})
+    assert rows(tmp_path) == ['| nospec | demo | — | — | no | no | — |']
+
+
+def test_depends_on_namespace_resolution(tmp_path):
+    ks = '''kind: Kustomization
+metadata: {name: first, namespace: other}
+spec:
+  dependsOn: [{name: from-metadata}, {name: explicit, namespace: storage}, {name: "${APP}-db"}]
+---
+kind: GitRepository
+spec:
+  dependsOn: [{name: not-a-kustomization}]
+---
+kind: Kustomization
+spec:
+  dependsOn: [{name: from-directory}]
+  components: [../../components/volsync]
+'''
+    write_app(tmp_path, 'demo', 'multi', ks, {})
+    assert rows(tmp_path) == ['| multi | demo | — | — | yes | no | demo/from-directory, other/from-metadata, storage/explicit |']
+
+
+def test_unsafe_image_names_are_skipped(tmp_path):
+    # `third` has a tag but no repository: the tag must not become the image name.
+    release = '''kind: HelmRelease
+spec:
+  values:
+    first: {image: "ghcr.io/example/tagged:1.2@sha256:abc"}
+    second: {image: "${IMAGE}"}
+    third: {image: {tag: latest}}
+    fourth: {image: "ghcr.io/example/pinned@sha256:abc"}
+'''
+    write_app(tmp_path, 'demo', 'images', 'kind: Kustomization\n', {'app/helmrelease.yaml': release})
+    assert rows(tmp_path) == ['| images | demo | pinned, tagged | — | no | no | — |']
+
+
+@pytest.mark.parametrize('namespace, name', [('Demo', 'app'), ('demo', 'my_app'), ('demo', '1app')])
+def test_non_kubernetes_directory_names_are_rejected(tmp_path, namespace, name):
+    write_app(tmp_path, namespace, name, 'kind: Kustomization\n', {})
+    with pytest.raises(ValueError, match='Kubernetes names'):
+        inventory.inventory(tmp_path)
+
+
+def test_inventory_check_detects_stale_output(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(inventory, 'ROOT', tmp_path)
+    (tmp_path / 'docs').mkdir()
+    monkeypatch.setattr(sys, 'argv', ['gen-app-inventory.py'])
+    inventory.main()
+
+    monkeypatch.setattr(sys, 'argv', ['gen-app-inventory.py', '--check'])
+    inventory.main()
+    write_app(tmp_path, 'demo', 'sample', 'kind: Kustomization\n', {})
+    with pytest.raises(SystemExit) as error:
+        inventory.main()
+    assert error.value.code == 1
+    assert 'docs/apps.md is stale' in capsys.readouterr().err
 
 
 def test_gatus_counts_own_configmaps_and_lists_gaps_with_reasons(tmp_path):

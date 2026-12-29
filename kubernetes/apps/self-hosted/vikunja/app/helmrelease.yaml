@@ -41,7 +41,7 @@ spec:
           app:
             image:
               repository: vikunja/vikunja
-              tag: 2.8.0
+              tag: 2.9.1
             env:
               # Image runs as uid 1000; no writable $HOME → Go tries /.cache and fails.
               HOME: /tmp

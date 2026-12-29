@@ -11,22 +11,26 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | `k3s-runner-<id>` (slots 3, 9–24) | 1 each |
 | `k3s-runner-4`, `k3s-runner-5` | 4 each |
 | `k3s-runner-8` | 3 |
-| `k3s-runner-<id>-docker` (slots 3, 9, 12, 13, 14, 18) | 1 each |
+| `k3s-runner-<id>-docker` (slots 3, 12, 13, 14, 18) | 1 each |
+| `k3s-runner-9-docker` | 4 |
 | `k3s-runner-4-docker`, `k3s-runner-5-docker` | 4 each |
 | `k3s-runner-8-docker` | 3 |
 | Organization slug in lowercase (Docker only) | 1 |
 
-Caps are 1 except slots 4, 5 and 8, raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
-CPU at 13–17% (128 CPUs) and the builders XFS disk at 440Gi free. etcd shares the system disk with other node
+Caps are 1 except slots 4, 5 and 8 (raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
+CPU at 13–17% (128 CPUs) and the builders XFS disk at 440Gi free) and the Docker set of slot 9. etcd shares the system disk with other node
 data, so job checkouts and Docker data use [separate storage](#runner-storage). Keep other sets at one job
 until a loaded test shows that etcd latency holds. Roll back by reverting the cap commit if p99 exceeds 100 ms
 for 15 minutes. New inputs still default to two runners per set. Set `maxRunners` explicitly.
+
+The Docker set of slot 9 was raised to 4 on Tue 29 Dec 2026 because its repository's jobs queued for hours with node CPU at 7%. Its loaded test is in the PR's After merge list.
 
 ### Raising caps
 
 Raise one cap at a time, in Git. The 17 Dec 2026 raise of slots 4, 5 and 8 together was a one-off waiver by Tor. The loaded test below is its post-merge check. Run a loaded test with the new cap first. The etcd WAL fsync p99 must stay
 under 100 ms for 15 minutes while the jobs run, and none of the `BuildersDisk*` alerts may fire. Also check
-host load, free space and [node capacity](#limits-and-isolation). Jobs queue below the cap until then.
+the `ScratchPoolSpace*` alerts, host load, free space and [node capacity](#limits-and-isolation). Jobs queue
+below the cap until then.
 
 Slots 6 and 7 are deliberately unused. Their URL keys duplicate slots 1 and 2
 respectively. Keep both marked entries and CI placeholders, and use the original
@@ -40,6 +44,29 @@ workflow labels for those repositories.
 | `kubernetes/apps/actions-runners/controller/` | the ARC controller HelmRelease |
 | `kubernetes/apps/actions-runners/scale-sets/` | ResourceSet for ordinary sets, optional Docker sets and the organization set |
 | `kubernetes/apps/actions-runners-docker/` | Docker platform and two separate App credentials |
+
+## Scratch pool
+
+The dedicated ZFS pool for builder and runner scratch is `zfspv-scratch`, mirrored across two disks.
+Use `openebs-zfs-16k-scratch` or `openebs-zfs-128k-scratch` for rebuildable workspace and cache PVCs.
+Both classes reclaim their datasets on claim deletion. Application and CNPG data belong on the data
+pool. Workload migration to the scratch classes is a separate rollout from creating the StorageClasses.
+
+Check `zpool status zfspv-scratch` on the node with the ZFS tools and use `zpool list zfspv-scratch`
+for raw pool size. Use `zfs list -p -o name,used,available zfspv-scratch` for the used and available
+bytes reported by OpenEBS and used by the alerts. ZFS available space accounts for the slop reserve.
+`ScratchPoolSpaceHigh` warns below 30% free and `ScratchPoolSpaceCritical` fires below 10% free, each
+after 15 minutes. The metrics come from OpenEBS `ZFSNode` pool usage and free space exported by
+kube-state-metrics. Check for leftover runner claims and datasets when space is low.
+`ScratchPoolMetricsMissing` warns when either scratch pool capacity metric (free or used bytes) has been absent for 15 minutes.
+Check pool import and health, OpenEBS discovery and kube-state-metrics access and configuration.
+
+Scratch is rebuildable. To roll back the pool, drain runner jobs and builder Jobs, revert the workload
+storage changes, delete the disposable scratch claims and wait for their PVs to be reclaimed. Check
+that the pool contains only disposable data before destroying and recreating it. The `zpool create`
+command with its properties, how to find the mirror members (`zpool status` in a Talos node debug pod, as
+for `zfspv-pool` below) and how to confirm OpenEBS sees the pool again
+(`kubectl get zfsnode -n openebs-system -o yaml`) are in [Builder scratch pool](builders.md#scratch-pool).
 
 ## Runner storage
 
@@ -114,6 +141,10 @@ check live builder disk usage.
 To roll back, drain Docker jobs and revert the storage commit in Git. New Docker pods mount the retained
 `arc-docker-work` claim with the prior pod subdirectories and heartbeat cleanup. Existing ephemeral claims
 are reclaimed with their pods. Keep the retained local claim and cleanup job until the rollout is accepted.
+
+The [Docker Hub mirror](registry-cache.md#storage) also keeps its cache on this disk, in
+`/var/mnt/builders/dockerhub-mirror`. The cleanup job does not touch it; its entries expire after 72 hours. Check
+its size too when a builders disk alert fires.
 
 ## Runner image: what is in it, how to add a tool
 
@@ -383,9 +414,9 @@ unconfined profiles and a TUN device succeeded under privileged namespace enforc
 subordinate ID ranges fit within the 65,536 IDs mapped into the pod. Baseline rejects the
 unconfined profiles; a future node-local seccomp profile may allow a lower enforcement level.
 
-The rootless daemon uses the [runner cache](runbooks/runner-cache.md#daemon-wiring)
-on TCP 5000 for Hub and TCP 5001 for public MCR pulls. Both fall back to
-their origins. Keep private pulls direct.
+The rootless daemon uses the [Distribution mirror](registry-cache.md#docker-runners)
+on TCP 5000 for public Hub pulls and the [runner cache](runbooks/runner-cache.md#daemon-wiring)
+on TCP 5001 for public MCR pulls. Both fall back to their origins. Keep private pulls direct.
 
 ### Organization Docker jobs
 

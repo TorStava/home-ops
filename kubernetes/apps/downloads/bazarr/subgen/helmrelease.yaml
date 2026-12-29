@@ -34,7 +34,7 @@ spec:
               allowPrivilegeEscalation: false
             image:
               repository: mccloud/subgen
-              tag: 2026.12.10-cpu@sha256:6ebe3eb913f26b68abe5cd0ba15ca9f3a5d38c0a3ef612ec277e032e9a423166
+              tag: 2026.12.19-cpu@sha256:08be02154144aaf5c5797b1689f546cb8889835c2e6964e3c1c1e6cc9eabc34f
             env:
               TZ: "${TIMEZONE}"
 

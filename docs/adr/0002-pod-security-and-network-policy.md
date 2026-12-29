@@ -64,7 +64,8 @@ Today these workloads have a policy, in the files named:
 | Namespace | Workload | Kind | File |
 | --- | --- | --- | --- |
 | `actions-runners` | runner pods (default deny; DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners/platform/app/network.yaml` |
-| `actions-runners-docker` | every pod (default deny; runner DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
+| `actions-runners-docker` | every pod (default deny; runners can reach DNS, the HTTPS allow-list, the runner cache and the Docker Hub mirror) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
+| `kube-system` | Docker Hub mirror (ingress on TCP 5000 from Docker runner pods only; DNS and Hub HTTPS egress) | CiliumNetworkPolicy | `kubernetes/apps/kube-system/dockerhub-mirror/app/ciliumnetworkpolicy.yaml` |
 | `database` | Dragonfly cluster | NetworkPolicy | `kubernetes/apps/database/dragonfly/cluster/networkpolicy.yaml`, `kubernetes/components/dragonfly/networkpolicy-prometheus.yaml` |
 | `database` | CNPG operator, Barman Cloud plugin, PostgreSQL cluster and pgAdmin | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/database/cnpg/` |
 | `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |
@@ -85,7 +86,7 @@ Today these workloads have a policy, in the files named:
 | `tools` | every pod (default deny, both directions; ingress only from the gateway identity on 8080) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/tools/platform/app/networkpolicy.yaml`, `ciliumnetworkpolicy.yaml` (`docs/tools-hosting.md`) |
 | `observability` | Scrutiny hub | CiliumNetworkPolicy | `kubernetes/apps/observability/scrutiny/app/ciliumnetworkpolicy.yaml` |
 | `scrutiny-collector` | Scrutiny collector | NetworkPolicy | `kubernetes/apps/scrutiny-collector/scrutiny-collector/app/networkpolicy.yaml` |
-| `music-assistant` | Music Assistant | CiliumNetworkPolicy | `kubernetes/apps/music-assistant/music-assistant/app/ciliumnetworkpolicy.yaml` (default deny off in both directions) |
+| `music-assistant` | Music Assistant (default deny off in both directions) and `music-assistant-proxy` (internal HTTPRoute backend on TCP 8080, with ingress allowed from the gateway identity) | CiliumNetworkPolicy | `kubernetes/apps/music-assistant/music-assistant/app/ciliumnetworkpolicy.yaml` |
 
 Issues #1259 (`downloads`) and #1260 (`database` and `observability`) track independent rollouts. The rules they share:
 

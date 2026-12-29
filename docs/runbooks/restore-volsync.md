@@ -22,8 +22,12 @@ The shared component [`kubernetes/components/volsync`](../../kubernetes/componen
 | ReplicationDestination | `<app>-dst` | Fills a newly created claim once (`trigger.manual: restore-once`). It does not touch a claim that already exists. |
 
 Both repositories are **restic** (VolSync's `restic` mover), not kopia. The restic repository path is `volsync/<app>`
-on both sides. Loki and Gatus take only the secrets and ReplicationSources ("sources only" in
-[Backups](../backups.md)): their claim has another name, read it from the ReplicationSource's `spec.sourcePVC`.
+on both sides. Loki, Gatus, `mkfd` and `immich-pet-tagger` take only the secrets and ReplicationSources ("sources only" in
+[Backups](../backups.md)): they have no `<app>-dst` and no `dataSourceRef`, so a new claim starts empty. Read the claim
+name from the ReplicationSource's `spec.sourcePVC`: for Loki it differs from `APP`; for Gatus, `mkfd` and
+`immich-pet-tagger` it is the same.
+`task volsync:restore` works for `immich-pet-tagger`. It cannot work for `mkfd`: the Deployment is `freshrss-mkfd`, and
+the Flux objects are `mkfd-backup` and `freshrss`. Use [Restore `mkfd` (FreshRSS feed filters)](#restore-mkfd-freshrss-feed-filters).
 
 Pick the repository:
 
@@ -85,7 +89,9 @@ What it does, in order:
    scheduled backup never snapshots a half-restored volume), pauses the KEDA ScaledObject that targets the app at
    0 replicas (KEDA would scale it back up otherwise), scales the Deployment or StatefulSet to 0 and waits for its
    pods (`app.kubernetes.io/name=<app>`) to go.
-3. **Wipes** the claim with a one-off Job (`wipe-<app>-<time>`).
+3. **Wipes** the claim with a one-off Job (`wipe-<app>-<time>`). It runs as root without `privileged`, so the
+   Pod Security baseline that app namespaces enforce admits its pod; a privileged Job would be created there, but its
+   pod refused (`FailedCreate`), and the task would wait until its timeout.
 4. **Restores** with a temporary ReplicationDestination `<app>-<time>`: `copyMethod: Direct` into the claim, the
    cache settings and mover UID/GID copied from `<app>-<repo>`. It waits up to 2 h for the result, then deletes it.
 5. **Resumes** the HelmRelease, Kustomization, ReplicationSources and KEDA, and scales the app back to its replica
@@ -249,6 +255,119 @@ k delete pod "${app}-restore-check-reader"   # your throwaway pod; use its name
 k delete pvc "${app}-restore-check"
 ```
 
+## Restore `mkfd` (FreshRSS feed filters)
+
+`mkfd` is a second claim of the `freshrss` HelmRelease, mounted only by the `freshrss-mkfd` Deployment. Its sources
+come from the `mkfd-backup` Kustomization. There is no `mkfd-dst`: each path below creates its own
+ReplicationDestination from the template. Run from the repository root in bash.
+
+1. **Set the values** (all must be non-empty):
+
+   ```bash
+   export cluster=<context> ns=self-hosted app=mkfd repo=local previous=0
+   export ts="$(date +%H%M%S)"
+   k() { kubectl --context "$cluster" -n "$ns" "$@"; }
+   export claim="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.sourcePVC}')"   # mkfd
+   export puid="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.restic.moverSecurityContext.runAsUser}')"    # 0
+   export pgid="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.restic.moverSecurityContext.runAsGroup}')"   # 0
+   export cache_sc="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.restic.cacheStorageClassName}')"
+   export cache_capacity="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.restic.cacheCapacity}')"
+   export cache_access_mode="$(k get replicationsource "mkfd-${repo}" -o jsonpath='{.spec.restic.cacheAccessModes[0]}')"
+   echo "claim=$claim uid=$puid gid=$pgid cache=$cache_sc/$cache_capacity/$cache_access_mode"
+   ```
+
+2. **Check the snapshot count.** "N snapshots" must be greater than `previous`:
+
+   ```bash
+   envsubst < .taskfiles/volsync/templates/list.tmpl.yaml | k apply -f -
+   bash .taskfiles/volsync/scripts/job.sh "list-mkfd-${repo}-${ts}" "$ns" "$cluster" list 300
+   ```
+
+### In place
+
+3. **Stop the writers.** Suspend both Flux objects so they do not undo the scale or the pause, then pause both
+   sources and scale the feed-filter Deployment to 0. The main FreshRSS Deployment keeps running:
+
+   ```bash
+   flux --context "$cluster" -n "$ns" suspend kustomization freshrss
+   flux --context "$cluster" -n "$ns" suspend kustomization mkfd-backup
+   flux --context "$cluster" -n "$ns" suspend helmrelease freshrss
+   k patch replicationsource mkfd-local --type merge -p '{"spec":{"paused":true}}'
+   k patch replicationsource mkfd-remote --type merge -p '{"spec":{"paused":true}}'
+   k scale deployment/freshrss-mkfd --replicas 0
+   k wait pod --for delete -l app.kubernetes.io/name=freshrss,app.kubernetes.io/controller=mkfd --timeout=2m
+   ```
+
+4. **Wipe the claim**, so files that are not in the snapshot do not stay behind (restic restores over existing files):
+
+   ```bash
+   envsubst < .taskfiles/volsync/templates/wipe.tmpl.yaml | k apply -f -
+   bash .taskfiles/volsync/scripts/job.sh "wipe-mkfd-${ts}" "$ns" "$cluster" wipe 7200   # logs end with "wiped"
+   ```
+
+5. **Restore** into `mkfd` with a one-off ReplicationDestination `mkfd-<time>`:
+
+   ```bash
+   envsubst < .taskfiles/volsync/templates/replicationdestination.tmpl.yaml | k apply -f -
+   k get replicationdestination "mkfd-${ts}" -w \
+     -o custom-columns=LAST:.status.lastSyncTime,RESULT:.status.latestMoverStatus.result   # Ctrl-C once RESULT is set
+   k get replicationdestination "mkfd-${ts}" -o jsonpath='{.status.latestMoverStatus.logs}{"\n"}'
+   k delete replicationdestination "mkfd-${ts}"
+   ```
+
+   `No eligible snapshots found` in the logs means nothing was restored: do not resume yet, go back to step 2.
+
+6. **Resume**, in this order:
+
+   ```bash
+   flux --context "$cluster" -n "$ns" resume helmrelease freshrss
+   flux --context "$cluster" -n "$ns" resume kustomization freshrss
+   flux --context "$cluster" -n "$ns" resume kustomization mkfd-backup
+   k patch replicationsource mkfd-local --type merge -p '{"spec":{"paused":null}}'
+   k patch replicationsource mkfd-remote --type merge -p '{"spec":{"paused":null}}'
+   k scale deployment/freshrss-mkfd --replicas 1
+   k rollout status deployment/freshrss-mkfd --timeout=5m
+   ```
+
+   Then take fresh backups: `task volsync:snapshot cluster=<context> ns=self-hosted app=mkfd repo=local`, then
+   `repo=remote`.
+
+### Into a new claim
+
+3. **Restore into `mkfd-restore-check`.** The app keeps running and `mkfd` is not touched. Run the block in
+   [Restore into a new claim](#restore-into-a-new-claim) with the values from step 1; it creates the claim
+   `mkfd-restore-check` (the live claim's size, class `$cache_sc`) and the ReplicationDestination
+   `mkfd-restore-check`. Wait for RESULT, then check the logs for `No eligible snapshots found`:
+
+   ```bash
+   k get replicationdestination mkfd-restore-check -o jsonpath='{.status.latestMoverStatus.logs}{"\n"}'
+   ```
+
+4. **Read or copy files** with a throwaway pod (root, as the mover; the namespace allows it):
+
+   ```bash
+   k run mkfd-restore-check-reader --image=public.ecr.aws/docker/library/busybox:latest --restart=Never \
+     --overrides='{"spec":{"containers":[{"name":"r","image":"public.ecr.aws/docker/library/busybox:latest","command":["sleep","3600"],"volumeMounts":[{"name":"d","mountPath":"/data"}]}],"volumes":[{"name":"d","persistentVolumeClaim":{"claimName":"mkfd-restore-check"}}]}}'
+   k wait pod/mkfd-restore-check-reader --for condition=Ready --timeout=2m
+   k exec mkfd-restore-check-reader -- ls -la /data
+   k cp mkfd-restore-check-reader:/data/<file> ./<file>
+   ```
+
+   To switch the app to the restored files, copy them into the live claim with the in-place steps 3 and 6 around
+   the copy, or use the in-place path.
+
+5. **Clean up:**
+
+   ```bash
+   k delete pod mkfd-restore-check-reader
+   k delete replicationdestination mkfd-restore-check
+   k delete pvc mkfd-restore-check
+   ```
+
+For `mkfd`, the checks in [Verify](#verify) use `-l app.kubernetes.io/name=freshrss,app.kubernetes.io/controller=mkfd`
+for the pods, the `freshrss` and `mkfd-backup` Kustomizations and the `freshrss` HelmRelease, and `mkfd-local` and
+`mkfd-remote`.
+
 ## Verify
 
 After either restore path:
@@ -267,8 +386,8 @@ After either restore path:
 
 ## Whole cluster
 
-On a rebuilt cluster, each claim is new, so `<app>-dst` fills it from the latest **local** backup on first create;
-no task is needed. That path needs the local repository, and it fails in two ways:
+On a rebuilt cluster, each claim with an `<app>-dst` is new, so `<app>-dst` fills it from the latest **local**
+backup on first create; no task is needed. That path needs the local repository, and it fails in two ways:
 
 - **Repository unreachable:** the claim stays `Pending`, because its `dataSourceRef` still points at `<app>-dst`.
 - **Repository reachable but empty or re-created:** VolSync reports "No eligible snapshots found" as Successful. The
@@ -278,6 +397,19 @@ In either case, once the rebuild is done, restore each app from the remote repos
 `task volsync:restore cluster=<context> ns=<ns> app=<app> repo=remote previous=0`. Pause the app's
 ReplicationSources first (or finish before 03:00, when the nightly backups run), so an empty volume is not taken as
 the newest backup.
+
+The sources-only claims have no `<app>-dst`, so a rebuild creates them **empty** and their apps start on empty
+data: Gatus (`gatus`), Loki (`storage-loki-0`), `mkfd` and `immich-pet-tagger`. Their sources still run at 03:00
+(local) and 03:30 (remote) and would store the empty volume as the newest snapshot, so a later `previous=0`
+restore would bring back nothing. Restore each one explicitly after the rebuild, and pause its ReplicationSources
+first or finish before 03:00:
+
+- `immich-pet-tagger`: `task volsync:restore cluster=<context> ns=self-hosted app=immich-pet-tagger previous=0`
+  (add `repo=remote` if the local repository is lost).
+- Gatus: `task volsync:restore cluster=<context> ns=observability app=gatus previous=0`; the task reads the claim
+  from `gatus-local`.
+- `mkfd`: [Restore `mkfd` (FreshRSS feed filters)](#restore-mkfd-freshrss-feed-filters), in place.
+- Loki: the live restore in [Logs: backup of Loki's volume](../logs-backup.md).
 
 To restore every app on a running cluster, the Taskfile has a one-line loop above the `restore` task (4 at a time,
 from the local repositories). The loop passes no `previous=`, so it restores the third newest snapshot of every app.
