@@ -105,7 +105,7 @@ setup
 echo '[]' >"$FIX/GET__api_v1_applications_schema"
 run
 check "no Whisparr type in Prowlarr: exit 1" 1 "$rc"
-PATH="$tmp/bin:$PATH" WHISPARR_API_KEY= PROWLARR_API_KEY=p SABNZBD_API_KEY=s sh "$script" >"$tmp/out" 2>&1
+PATH="$tmp/bin:$PATH" WHISPARR_API_KEY='' PROWLARR_API_KEY=p SABNZBD_API_KEY=s sh "$script" >"$tmp/out" 2>&1
 check "empty key: exit 1" 1 "$?"
 
 exit $fail
