@@ -10,5 +10,5 @@ storage:
 http:
   addr: ":5000"
 proxy:
-  remoteurl: https://public.ecr.aws
+  remoteurl: https://${RUNNERS_ECR_PUBLIC_DOMAIN}
   ttl: 72h

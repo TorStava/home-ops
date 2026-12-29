@@ -64,9 +64,9 @@ Today these workloads have a policy, in the files named:
 | Namespace | Workload | Kind | File |
 | --- | --- | --- | --- |
 | `actions-runners` | runner pods (default deny; DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners/platform/app/network.yaml` |
-| `actions-runners-docker` | every pod (default deny; runners can reach DNS, the HTTPS allow-list, the runner cache and the Docker Hub mirror) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
+| `actions-runners-docker` | every pod (default deny; runners can reach DNS, the HTTPS allow-list, the runner cache, the Docker Hub mirror and the Amazon ECR Public mirror) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
 | `kube-system` | Docker Hub mirror (ingress on TCP 5000 from Docker runner pods only; DNS and Hub HTTPS egress) | CiliumNetworkPolicy | `kubernetes/apps/kube-system/dockerhub-mirror/app/ciliumnetworkpolicy.yaml` |
-| `kube-system` | Amazon ECR Public mirror (ingress on TCP 5000 from Docker runner pods only; DNS and ECR Public and CloudFront HTTPS egress) | CiliumNetworkPolicy | `kubernetes/apps/kube-system/ecrpublic-mirror/app/ciliumnetworkpolicy.yaml` |
+| `kube-system` | Amazon ECR Public mirror (ingress on TCP 5000 from Docker runner pods only; DNS and HTTPS egress to the registry and its blob host) | CiliumNetworkPolicy | `kubernetes/apps/kube-system/ecrpublic-mirror/app/ciliumnetworkpolicy.yaml` |
 | `database` | Dragonfly cluster | NetworkPolicy | `kubernetes/apps/database/dragonfly/cluster/networkpolicy.yaml`, `kubernetes/components/dragonfly/networkpolicy-prometheus.yaml` |
 | `database` | CNPG operator, Barman Cloud plugin, PostgreSQL cluster and pgAdmin | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/database/cnpg/` |
 | `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |

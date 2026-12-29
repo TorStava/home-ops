@@ -178,10 +178,10 @@ spec:
                   capabilities = ["pull", "resolve"]
                   override_path = true
                 TOML
-                ecr_dir="$HOME/.config/docker/certs.d/public.ecr.aws"
+                ecr_dir="$HOME/.config/docker/certs.d/${RUNNERS_ECR_PUBLIC_DOMAIN}"
                 mkdir -p "$ecr_dir"
                 cat > "$ecr_dir/hosts.toml" <<TOML
-                server = "https://public.ecr.aws"
+                server = "https://${RUNNERS_ECR_PUBLIC_DOMAIN}"
 
                 [host."http://$ecr_mirror"]
                   capabilities = ["pull", "resolve"]

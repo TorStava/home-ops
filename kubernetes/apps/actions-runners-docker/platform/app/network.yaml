@@ -71,6 +71,8 @@ spec:
         - matchName: ${RUNNERS_DOCKER_LEGACY_CDN_DOMAIN}
         - matchName: ${RUNNERS_MCR_DOMAIN}
         - matchPattern: "*.data.${RUNNERS_MCR_DOMAIN}"
+        - matchName: ${RUNNERS_ECR_PUBLIC_DOMAIN}
+        - matchName: ${RUNNERS_ECR_PUBLIC_BLOB_DOMAIN}
         - matchName: ${RUNNERS_WORDPRESS_DOMAIN}
         - matchPattern: "*.${RUNNERS_WORDPRESS_DOMAIN}"
         - matchName: ${RUNNERS_GOOGLE_FONTS_DOMAIN}

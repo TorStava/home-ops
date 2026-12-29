@@ -27,8 +27,8 @@ spec:
             dns:
               - matchPattern: "*"
     - toFQDNs:
-        - matchName: public.ecr.aws
-        - matchPattern: "*.cloudfront.net"
+        - matchName: ${RUNNERS_ECR_PUBLIC_DOMAIN}
+        - matchName: ${RUNNERS_ECR_PUBLIC_BLOB_DOMAIN}
       toPorts:
         - ports:
             - {port: "443", protocol: TCP}

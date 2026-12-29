@@ -115,11 +115,12 @@ def test_rootless_mirrors(docker_values, tmp_path):
     # Run only the unprivileged setup, with a stand-in for the daemon.
     setup = shlex.split(command.split("exec su rootless", 1)[1])[-1]
     origin = "registry.example.com"
+    ecr_origin = "ecr.example.com"
     entrypoint = tmp_path / "dockerd-entrypoint.sh"
     entrypoint.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
     entrypoint.chmod(0o755)
     args = subprocess.check_output(
-        ["sh", "-ec", setup.replace("${RUNNERS_MCR_DOMAIN}", origin)],
+        ["sh", "-ec", setup.replace("${RUNNERS_MCR_DOMAIN}", origin).replace("${RUNNERS_ECR_PUBLIC_DOMAIN}", ecr_origin)],
         env={"HOME": str(tmp_path), "PATH": f"{tmp_path}:/usr/bin:/bin"}, text=True,
     )
     assert "containerd-snapshotter=true" in args.splitlines()
@@ -128,10 +129,10 @@ def test_rootless_mirrors(docker_values, tmp_path):
     config = tmp_path / ".config/docker"
     ecr_mirror = "ecrpublic-mirror.kube-system.svc.cluster.local:5000"
     assert sorted((config / "certs.d").iterdir()) == sorted(
-        [config / "certs.d" / origin, config / "certs.d" / "public.ecr.aws"]
+        [config / "certs.d" / origin, config / "certs.d" / ecr_origin]
     )
-    assert tomllib.loads((config / "certs.d/public.ecr.aws/hosts.toml").read_text()) == {
-        "server": "https://public.ecr.aws",
+    assert tomllib.loads((config / "certs.d/ecr.example.com/hosts.toml").read_text()) == {
+        "server": f"https://{ecr_origin}",
         "host": {f"http://{ecr_mirror}": {"capabilities": ["pull", "resolve"]}},
     }
     cache = "runner-cache.runner-cache.svc.cluster.local"

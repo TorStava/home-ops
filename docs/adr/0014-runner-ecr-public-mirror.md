@@ -12,7 +12,7 @@ Hub was already handled by [ADR 0013](0013-runner-dockerhub-mirror.md).
 
 Run `ecrpublic-mirror`, an anonymous CNCF Distribution pull-through cache in `kube-system`, and point the
 rootless daemon at it for `public.ecr.aws` through a containerd `hosts.toml` (the daemon's
-`--registry-mirror` is Hub-only). The origin stays as fallback, so an outage of the mirror costs only the
+`--registry-mirror` is Hub-only). The origin stays as fallback (the runner egress policy allows the registry and blob host variables), so an outage of the mirror costs only the
 cache. No workflow changes.
 
 It accepts the same trade-offs as ADR 0013: no per-read upstream check, so a digest cached before a
@@ -26,4 +26,5 @@ revisiting this ADR.
 - Blobs live on the builders disk (`/var/mnt/builders/ecrpublic-mirror`), bounded by the TTL and the
   builders disk alerts.
 - Cold pulls still count against the anonymous limit.
+- The registry and blob host names are `RUNNERS_ECR_PUBLIC_DOMAIN` and `RUNNERS_ECR_PUBLIC_BLOB_DOMAIN` in `cluster-secrets`; no wildcard.
 - The runner pods' `insecure-registries` gains the mirror Service name.
