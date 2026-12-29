@@ -30,7 +30,7 @@ spec:
           app:
             image:
               # The repository comes from cluster-secrets (the package is private).
-              repository: ${FLEET_HOOKS_IMAGE}
+              repository: ${FLEET_HOOKS_IMAGE_REPO}
               # TODO(pre-merge): replace with sha-<short>@sha256:<digest> of the image build (see the PR body).
               # All-zero digest on purpose: the pull fails loudly until then.
               tag: pending@sha256:0000000000000000000000000000000000000000000000000000000000000000
