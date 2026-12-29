@@ -1,0 +1,25 @@
+---
+groups:
+  - name: karakeep
+    rules:
+      - alert: KarakeepArchiveDiscarded
+        expr: |
+          sum by (app) (count_over_time({app="karakeep"} |= "Discarding page archive"[1h])) > 0
+        for: 5m
+        annotations:
+          summary: >-
+            {{ $labels.app }} saved a page without an offline copy: it exceeded
+            CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB
+        labels:
+          severity: warning
+
+      - alert: KarakeepCrawlerOOM
+        expr: |
+          sum by (app) (count_over_time({app="karakeep"} |= "Parse subprocess OOM killed"[1h])) > 0
+        for: 5m
+        annotations:
+          summary: >-
+            {{ $labels.app }} crawler parse subprocess was OOM killed
+            (CRAWLER_PARSER_MEM_LIMIT_MB or the pod memory limit is too low)
+        labels:
+          severity: warning

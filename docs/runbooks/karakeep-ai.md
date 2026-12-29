@@ -16,3 +16,8 @@ The model must already be pulled into Ollama. Karakeep does not pull it, and tag
 ## Regenerating tags
 
 In the Karakeep web UI go to Admin > Background jobs and regenerate the AI tags. Run it after changing the model or the output schema.
+
+## Alerts
+
+- `KarakeepArchiveDiscarded` (warning) fires when Karakeep logs `Discarding page archive`: a page was larger than `CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB` and was saved without an offline copy. Fix: raise `CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB` in the HelmRelease, or accept the loss for that page.
+- `KarakeepCrawlerOOM` (warning) fires on `Parse subprocess OOM killed`. Fix: raise `CRAWLER_PARSER_MEM_LIMIT_MB` and keep the pod memory limit above it with room for the main process.
