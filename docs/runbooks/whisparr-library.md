@@ -15,7 +15,8 @@ Whisparr keeps its library in a separate NAS dataset, not in the shared data sha
 
 Whisparr and Prowlarr keep their settings in their own databases, so a Job sets up what Whisparr needs. It is
 the `whisparr-setup` CronJob in `kubernetes/apps/downloads/whisparr/app/` (script `whisparr-setup.sh` in a
-ConfigMap), plus a one-off Job `whisparr-setup-initial` that runs on deploy. The CronJob then repeats every
+ConfigMap), plus a one-off Job `whisparr-setup-initial` that runs on deploy (it is removed after the 86400 s TTL,
+so Flux recreates it and it reruns about daily). The CronJob then repeats every
 6 hours (`concurrencyPolicy: Forbid`). It talks to the apps over their Service URLs and, in this order:
 
 1. Waits for Whisparr and Prowlarr to answer (about 5 minutes).
@@ -30,7 +31,7 @@ It **never overwrites or deletes**: a setting you changed in the UI (host, categ
 deleted on purpose counts as missing and is added again on the next run; to stop that,
 suspend the CronJob (`spec.suspend`) in Git. qBittorrent and SABnzbd are reached at their Service names
 on port 80. The job's keys and the qBittorrent login come from the `whisparr-setup` Secret (an ExternalSecret reading
-the `whisparr`, `prowlarr`, `sabnzbd` and `qbittorrent` store items, the last two already used by other apps)
+the `whisparr`, `prowlarr`, `sabnzbd` and `qbittorrent` store items, all but `whisparr` already used by other apps)
 and are never logged.
 
 Run it once by hand, and read the result:

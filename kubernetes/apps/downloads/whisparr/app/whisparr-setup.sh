@@ -24,7 +24,7 @@
 log() { printf '%s whisparr-setup: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 die() { log "FAILED: $*"; exit 1; }
 
-# api BASE_URL KEY METHOD PATH [JSON]: sets API_CODE and API_BODY. The key goes through stdin.
+# api BASE_URL KEY METHOD PATH [JSON]: sets API_CODE and API_BODY. The key goes through stdin, a body through a 0600 file.
 api() {
   _b=$1
   _k=$2
@@ -34,9 +34,16 @@ api() {
   API_BODY=
   API_CODE=000
   if [ -n "$_d" ]; then
+    # The body can hold passwords and keys: a 0600 file, never curl's argv.
+    _f=$(umask 077 && mktemp) || return 1
+    printf '%s' "$_d" >"$_f"
     _r=$(printf 'header = "X-Api-Key: %s"\n' "$_k" |
-      curl -sS -m 30 -K - -X "$_m" -H 'Content-Type: application/json' -d "$_d" \
-        -w '\n%{http_code}' "$_b$_p" 2>/dev/null) || return 1
+      curl -sS -m 30 -K - -X "$_m" -H 'Content-Type: application/json' --data-binary "@$_f" \
+        -w '\n%{http_code}' "$_b$_p" 2>/dev/null) || {
+      rm -f "$_f"
+      return 1
+    }
+    rm -f "$_f"
   else
     _r=$(printf 'header = "X-Api-Key: %s"\n' "$_k" |
       curl -sS -m 30 -K - -X "$_m" -w '\n%{http_code}' "$_b$_p" 2>/dev/null) || return 1

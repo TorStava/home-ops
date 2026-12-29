@@ -22,7 +22,8 @@ url=
 while [ $# -gt 0 ]; do
   case $1 in
     -X) method=$2; shift ;;
-    -d) data=$2; shift ;;
+    -d) echo 'secret in argv' >>"$FIX/argv-leak"; data=$2; shift ;;
+    --data-binary) data=$(cat "${2#@}"); shift ;;
     -K) cfg=$(cat); case $cfg in url*) url=${cfg#*\"}; url=${url%\"*} ;; esac ;;
     -m | -H | -w) shift ;;
     http*) url=$1 ;;
@@ -130,5 +131,7 @@ PATH="$tmp/bin:$PATH" WHISPARR_API_KEY='' PROWLARR_API_KEY=p SABNZBD_API_KEY=s Q
 check "empty key: exit 1" 1 "$?"
 PATH="$tmp/bin:$PATH" WHISPARR_API_KEY=w PROWLARR_API_KEY=p SABNZBD_API_KEY=s QBITTORRENT_USERNAME='' QBITTORRENT_PASSWORD='' sh "$script" >"$tmp/out" 2>&1
 check "empty qbit login: exit 1" 1 "$?"
+
+check "no request body in curl argv" 0 "$(cat "$FIX/argv-leak" 2>/dev/null | wc -l | tr -d ' ')"
 
 exit $fail
