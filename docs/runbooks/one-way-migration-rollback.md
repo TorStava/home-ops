@@ -20,7 +20,7 @@ rehearse without touching anything, use the [CNPG scratch restore](restore-cnpg.
 - **Pick a `recoveryTarget`.** Without one, recovery replays all archived WAL up to the end, which includes the
   migration. Set `recoveryTarget.targetTime` (RFC 3339, UTC) to a moment before the migration started, taken from the
   migration job log or the deploy time. `targetTime` needs a base backup older than it: check
-  `firstRecoverabilityPoint`.
+  `firstRecoverabilityPoint` in the `ObjectStore` recovery window (step 0).
 - **Ordering matters.** Flux must not reconcile the app Kustomizations while the database is gone. Suspend first,
   restore, check the cluster is Ready, only then resume.
 - **A manual `Backup` first.** If the current state is worth keeping for forensics, take an on-demand `Backup`
@@ -39,11 +39,12 @@ ks_apps="turvis turvis-keycloak"   # every Kustomization that dependsOn the data
 ## 0. Check the backup
 
 ```sh
-kubectl -n "$ns" get cluster "$cluster" -o jsonpath='{.status.firstRecoverabilityPoint}{"\n"}{.status.lastSuccessfulBackup}{"\n"}'
+kubectl -n "$ns" get objectstores.barmancloud.cnpg.io "$cluster" -o jsonpath='{.status.serverRecoveryWindow}' | jq .
 kubectl -n "$ns" get cluster "$cluster" -o json | jq '.status.conditions[] | select(.type=="ContinuousArchiving")'
 ```
 
-`firstRecoverabilityPoint` must be earlier than your target time, and `ContinuousArchiving` must be `True`. If not,
+The output has one entry per server name. With the barman-cloud plugin the recovery window is on the `ObjectStore`,
+not on the Cluster. `firstRecoverabilityPoint` must be earlier than your target time, and `ContinuousArchiving` must be `True`. If not,
 stop: there is nothing to restore to.
 
 ## 1. Stop the app, then PR 1: re-pin the previous image
@@ -57,7 +58,7 @@ Suspend the app Kustomizations so nothing runs against the database, scale the w
 
 ```sh
 for k in $ks_apps; do flux -n flux-system suspend kustomization "$k"; done
-kubectl -n "$ns" scale deploy -l app.kubernetes.io/name=turvis --replicas=0   # adjust the selector
+kubectl -n "$ns" scale deploy -l 'app.kubernetes.io/name in (turvis,turvis-keycloak)' --replicas=0   # adjust the selector
 ```
 
 A `dependsOn` chain would otherwise restart apps mid-restore. If an
@@ -157,5 +158,7 @@ next time the Cluster is recreated. Confirm Flux shows no drift (`flux-local dif
 
 ## Rollback of the rollback
 
-Before step 3 the old data is still there: revert PR 2 and resume everything. After step 3 the old volume is deleted.
+Before step 3 the old data is still there: revert PR 2 **and PR 1** (the old image pin), so the image matches the
+migrated schema again, then resume in order: the database Kustomization first, then Keycloak, then the app. Reverting
+only PR 2 would start the old image on the migrated schema. After step 3 the old volume is deleted.
 Only the manual `Backup` from "What to know first", or the bucket's WAL on the original timeline, brings it back.
