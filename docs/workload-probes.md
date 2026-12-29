@@ -42,6 +42,11 @@ failed liveness probe is safe for its data, then add it in a PR of its own.
 - **penpot `exporter`:** liveness and startup probes only, no readiness probe. It shares a pod with the
   frontend, so a failed readiness probe would take the Penpot UI off its route; liveness restarts it instead.
 
+- **pihole `exporter`:** liveness probe only, no readiness probe. It shares a pod with DNS, so
+  waiting on its first readiness probe would delay DNS readiness at start. A crash or liveness
+  restart still marks the pod NotReady, because kubelet treats a container that is not running as
+  not ready; fully isolating it needs its own controller.
+
 - **jellyseerr:** probes use `/api/v1/settings/public`, not `/api/v1/status`: the status call checks GitHub for a
   new version, so a WAN or GitHub outage would make the pod unready and then restart it.
 
