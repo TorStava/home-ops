@@ -12,18 +12,6 @@ This mirror has no per-read check: a cached digest stays available for up to 72 
 
 The cause of the rate-limit errors on the earlier Zot path was not established (see the ADR). Treat the budget check below as the test of this change.
 
-### Amazon ECR Public mirror
-
-Jobs on Docker runners pull `services:` and `container:` images from `public.ecr.aws` (for example `public.ecr.aws/docker/library/postgres:17-alpine`). ECR Public limits anonymous data transfer per address, and every runner shares the node's address, so parallel CI runs failed at "Initialize containers" with `Data limit exceeded` (#1886). The `ecrpublic-mirror` Service in `kube-system` (TCP 5000) is a second anonymous Distribution cache, built like the Hub mirror: same Cilium ingress (Docker runner pods only), 72-hour TTL, builders-disk storage in `/var/mnt/builders/ecrpublic-mirror`, egress limited to cluster DNS, the registry (`${RUNNERS_ECR_PUBLIC_DOMAIN}`) and its blob host (`${RUNNERS_ECR_PUBLIC_BLOB_DOMAIN}`, one exact name, not a CloudFront wildcard). Find the blob host before the first rollout: request a layer blob from the registry's `/v2/<repo>/blobs/<digest>` with `curl -IL` from a build host and take the host of the final redirect. Keep both names in the store, never in git. The Docker runner egress policy allows the same two names, so the origin works as fallback when the mirror is down.
-
-Docker's `--registry-mirror` only covers Hub, so the daemon uses the containerd image store's `~/.config/docker/certs.d/${RUNNERS_ECR_PUBLIC_DOMAIN}/hosts.toml` (written by the same startup command as the MCR one) to try the mirror first and fall back to the HTTPS origin. Workflows keep their image names. The same trust trade-off as [ADR 0013](adr/0013-runner-dockerhub-mirror.md) applies ([ADR 0014](adr/0014-runner-ecr-public-mirror.md)). Cold pulls still count against the anonymous limit; warm digests do not. Purge and storage follow the Hub steps with `ecrpublic-mirror` in place of `dockerhub-mirror` (create `/var/mnt/builders/ecrpublic-mirror` on the verified mount before the first rollout). Do not use the Hub verification as is: `docker info` lists only `--registry-mirror` entries, never this mirror, and a pull that falls back to the origin looks like a success. Verify with a fresh Docker runner:
-
-1. Read `~/.config/docker/certs.d/<registry>/hosts.toml` in the `dind` container: it must name the mirror Service.
-2. Pull `<registry>/docker/library/postgres:17-alpine` and confirm the mirror logs (`kubectl -n kube-system logs deploy/ecrpublic-mirror`) show manifest and blob requests.
-3. `du -sh /var/mnt/builders/ecrpublic-mirror` (root pod on the builders disk) grows after the cold pull; a second pull on a fresh daemon adds nothing.
-4. `kubectl -n kube-system rollout restart deploy/ecrpublic-mirror` reaches Ready (not `Init:CrashLoopBackOff`).
-5. A pod in another namespace cannot reach the Service on TCP 5000.
-
 ### Storage
 
 The cache is on the builders disk at `/var/mnt/builders/dockerhub-mirror`, not on the system disk that etcd shares (#1703). The pod has `nodeSelector` `builders-disk: "true"`, and its `hostPath` volume is `/var/mnt/builders/dockerhub-mirror` with type `Directory`. That subfolder exists only on the mounted builders disk (the bare mount point can exist empty on the system disk), so a missing disk fails the pod instead of filling the system disk. Create the folder once on the verified mount before the first rollout (from a root pod that mounts `/var/mnt/builders`: `mkdir -p /disk/dockerhub-mirror`). The init container `prepare-disk` only gives it to the registry user (1000). It needs `FOWNER` as well as `CHOWN`: from the second start on the folder belongs to 1000, and its `chmod` would otherwise fail and leave the pod in `Init:CrashLoopBackOff`. The cache survives pod restarts.
@@ -69,6 +57,18 @@ budget
 Expect the cold pull to use a pull or two (manifest `GET` requests) and the warm pull none. Then confirm the rerun CI leg has no `toomanyrequests` or `429` lines (`gh run view <run-id> --log | grep -Ei 'toomanyrequests|429'`). If the budget still runs out, capture the mirror logs and the remaining count before changing anything else.
 
 For rollback, restore the previous runner daemon configuration in Git so new runner pods use the Zot mirror for Hub. Let active jobs finish and Flux reconcile the revert before removing the Distribution Deployment and its policies. Then delete `/var/mnt/builders/dockerhub-mirror` from a root pod.
+
+### Amazon ECR Public mirror
+
+Jobs on Docker runners pull `services:` and `container:` images from `public.ecr.aws` (for example `public.ecr.aws/docker/library/postgres:17-alpine`). ECR Public limits anonymous data transfer per address, and every runner shares the node's address, so parallel CI runs failed at "Initialize containers" with `Data limit exceeded` (#1886). The `ecrpublic-mirror` Service in `kube-system` (TCP 5000) is a second anonymous Distribution cache, built like the Hub mirror: same Cilium ingress (Docker runner pods only), 72-hour TTL, builders-disk storage in `/var/mnt/builders/ecrpublic-mirror`, egress limited to cluster DNS, the registry (`${RUNNERS_ECR_PUBLIC_DOMAIN}`) and its blob host (`${RUNNERS_ECR_PUBLIC_BLOB_DOMAIN}`, one exact name, not a CloudFront wildcard). Find the blob host before the first rollout: request a layer blob from the registry's `/v2/<repo>/blobs/<digest>` with `curl -IL` from a build host and take the host of the final redirect. Keep both names in the store, never in git. The Docker runner egress policy allows the same two names, so the origin works as fallback when the mirror is down.
+
+Docker's `--registry-mirror` only covers Hub, so the daemon uses the containerd image store's `~/.config/docker/certs.d/${RUNNERS_ECR_PUBLIC_DOMAIN}/hosts.toml` (written by the same startup command as the MCR one) to try the mirror first and fall back to the HTTPS origin. Workflows keep their image names. The same trust trade-off as [ADR 0013](adr/0013-runner-dockerhub-mirror.md) applies ([ADR 0014](adr/0014-runner-ecr-public-mirror.md)). Cold pulls still count against the anonymous limit; warm digests do not. Purge and storage follow the Hub steps with `ecrpublic-mirror` in place of `dockerhub-mirror` (create `/var/mnt/builders/ecrpublic-mirror` on the verified mount before the first rollout). Do not use the Hub verification as is: `docker info` lists only `--registry-mirror` entries, never this mirror, and a pull that falls back to the origin looks like a success. Verify with a fresh Docker runner:
+
+1. Read `~/.config/docker/certs.d/<registry>/hosts.toml` in the `dind` container: it must name the mirror Service.
+2. Pull `<registry>/docker/library/postgres:17-alpine` and confirm the mirror logs (`kubectl -n kube-system logs deploy/ecrpublic-mirror`) show manifest and blob requests.
+3. `du -sh /var/mnt/builders/ecrpublic-mirror` (root pod on the builders disk) grows after the cold pull; a second pull on a fresh daemon adds nothing.
+4. `kubectl -n kube-system rollout restart deploy/ecrpublic-mirror` reaches Ready (not `Init:CrashLoopBackOff`).
+5. A pod in another namespace cannot reach the Service on TCP 5000.
 
 ## Node cache rollout and rollback
 
