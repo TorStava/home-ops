@@ -68,11 +68,15 @@ Follow the [CNPG scratch restore](restore-cnpg.md) with `src_ns="$ns"` and `src=
 That runbook copies the R2 keys and the `ObjectStore` into a throwaway namespace and leaves `spec.plugins` off, so the
 scratch cluster only reads the bucket.
 
+Use the same `targetTime` that steps 4 and 5 will use. A restore to a base backup (`backupID` with `targetImmediate`)
+replays no WAL past the end of that backup, so it does not prove that archived WAL reaches a later `targetTime`.
+
 The target is proven when:
 
 - `restore-check` reaches `Ready` (PostgreSQL aborts recovery instead if archived WAL ends before the target), and the
-  recovery job log shows recovery stopping at the target, not "recovery ended before configured recovery target was
-  reached":
+  recovery job log has a `recovery stopping before commit of transaction …, time …` line (or `… abort of …`), with a
+  time just after `$target`. "recovery ended before configured recovery target was reached" means WAL ran out; no
+  stop line at all means the target was not used. Either one fails the check:
 
   ```sh
   kubectl -n "$scratch" logs job/restore-check-1-full-recovery -c full-recovery | grep -iE 'recovery (stopping|ended|target)'
@@ -114,8 +118,10 @@ kubectl -n "$ns" get deploy $deploys
 kubectl -n "$ns" get pods -l 'app.kubernetes.io/instance in (turvis,turvis-keycloak)'   # must list nothing
 ```
 
-Neither HelmRelease sets `driftDetection`, so resuming a Kustomization does not undo `kubectl scale`; step 7 scales
-back by hand. An app scaled by KEDA would undo a plain scale: annotate its ScaledObject with
+Neither HelmRelease sets `driftDetection`, so a resume that runs no Helm upgrade does not undo `kubectl scale`. A Helm
+upgrade does: the `turvis` HelmRelease sets no `replicas`, so the PR 1 upgrade in step 7 would set both Deployments back
+to 1 and start them. PR 1 therefore pins `replicas: 0` on both controllers; step 7 checks the images, then scales by
+hand. An app scaled by KEDA would undo a plain scale: annotate its ScaledObject with
 `autoscaling.keda.sh/paused-replicas: "0"` instead (the plain pause annotation keeps the current replica count), check
 that the Deployment shows `0/0`, and remove the annotation in step 7. Turvis has no ScaledObject.
 
@@ -132,6 +138,9 @@ kubectl -n "$ns" exec "$primary" -c postgres -- psql -U postgres -Atc \
 In one PR, before anything is deleted, in `kubernetes/apps/self-hosted/turvis/app/helmrelease.yaml`:
 
 - Re-pin the previous app image (web and scheduler) to its last good tag and digest.
+- Set `replicas: 0` on both controllers (`controllers.web` and `controllers.scheduler`). Without it the chart's default
+  of 1 applies, and the upgrade in step 7 starts `turvis-web` (which migrates) and the scheduler before you can check
+  the images. Step 8 removes it.
 - Set `upgrade.remediation.retries: 0`. With the usual `3`, a failed downgrade would make Flux
   [roll back](https://fluxcd.io/flux/components/helm/helmreleases/#upgrade-remediation) to the one-way release, whose
   web pod then runs its migration against the restored database. Step 8 puts `3` back once the downgrade has run.
@@ -192,7 +201,7 @@ flux -n flux-system reconcile kustomization cluster-apps --with-source
 kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io cluster-apps -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
 git rev-parse origin/main    # after git fetch: the same commit
 kubectl -n "$ns" get kustomizations.kustomize.toolkit.fluxcd.io "$ks_db" -o json \
-  | jq -r '.spec.components[], (.spec.patches[].patch | select(test("recovery:")))'
+  | jq -r '.spec.components[], (.spec.patches[].patch | select(test("initdb:|recovery:")))'
 ```
 
 The output must name `components/cnpg/restore` and show the recovery patch with `targetTime` equal to `$target`, and
@@ -293,7 +302,9 @@ kubectl -n "$ns" rollout status deploy turvis-keycloak --timeout=15m
 
 Then Turvis. The `turvis` Kustomization has neither `wait` nor `healthChecks`, and its Deployments still hold the
 one-way image until Helm upgrades them: scaling before the upgrade would start that image and rerun its migration on
-the restored database. Resume, run the upgrade to the PR 1 pin, and check both images before scaling:
+the restored database. Resuming the HelmRelease runs the upgrade to the PR 1 values, which pin the old image and
+`replicas: 0`, so the upgrade starts no pod. Resume, check that both Deployments are at 0 with the PR 1 images, then
+scale:
 
 ```sh
 flux -n "$ns" resume kustomization turvis
@@ -306,9 +317,9 @@ for d in turvis-web turvis-scheduler; do
 done
 ```
 
-Every image must be the tag and digest PR 1 pinned. A one-way digest left on either Deployment, or a
-release that is not `deployed`: stop, scale that Deployment to 0 again, and find out why before anything starts. If
-both are right, start web (it migrates, which on the old image is a no-op) and then the scheduler:
+Both must show `replicas=0`, and every image must be the tag and digest PR 1 pinned. A Deployment above 0, a one-way
+digest left on either Deployment, or a release that is not `deployed`: stop, scale that Deployment to 0, and find out
+why before anything starts. If both are right, start web (it migrates, which on the old image is a no-op) and then the scheduler:
 
 ```sh
 kubectl -n "$ns" scale deploy turvis-web --replicas=1
@@ -318,11 +329,14 @@ kubectl -n "$ns" rollout status deploy turvis-scheduler --timeout=10m
 ```
 
 Check the app health endpoint and a login. Reset anything else you paused by hand (a KEDA annotation); Flux does not.
+Until PR 4 removes `replicas: 0`, any Helm upgrade of `turvis` can scale both Deployments back to 0; scale them again
+as above.
 
 ## 8. Afterwards
 
-- PR 4: put `upgrade.remediation.retries: 3` back in the `turvis` HelmRelease once the downgraded release has run
-  without trouble.
+- PR 4: put `upgrade.remediation.retries: 3` back in the `turvis` HelmRelease and remove `replicas: 0` from both
+  controllers (the chart default of 1 then matches the live count), once the downgraded release has run without
+  trouble.
 - Re-run the new release's migration only once a forward fix exists; keep the one-way image pin out of Renovate's
   reach until then.
 - Tell users who signed up or changed data after the target time. That data is gone.
@@ -340,8 +354,8 @@ scale `turvis-web` and `turvis-scheduler` back to 1.
 **After step 5** the old volume is gone. The way back is a second restore, to the end of the original timeline:
 
 1. Stop the apps again (step 2).
-2. A PR that reverts PR 1 (the one-way image goes back, with `retries: 0` kept until it runs) and, in
-   `postgres-turvis`, puts `cnpg/restore` back with a recovery patch that **drops the earlier `targetTime`** and
+2. A PR that reverts PR 1 (the one-way image goes back, with `retries: 0` and `replicas: 0` kept until it runs)
+   and, in `postgres-turvis`, puts `cnpg/restore` back with a recovery patch that **drops the earlier `targetTime`** and
    instead sets the base backup and timeline recorded in step 5:
 
    ```yaml
