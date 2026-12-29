@@ -24,7 +24,11 @@ jobs:
         id: changed-files
         uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
         with:
-          files: kubernetes/**
+          # The workflow and the retry wrapper count too, so a change to either runs the jobs.
+          files: |
+            kubernetes/**
+            .github/workflows/flux-local.yaml
+            scripts/flux-local-retry.sh
 
   test:
     name: Flux Local Test
@@ -201,10 +205,13 @@ jobs:
               yaml.safe_dump(data, f, sort_keys=False)
           PY
 
+      # The retry covers a 5xx from the Helm chart index fetch (#1909); a real failure is not retried.
       - name: Run flux-local test
-        uses: docker://ghcr.io/allenporter/flux-local:v8.4.0
-        with:
-          args: test --enable-helm --all-namespaces --path /github/workspace/kubernetes/flux/cluster -v
+        env:
+          FLUX_LOCAL_IMAGE: ghcr.io/allenporter/flux-local:v8.4.0
+        run: |
+          scripts/flux-local-retry.sh test --enable-helm --all-namespaces \
+            --path /github/workspace/kubernetes/flux/cluster -v
 
   diff:
     name: Flux Local Diff
@@ -401,17 +408,18 @@ jobs:
           done
 
       - name: Run flux-local diff
-        uses: docker://ghcr.io/allenporter/flux-local:v8.4.0
-        with:
-          args: >-
-            diff ${{ matrix.resources }}
-            --unified 6
-            --path /github/workspace/pull/kubernetes/flux/cluster
-            --path-orig /github/workspace/default/kubernetes/flux/cluster
-            --strip-attrs "helm.sh/chart,checksum/config,app.kubernetes.io/version,chart"
-            --limit-bytes 10000
-            --all-namespaces
-            --sources "flux-system"
+        env:
+          FLUX_LOCAL_IMAGE: ghcr.io/allenporter/flux-local:v8.4.0
+        run: |
+          pull/scripts/flux-local-retry.sh \
+            diff ${{ matrix.resources }} \
+            --unified 6 \
+            --path /github/workspace/pull/kubernetes/flux/cluster \
+            --path-orig /github/workspace/default/kubernetes/flux/cluster \
+            --strip-attrs "helm.sh/chart,checksum/config,app.kubernetes.io/version,chart" \
+            --limit-bytes 10000 \
+            --all-namespaces \
+            --sources "flux-system" \
             --output-file diff.patch
 
       - name: Generate Diff
