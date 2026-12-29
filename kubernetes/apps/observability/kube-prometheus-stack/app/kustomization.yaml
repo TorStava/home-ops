@@ -12,3 +12,4 @@ resources:
   - ./cnpg-prometheusrule.yaml
   - ./volsync-prometheusrule.yaml
   - ./builders-disk-prometheusrule.yaml
+  - ./scratch-pool-prometheusrule.yaml
