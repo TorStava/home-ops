@@ -11,12 +11,13 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | `k3s-runner-<id>` (slots 3, 9–24) | 1 each |
 | `k3s-runner-4`, `k3s-runner-5` | 4 each |
 | `k3s-runner-8` | 3 |
-| `k3s-runner-<id>-docker` (slots 3, 9, 12, 13, 14, 18) | 1 each |
+| `k3s-runner-<id>-docker` (slots 3, 12, 13, 14, 18) | 1 each |
+| `k3s-runner-9-docker` | 4 |
 | `k3s-runner-4-docker`, `k3s-runner-5-docker` | 4 each |
 | `k3s-runner-8-docker` | 3 |
 | Organization slug in lowercase (Docker only) | 1 |
 
-Caps are 1 except slots 4, 5 and 8, raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
+Caps are 1 except slots 4, 5 and 8 and the Docker set of slot 9, raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
 CPU at 13–17% (128 CPUs) and the builders XFS disk at 440Gi free. etcd shares the system disk with other node
 data, so job checkouts and Docker data use [separate storage](#runner-storage). Keep other sets at one job
 until a loaded test shows that etcd latency holds. Roll back by reverting the cap commit if p99 exceeds 100 ms
