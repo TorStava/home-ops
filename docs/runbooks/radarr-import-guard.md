@@ -1,12 +1,13 @@
 # Radarr import guard
 
 Fake releases (20 to 30 minutes of stills labelled as a full film) must not stay in the library. The import guard
-catches them after the grab, and a read-only sweep (below) re-checks the library daily. Prevention (minimum custom-format score, size limits) is Recyclarr's job and is
+catches them after the grab, and a read-only sweep (below) re-checks movies imported in the last 2 days every day and the whole library on Sundays. Prevention (minimum custom-format score, size limits) is Recyclarr's job and is
 not covered here.
 
 | Layer | What | Where |
 | --- | --- | --- |
 | On import | A Radarr Custom Script connection runs `radarr-guard.sh` after every import and upgrade. | [radarr-guard.sh](../../kubernetes/apps/downloads/radarr/app/radarr-guard.sh), mounted from the `radarr-guard` ConfigMap at `/scripts` |
+| Sweep | Two read-only CronJobs run the runtime checker: `radarr-sweep` (daily, last 2 days of imports) and `radarr-sweep-full` (Sundays, every movie). They report and never change anything. | [cronjob-sweep.yaml](../../kubernetes/apps/downloads/radarr/app/cronjob-sweep.yaml), see [Runtime sweep](#runtime-sweep-cronjobs) |
 
 A CronJob `radarr-guard-connection` (hourly) creates the "Radarr Guard" connection in Radarr and repairs its
 triggers and script path, because Radarr keeps connections in its database, not in Git.
@@ -95,7 +96,9 @@ so no `RADARR_PATH_MAP` is set; the first run proves it (see below).
   cross-check: if it is unreachable the checker skips that layer and never fails.
 - Alerts: suspects, unreadable files and the checker's own failures arrive as one ntfy message each on topic `downloads`.
   Exit 0 means the run finished (suspects or not). Exit 2 (Radarr or ffprobe failure, a wrong mount or path map, a
-  failed alert) fails the Job; the checker already sent its own failure alert. A failed Job also raises
+  failed alert) fails the Job. Usually a ntfy message arrives first: a "runtime check failed" alert for a Radarr or
+  ffprobe failure, but for a wrong mount or path map the message is the "N unreadable" alert. When the alert itself
+  fails (ntfy down, a missing or wrong token) no message arrives and only `KubeJobFailed` signals it; read the Job logs. A failed Job also raises
   `KubeJobFailed` (Pushover, repeats every 12 h) until the Job is gone: it is kept 1 day (`ttlSecondsAfterFinished`),
   or clear it at once with `kubectl -n downloads delete job <name>` after reading its logs.
 - A job that never runs is not alerted on: the repo has no CronJob-staleness alert. Check with
