@@ -86,15 +86,19 @@ The `prepare-disk` init container assigns ownership inside the pod's user namesp
 emptyDir for `copy-externals`. The runner has supplemental GID 1000 for the socket. Both directories share
 the 19Gi capacity, so a job that fills the volume must reduce its checkout or image/build cache usage.
 
-Budget up to 631Gi of scratch space at the current caps (30 ordinary pods × 9Gi = 270Gi, plus 19 Docker pods ×
-19Gi = 361Gi). The Docker namespace quota allows 21 ephemeral claims (399Gi) for pods and lingering claims,
-plus the retained 20Gi local claim (22 PVCs and 419Gi total requested storage). With 21 Docker claims and
-30 ordinary claims, the pool needs up to 669Gi for runner scratch alone. The previously recorded pool free
-space was roughly 740Gi. Ordinary runner datasets are thin-provisioned. `openebs-zfs-xfs-16k` sets
-`thinprovision: "no"`: each Docker ZVOL reserves its full 19Gi when created (up to 399Gi for 21 claims), so a
+Budget up to 688Gi of scratch space at the current caps (30 ordinary pods × 9Gi = 270Gi, plus 22 Docker pods ×
+19Gi = 418Gi). The Docker namespace quota allows 25 ephemeral claims (475Gi) for pods and lingering claims,
+plus the retained 20Gi local claim (26 PVCs and 495Gi total requested storage). With 25 Docker claims and
+30 ordinary claims, the pool needs up to 745Gi for runner scratch alone. The previously recorded pool free
+space was roughly 740Gi, so a full set of lingering claims alongside every ordinary pod does not fit: confirm
+**current usable space** before the rollout and expect Docker claims to stay Pending when the pool is full.
+Ordinary runner datasets are thin-provisioned. `openebs-zfs-xfs-16k` sets
+`thinprovision: "no"`: each Docker ZVOL reserves its full 19Gi when created (up to 475Gi for 25 claims), so a
 full pool refuses new Docker claims (the pod stays Pending) instead of failing database writes. Confirm
 **current usable space** and app volume growth before rollout or any cap raise. Include outstanding claims
 until their volumes are reclaimed.
+
+The alert thresholds are percentages of pool size, so the larger Docker reservation (up to 475Gi) needs no threshold change; it only moves the pool nearer to them.
 
 The alerts `DataPoolSpaceHigh` (under 30% free), `DataPoolSpaceCritical` (under 10% free), each after
 15 minutes, and `DataPoolMetricsMissing` cover `zfspv-pool`. They use the same OpenEBS `ZFSNode` metrics as the
@@ -324,9 +328,9 @@ adopted them with unchanged UIDs before retiring the old owner.
 ### Docker scale set
 
 > The quota and the job counts in this section were sized for the earlier caps of 4 and 6 runners per set.
-> At the current caps (19 Docker pods at most) they are an upper bound, not the current load.
+> At the current caps (22 Docker pods at most) they are an upper bound, not the current load.
 
-All eleven Docker sets (slots 2, 3, 4, 5, 8, 9, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slots 4 and 5 run up to 4 Docker pods and slot 8 up to 3, the rest 1, so at most 19 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare. The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
+All eleven Docker sets (slots 2, 3, 4, 5, 8, 9, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slots 4, 5 and 9 run up to 4 Docker pods and slot 8 up to 3, the rest 1, so at most 22 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare. The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
 and two organization pods fit the [44-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
 with 10% headroom rounded up. Each pair below gives requests / limits for the runner and daemon combined.
 
