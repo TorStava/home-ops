@@ -60,6 +60,8 @@ spec:
     # The config audit policy bundle is unpacked into the operator's /tmp.
     podSecurityContext:
       fsGroup: 10000
+      seccompProfile:
+        type: RuntimeDefault
     volumes:
       - name: cache-policies
         ephemeral:
@@ -76,9 +78,6 @@ spec:
         memory: 128Mi
       limits:
         memory: 512Mi
-    podSecurityContext:
-      seccompProfile:
-        type: RuntimeDefault
     operator:
       scanJobsConcurrentLimit: 1
       scanJobTimeout: 10m
