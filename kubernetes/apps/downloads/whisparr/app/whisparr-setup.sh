@@ -2,7 +2,9 @@
 # Whisparr setup guard: creates what Whisparr and Prowlarr keep in their databases and Git cannot hold.
 # Idempotent. It only ADDS what is missing and never changes or deletes anything a user set:
 #   1. root folder /mnt/whisparr
-#   2. download clients qBittorrent and SABnzbd (category "whisparr"), matched by implementation or name
+#   2. category "whisparr" in SABnzbd (Whisparr tests a client before saving it, and SABnzbd rejects an
+#      unknown category), then the download clients qBittorrent (with its login) and SABnzbd,
+#      matched by implementation or name
 #   3. Whisparr registered in Prowlarr Apps (full sync); an application sync runs only when it was added
 # Every failure exits non-zero with one line saying why (the Job then fails and KubeJobFailed fires).
 # The keys come from the environment (secretRef) and reach curl through stdin, never argv, never a log.
@@ -43,6 +45,17 @@ api() {
   API_BODY=$(printf '%s\n' "$_r" | sed '$d')
   case $API_CODE in 2??) return 0 ;; *) return 1 ;; esac
 }
+# sabapi QUERY: SABnzbd answers on /api?...; the key is part of the URL, so it goes through stdin
+# (curl config), never argv. Sets API_CODE and API_BODY.
+sabapi() {
+  API_BODY=
+  API_CODE=000
+  _r=$(printf 'url = "http://%s:%s/api?%s&output=json&apikey=%s"\n' "$SABNZBD_HOST" "$SABNZBD_PORT" "$1" "$SABNZBD_API_KEY" |
+    curl -sS -m 30 -K - -w '\n%{http_code}' 2>/dev/null) || return 1
+  API_CODE=$(printf '%s\n' "$_r" | tail -n 1)
+  API_BODY=$(printf '%s\n' "$_r" | sed '$d')
+  case $API_CODE in 2??) return 0 ;; *) return 1 ;; esac
+}
 wapi() { api "$WHISPARR_URL" "$WHISPARR_API_KEY" "$@"; }
 papi() { api "$PROWLARR_URL" "$PROWLARR_API_KEY" "$@"; }
 
@@ -52,6 +65,8 @@ check_env() {
   [ -n "${WHISPARR_API_KEY:-}" ] || die "WHISPARR_API_KEY is empty"
   [ -n "${PROWLARR_API_KEY:-}" ] || die "PROWLARR_API_KEY is empty"
   [ -n "${SABNZBD_API_KEY:-}" ] || die "SABNZBD_API_KEY is empty"
+  [ -n "${QBITTORRENT_USERNAME:-}" ] || die "QBITTORRENT_USERNAME is empty"
+  [ -n "${QBITTORRENT_PASSWORD:-}" ] || die "QBITTORRENT_PASSWORD is empty"
   case $WAIT_TRIES in '' | *[!0-9]*) die "WAIT_TRIES is not a number" ;; esac
 }
 
@@ -77,7 +92,18 @@ ensure_root_folder() {
   log "root folder $WHISPARR_ROOT_FOLDER added"
 }
 
-# ensure_client IMPLEMENTATION NAME HOST PORT [APIKEY]: adds the client when none with that
+# Creates the SABnzbd category when it is not listed (idempotent).
+ensure_sab_category() {
+  sabapi "mode=get_cats" || die "cannot list SABnzbd categories (HTTP $API_CODE)"
+  _n=$(printf '%s' "$API_BODY" | jq --arg c "$WHISPARR_CATEGORY" '[(.categories // [])[] | select(. == $c)] | length') ||
+    die "cannot read the SABnzbd category list"
+  if [ "$_n" -gt 0 ]; then log "SABnzbd category $WHISPARR_CATEGORY present"; return 0; fi
+  sabapi "mode=set_config&section=categories&name=$WHISPARR_CATEGORY" ||
+    die "cannot add SABnzbd category $WHISPARR_CATEGORY (HTTP $API_CODE)"
+  log "SABnzbd category $WHISPARR_CATEGORY added"
+}
+
+# ensure_client IMPLEMENTATION NAME HOST PORT [APIKEY] [USER PASSWORD]: adds the client when none with that
 # implementation or name exists. Its category field gets WHISPARR_CATEGORY.
 ensure_client() {
   _impl=$1
@@ -85,19 +111,23 @@ ensure_client() {
   _host=$3
   _port=$4
   _key=${5:-}
+  _user=${6:-}
+  _pass=${7:-}
   _have=$(printf '%s' "$CLIENTS" | jq --arg i "$_impl" --arg n "$_name" \
     '[.[] | select(.implementation == $i or .name == $n)] | length') || die "cannot read the download client list"
   if [ "$_have" -gt 0 ]; then log "download client $_name present"; return 0; fi
   _base=$(printf '%s' "$SCHEMA" | jq -c --arg i "$_impl" '[.[] | select(.implementation == $i)] | first // empty')
   [ -n "$_base" ] || die "Whisparr has no $_impl download client type"
   _want=$(printf '%s' "$_base" | jq -c --arg n "$_name" --arg h "$_host" --argjson p "$_port" \
-    --arg k "$_key" --arg c "$WHISPARR_CATEGORY" '
+    --arg k "$_key" --arg u "$_user" --arg pw "$_pass" --arg c "$WHISPARR_CATEGORY" '
     . + {name: $n, enable: true}
     | (if has("removeCompletedDownloads") then .removeCompletedDownloads = true else . end)
     | .fields |= map(
         if .name == "host" then .value = $h
         elif .name == "port" then .value = $p
         elif .name == "apiKey" and $k != "" then .value = $k
+        elif .name == "username" and $u != "" then .value = $u
+        elif .name == "password" and $pw != "" then .value = $pw
         elif (.name | test("[cC]ategory$")) and (.name | test("[iI]mported") | not) then .value = $c
         else . end)') || die "cannot build the $_name download client"
   wapi POST /api/v3/downloadclient "$_want" || die "cannot add download client $_name (HTTP $API_CODE)"
@@ -109,7 +139,8 @@ ensure_download_clients() {
   CLIENTS=$API_BODY
   wapi GET /api/v3/downloadclient/schema || die "cannot read the download client schema (HTTP $API_CODE)"
   SCHEMA=$API_BODY
-  ensure_client QBittorrent qBittorrent "$QBITTORRENT_HOST" "$QBITTORRENT_PORT"
+  ensure_sab_category
+  ensure_client QBittorrent qBittorrent "$QBITTORRENT_HOST" "$QBITTORRENT_PORT" "" "$QBITTORRENT_USERNAME" "$QBITTORRENT_PASSWORD"
   ensure_client Sabnzbd SABnzbd "$SABNZBD_HOST" "$SABNZBD_PORT" "$SABNZBD_API_KEY"
 }
 

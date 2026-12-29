@@ -20,17 +20,18 @@ ConfigMap), plus a one-off Job `whisparr-setup-initial` that runs on deploy. The
 
 1. Waits for Whisparr and Prowlarr to answer (about 5 minutes).
 2. Root folder `/mnt/whisparr` (added when no root folder has that path).
-3. Download clients qBittorrent and SABnzbd, each with category `whisparr` and "remove completed downloads"
-   on, so a copied download does not stay in the shared downloads folder. A client counts as present when one
+3. Category `whisparr` in SABnzbd (created through its API when missing; Whisparr tests a client before
+   saving it and SABnzbd rejects an unknown category). Then download clients qBittorrent (with its login) and
+   SABnzbd, each with category `whisparr` and "remove completed downloads" on, so a copied download does not stay in the shared downloads folder. A client counts as present when one
    has the same type or the same name, so a renamed client is not duplicated.
 4. Whisparr in Prowlarr Apps (sync level Full Sync). Only when it was added, one application indexer sync runs.
 
-It **never overwrites or deletes**: a setting you changed in the UI (host, category, a removed client) is left
-alone. Something you deleted on purpose counts as missing and is added again on the next run; to stop that,
+It **never overwrites or deletes**: a setting you changed in the UI (host, category) is left alone. A client you
+deleted on purpose counts as missing and is added again on the next run; to stop that,
 suspend the CronJob (`spec.suspend`) in Git. qBittorrent and SABnzbd are reached at their Service names
-on port 80. qBittorrent is added without credentials (the repo holds none); if it needs a login, set it once
-in Whisparr, and the job leaves it. The job's API keys come from the `whisparr-setup` Secret (an
-ExternalSecret reading the existing `whisparr`, `prowlarr` and `sabnzbd` store items) and are never logged.
+on port 80. The job's keys and the qBittorrent login come from the `whisparr-setup` Secret (an ExternalSecret reading
+the `whisparr`, `prowlarr`, `sabnzbd` and `qbittorrent` store items, the last two already used by other apps)
+and are never logged.
 
 Run it once by hand, and read the result:
 
@@ -43,9 +44,14 @@ kubectl -n downloads delete job whisparr-setup-manual
 A failed run exits non-zero with one line `FAILED: <reason>` (so `KubeJobFailed` fires). Typical reasons:
 Whisparr or Prowlarr did not answer, or an API refused the write (HTTP code in the line).
 
+## Check before merge
+
+The NAS dataset behind `${NAS_PATH}/whisparr` must exist, be exported over NFS and be writable by uid 568
+(through the export's user mapping). Check it before merge: otherwise the pod hangs on the mount.
+
 ## Check after merge
 
 Check that the first import lands in `/mnt/whisparr` and the download is removed. Test the connection of both
-download clients in Whisparr (Settings > Download Clients) once; the job creates them without testing a login.
+download clients in Whisparr (Settings > Download Clients) once.
 
 The script's tests: `sh scripts/tests/whisparr-setup-test.sh` (needs `jq`; a stub `curl` plays the APIs).

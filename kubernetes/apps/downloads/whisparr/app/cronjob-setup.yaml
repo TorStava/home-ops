@@ -53,7 +53,8 @@ spec:
                 name: whisparr-setup
                 defaultMode: 365 # 0555
 ---
-# Runs once after deploy; kept (no TTL) so Flux does not recreate it every reconcile.
+# Runs once after deploy. A failed Job keeps KubeJobFailed firing until it is gone, so it expires
+# after a day (Flux then recreates it, which re-runs the setup).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -63,6 +64,7 @@ metadata:
 spec:
   backoffLimit: 1
   activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
   template:
     spec:
       restartPolicy: Never
