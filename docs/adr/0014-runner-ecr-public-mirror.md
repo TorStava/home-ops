@@ -4,9 +4,13 @@
 
 ## Context
 
-CI jobs on the Docker runners failed at "Initialize containers" with `Data limit exceeded` from
-`public.ecr.aws`: service images are pulled anonymously and all runners share one public address. Docker
-Hub was already handled by [ADR 0013](0013-runner-dockerhub-mirror.md).
+The failures in home-ops#1886 (`Data limit exceeded` from `public.ecr.aws` at "Initialize containers") came
+from a `ci` job on GitHub-hosted `ubuntu-latest` runners, not from the in-cluster runners: ECR Public limits
+anonymous data per source address, and that address belongs to GitHub's shared runner pool. No in-cluster
+Docker job pulled from `public.ecr.aws` before this change. The mirror is wanted so that such a job can move
+to the Docker runners (`k3s-runner-4-docker`) without trading GitHub's limit for one on the node's single
+public address, and for future workflows with ECR Public images. On its own it does not fix a job that stays
+GitHub-hosted. Docker Hub was already handled by [ADR 0013](0013-runner-dockerhub-mirror.md).
 
 ## Decision
 
