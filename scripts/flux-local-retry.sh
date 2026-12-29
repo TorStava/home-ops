@@ -3,6 +3,8 @@
 # docker:// action does, and retry when the output shows a transient fetch failure (a 5xx
 # or a dropped connection while a Helm chart index is downloaded). Any other failure, such
 # as a real test or render error, is returned at once. Usage: flux-local-retry.sh <flux-local args...>
+# HOME and the XDG dirs point at a container-local path: helm needs a writable cache, and a bare
+# docker run has none ("mkdir /.cache: permission denied").
 # Env: FLUX_LOCAL_IMAGE (required), ATTEMPTS (default 3), BACKOFF seconds (default 20).
 set -uo pipefail
 
@@ -16,7 +18,9 @@ log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
 for ((i = 1; i <= attempts; i++)); do
-  docker run --rm -v "$workspace:/github/workspace" -w /github/workspace "$image" "$@" 2>&1 | tee "$log"
+  docker run --rm -v "$workspace:/github/workspace" -w /github/workspace \
+    -e HOME=/tmp/flux-local-home -e XDG_CACHE_HOME=/tmp/flux-local-home/.cache \
+    -e XDG_CONFIG_HOME=/tmp/flux-local-home/.config "$image" "$@" 2>&1 | tee "$log"
   rc="${PIPESTATUS[0]}"
   [ "$rc" -eq 0 ] && exit 0
   if ! grep -Eiq "$transient" "$log"; then

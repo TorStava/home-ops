@@ -19,6 +19,7 @@ def run(tmp_path, outputs):
         f"d={tmp_path}\n"
         'n=$(( $(cat "$d/n" 2>/dev/null || echo 0) + 1 ))\n'
         'echo $n > "$d/n"\n'
+        'echo "$@" >> "$d/args"\n'
         'f="$d/out$n"; [ -f "$f" ] || f="$d/out$(ls "$d" | grep -c "^out")"\n'
         'head -n -1 "$f"; exit "$(tail -n 1 "$f")"\n'
     )
@@ -43,3 +44,12 @@ def test_real_failure_is_not_retried(tmp_path):
 def test_gives_up_after_three_attempts(tmp_path):
     result, calls = run(tmp_path, [(1, "HTTP 503")] * 3)
     assert result.returncode == 1 and calls == 3
+
+
+def test_docker_run_sets_a_writable_home(tmp_path):
+    result, _ = run(tmp_path, [(0, "ok")])
+    assert result.returncode == 0
+    args = (tmp_path / "args").read_text()
+    assert "-e HOME=/tmp/flux-local-home" in args
+    assert "-e XDG_CACHE_HOME=/tmp/flux-local-home/.cache" in args
+    assert "-e XDG_CONFIG_HOME=/tmp/flux-local-home/.config" in args
