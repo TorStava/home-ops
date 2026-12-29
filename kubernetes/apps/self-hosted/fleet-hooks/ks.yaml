@@ -1,7 +1,7 @@
 ---
 # The webhook receiver's own Postgres (docs/fleet-hooks.md): one instance, backed up by barman-cloud to the shared
 # postgres bucket (a base backup daily, WAL archived as it fills), so no bucket or credential of its own.
-# CNPG creates database fleet-hooks owned by user fleet-hooks and the secret postgres-fleet-hooks-app,
+# CNPG creates database fleet_hooks owned by user fleet_hooks (underscore: no quoting in hand-written SQL) and the secret postgres-fleet-hooks-app,
 # whose uri key is the app's DATABASE_URL.
 # yaml-language-server: $schema=https://schemas.tholinka.dev/kustomize.toolkit.fluxcd.io/kustomization_v1.json
 apiVersion: kustomize.toolkit.fluxcd.io/v1
@@ -56,8 +56,8 @@ spec:
         spec:
           bootstrap:
             initdb:
-              database: fleet-hooks
-              owner: fleet-hooks
+              database: fleet_hooks
+              owner: fleet_hooks
               dataChecksums: true
     # To restore this cluster from its backup: switch the component above to
     # ../../../../components/cnpg/restore and replace the initdb patch with this one. database and
@@ -73,8 +73,8 @@ spec:
     #     spec:
     #       bootstrap:
     #         recovery:
-    #           database: fleet-hooks
-    #           owner: fleet-hooks
+    #           database: fleet_hooks
+    #           owner: fleet_hooks
   healthChecks:
     - apiVersion: &postgresVersion postgresql.cnpg.io/v1
       kind: &postgresKind Cluster

@@ -43,8 +43,8 @@ spec:
               FLEET_HOOKS_SECRET:
                 valueFrom:
                   secretKeyRef:
-                    name: cluster-secrets
-                    key: FLEET_HOOKS_WEBHOOK_SECRET
+                    name: fleet-hooks
+                    key: FLEET_HOOKS_SECRET
             probes:
               startup:
                 enabled: true

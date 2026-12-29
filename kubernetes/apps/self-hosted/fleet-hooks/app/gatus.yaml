@@ -1,7 +1,8 @@
 endpoints:
   - name: fleet-hooks
     group: external
-    # An unsigned POST: the app refuses it with a 4xx, a missing pod or route answers 5xx. Nothing is stored.
+    # An unsigned POST: the app refuses it with 401 and stores nothing. A missing pod answers 5xx and a missing route
+    # answers 404 (the gateway's catch-all), so only the exact status proves pod and route are both there.
     url: 'https://fleet-hooks.${SECRET_DOMAIN}/hooks/github'
     method: POST
     body: '{}'
@@ -9,4 +10,4 @@ endpoints:
     client:
       dns-resolver: tcp://1.1.1.1:53
     conditions:
-      - '[STATUS] < 500'
+      - '[STATUS] == 401'
