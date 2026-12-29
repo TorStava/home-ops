@@ -157,11 +157,13 @@ spec:
                 set -e
                 # Full name: RootlessKit writes its own resolv.conf without the pod search domains.
                 hub_mirror=dockerhub-mirror.kube-system.svc.cluster.local:5000
+                ecr_mirror=ecrpublic-mirror.kube-system.svc.cluster.local:5000
                 mkdir -p "$HOME/.config/docker"
                 cat > "$HOME/.config/docker/daemon.json" <<EOF
                 {
                   "insecure-registries": [
                     "$hub_mirror",
+                    "$ecr_mirror",
                     "runner-cache.runner-cache.svc.cluster.local:5000",
                     "runner-cache.runner-cache.svc.cluster.local:5001"
                   ]
@@ -175,6 +177,14 @@ spec:
                 [host."http://runner-cache.runner-cache.svc.cluster.local:5001/v2/mcr"]
                   capabilities = ["pull", "resolve"]
                   override_path = true
+                TOML
+                ecr_dir="$HOME/.config/docker/certs.d/public.ecr.aws"
+                mkdir -p "$ecr_dir"
+                cat > "$ecr_dir/hosts.toml" <<TOML
+                server = "https://public.ecr.aws"
+
+                [host."http://$ecr_mirror"]
+                  capabilities = ["pull", "resolve"]
                 TOML
                 exec dockerd-entrypoint.sh dockerd --feature containerd-snapshotter=true --group=0 \
                   --host=unix:///runner-docker/docker.sock --registry-mirror="http://$hub_mirror"

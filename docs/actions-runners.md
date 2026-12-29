@@ -110,7 +110,8 @@ claim are retained by the platform Kustomization. Existing ordinary scratch clai
 
 The [Docker Hub mirror](registry-cache.md#storage) also keeps its cache on this disk, in
 `/var/mnt/builders/dockerhub-mirror`. The cleanup job does not touch it; its entries expire after 72 hours. Check
-its size too when a builders disk alert fires.
+its size too when a builders disk alert fires. The [ECR Public mirror](registry-cache.md#amazon-ecr-public-mirror)
+uses `/var/mnt/builders/ecrpublic-mirror` the same way.
 
 ## Runner image: what is in it, how to add a tool
 

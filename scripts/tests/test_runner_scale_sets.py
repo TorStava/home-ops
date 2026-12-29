@@ -126,7 +126,14 @@ def test_rootless_mirrors(docker_values, tmp_path):
     hub_mirror = "dockerhub-mirror.kube-system.svc.cluster.local:5000"
     assert f"--registry-mirror=http://{hub_mirror}" in args.splitlines()
     config = tmp_path / ".config/docker"
-    assert list((config / "certs.d").iterdir()) == [config / "certs.d" / origin]
+    ecr_mirror = "ecrpublic-mirror.kube-system.svc.cluster.local:5000"
+    assert sorted((config / "certs.d").iterdir()) == sorted(
+        [config / "certs.d" / origin, config / "certs.d" / "public.ecr.aws"]
+    )
+    assert tomllib.loads((config / "certs.d/public.ecr.aws/hosts.toml").read_text()) == {
+        "server": "https://public.ecr.aws",
+        "host": {f"http://{ecr_mirror}": {"capabilities": ["pull", "resolve"]}},
+    }
     cache = "runner-cache.runner-cache.svc.cluster.local"
     hosts = config / "certs.d" / origin / "hosts.toml"
     assert tomllib.loads(hosts.read_text()) == {
@@ -134,7 +141,7 @@ def test_rootless_mirrors(docker_values, tmp_path):
         "host": {f"http://{cache}:5001/v2/mcr": {"capabilities": ["pull", "resolve"], "override_path": True}},
     }
     assert json.loads((config / "daemon.json").read_text()) == {
-        "insecure-registries": [hub_mirror, f"{cache}:5000", f"{cache}:5001"],
+        "insecure-registries": [hub_mirror, ecr_mirror, f"{cache}:5000", f"{cache}:5001"],
     }
 
 
@@ -297,9 +304,10 @@ def test_generated_runner_storage(slots):
     assert "k3s-runner-docker" in {r["metadata"]["name"] for r in docker}
 
 
-def test_dockerhub_mirror_init_targets_the_mounted_folder():
+@pytest.mark.parametrize("mirror", ["dockerhub-mirror", "ecrpublic-mirror"])
+def test_mirror_init_targets_the_mounted_folder(mirror):
     deploy = yaml.safe_load(
-        (RUNNERS.parent / "kube-system/dockerhub-mirror/app/deployment.yaml").read_text()
+        (RUNNERS.parent / f"kube-system/{mirror}/app/deployment.yaml").read_text()
     )
     pod = deploy["spec"]["template"]["spec"]
     init = pod["initContainers"][0]
