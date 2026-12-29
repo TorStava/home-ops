@@ -48,6 +48,7 @@ secret.yaml
 !/docs/immich-metrics.md
 !/docs/observability-coverage.md
 !/docs/trivy-operator.md
+!/docs/fleet-hooks.md
 !/docs/storage-inventory.md
 !/docs/security-context-audit.md
 !/docs/apps.md
