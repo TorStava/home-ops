@@ -1,0 +1,53 @@
+---
+# yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/monitoring.coreos.com/prometheusrule_v1.json
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: data-pool-rules
+spec:
+  groups:
+    - name: data-pool.rules
+      rules:
+        # kube-state-metrics exports pool capacity from OpenEBS ZFSNode resources.
+        # The data pool holds CNPG and app volumes and the Docker runner scratch ZVOLs.
+        - alert: DataPoolSpaceHigh
+          expr: |
+            100 * openebs_zfs_pool_free_bytes{pool="zfspv-pool"}
+            / (openebs_zfs_pool_free_bytes{pool="zfspv-pool"} + openebs_zfs_pool_used_bytes{pool="zfspv-pool"}) < 30
+          for: 15m
+          annotations:
+            summary: The ZFS data pool has less than 30% free space
+            description: >-
+              The zfspv-pool pool has had less than 30% free space for 15 minutes.
+              Check Docker runner jobs and leftover runner claims first; the pool also holds database volumes.
+              See docs/actions-runners.md, "Runner storage".
+          labels:
+            severity: warning
+
+        - alert: DataPoolSpaceCritical
+          expr: |
+            100 * openebs_zfs_pool_free_bytes{pool="zfspv-pool"}
+            / (openebs_zfs_pool_free_bytes{pool="zfspv-pool"} + openebs_zfs_pool_used_bytes{pool="zfspv-pool"}) < 10
+          for: 15m
+          annotations:
+            summary: The ZFS data pool has less than 10% free space
+            description: >-
+              The zfspv-pool pool has had less than 10% free space for 15 minutes.
+              Database writes can fail. Drain Docker runner jobs and delete leftover runner claims.
+              See docs/actions-runners.md, "Runner storage".
+          labels:
+            severity: critical
+
+        - alert: DataPoolMetricsMissing
+          expr: |
+            absent(openebs_zfs_pool_free_bytes{pool="zfspv-pool"})
+            or absent(openebs_zfs_pool_used_bytes{pool="zfspv-pool"})
+          for: 15m
+          annotations:
+            summary: The ZFS data pool capacity metrics are missing
+            description: >-
+              The zfspv-pool pool capacity metrics (free or used bytes) have been missing for 15 minutes.
+              Check pool import and health, OpenEBS ZFSNode discovery, and kube-state-metrics access and configuration.
+              See docs/actions-runners.md, "Runner storage".
+          labels:
+            severity: warning

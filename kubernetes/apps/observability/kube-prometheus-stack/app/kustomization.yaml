@@ -13,3 +13,4 @@ resources:
   - ./volsync-prometheusrule.yaml
   - ./builders-disk-prometheusrule.yaml
   - ./scratch-pool-prometheusrule.yaml
+  - ./data-pool-prometheusrule.yaml

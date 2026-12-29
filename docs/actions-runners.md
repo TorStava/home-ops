@@ -90,8 +90,25 @@ Budget up to 631Gi of scratch space at the current caps (30 ordinary pods × 9Gi
 19Gi = 361Gi). The Docker namespace quota allows 21 ephemeral claims (399Gi) for pods and lingering claims,
 plus the retained 20Gi local claim (22 PVCs and 419Gi total requested storage). With 21 Docker claims and
 30 ordinary claims, the pool needs up to 669Gi for runner scratch alone. The previously recorded pool free
-space was roughly 740Gi. Both classes are thin-provisioned, so confirm **current usable space** and app
-volume growth before rollout or any cap raise. Include outstanding claims until their volumes are reclaimed.
+space was roughly 740Gi. Ordinary runner datasets are thin-provisioned. `openebs-zfs-xfs-16k` sets
+`thinprovision: "no"`: each Docker ZVOL reserves its full 19Gi when created (up to 399Gi for 21 claims), so a
+full pool refuses new Docker claims (the pod stays Pending) instead of failing database writes. Confirm
+**current usable space** and app volume growth before rollout or any cap raise. Include outstanding claims
+until their volumes are reclaimed.
+
+The alerts `DataPoolSpaceHigh` (under 30% free), `DataPoolSpaceCritical` (under 10% free), each after
+15 minutes, and `DataPoolMetricsMissing` cover `zfspv-pool`. They use the same OpenEBS `ZFSNode` metrics as the
+scratch pool alerts, and reserved ZVOL space counts as used. When one fires, check for leftover runner claims
+(`kubectl get pvc -n actions-runners-docker`) and drain Docker runner jobs. A refused claim also shows as a
+`ProvisioningFailed` event on the PVC.
+
+**Reboot risk.** These ZVOLs are the first on the node. Talos stops `cri`, and with it the zfs extension's
+dependency chain, before it unmounts pod mounts, so `zpool export -a` runs while a running Docker job still
+holds its XFS-on-ZVOL mount. Upstream reports (siderolabs/extensions#1174, #1270) describe that wedging
+shutdown until power is cut. Planned reboots avoid it by draining Docker runner jobs first (see the
+[upgrade runbook](runbooks/upgrade-talos-kubernetes.md)). The remaining risk is an unplanned reboot (a kernel
+panic or a crash-triggered restart) while a Docker job runs: the node may hang in shutdown and need a power
+cut. No `ZFS_EXPORT_TIMEOUT` or other Talos change guards against it.
 
 PVC writes are outside ephemeral-storage limits and quota. Container writable layers, logs, and the Docker
 socket and externals emptyDirs still use the system disk. A Docker job retains 6Gi ephemeral-storage requests

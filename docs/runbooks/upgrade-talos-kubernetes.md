@@ -47,6 +47,19 @@ The client `talosctl` pinned in `.mise.toml` must not be older than the target T
   The controllers keep running and keep the cluster at that revision. Nothing else needs pausing:
   the Talos upgrade task runs without a drain (`--drain=false`), and the reboot stops every pod.
 
+  One exception: drain Docker runner jobs before the reboot. Their scratch volumes are ZVOLs mounted in the
+  pod, and a reboot with one mounted can hang the ZFS export at shutdown (see
+  [Runner storage](../actions-runners.md#runner-storage)). Wait until no Docker runner pod is running and no
+  claim of class `openebs-zfs-xfs-16k` is left:
+
+  ```sh
+  kubectl get pods -n actions-runners-docker
+  kubectl get pvc -A | grep openebs-zfs-xfs-16k
+  ```
+
+  If the queue stays busy, wait for a quiet window, or pause the Docker scale sets in a scratch change
+  and undo it after the node is back.
+
 ## 3. Preflight
 
 Each item blocks the upgrade until it passes. If monitoring or backup data is missing, postpone.
