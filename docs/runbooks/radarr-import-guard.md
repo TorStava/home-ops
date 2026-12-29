@@ -40,16 +40,16 @@ Logs: `kubectl -n downloads exec deploy/radarr -- tail /config/radarr-guard/guar
 
 ## Dry run (done) and going live
 
-**Status: live since #1954 was merged (Wed 30 Dec 2026).** `RADARR_GUARD_DRYRUN` is `"0"` in the
-[HelmRelease](../../kubernetes/apps/downloads/radarr/app/helmrelease.yaml). Step 0 below was done live on
-Wed 30 Dec 2026 (Unmonitor Deleted Movies off; Redownload Failed and Redownload Failed from Interactive Search on).
+**Status: live once #1954 is merged.** `RADARR_GUARD_DRYRUN` is `"0"` in the
+[HelmRelease](../../kubernetes/apps/downloads/radarr/app/helmrelease.yaml). Step 0 below was done live
+(Unmonitor Deleted Movies off; Redownload Failed and Redownload Failed from Interactive Search on).
 To go back, see [Undo](#undo).
 
 Anything but `0` is a dry run (this is how the guard was first run): the script probes the file, reads the API and sends ntfy messages marked
 "(dry run)", but deletes and blocklists nothing and does not count.
 
-Dry-run evidence (Mon 28 to Tue 29 Dec 2026, real imports, titles left out): two fakes were refused, 31 of 98 min
-and 29 of 141 min, verdict delete, with "live mode would refuse: Unmonitor Deleted Movies is on" (that is why step 0
+Dry-run evidence (Mon 28 to Tue 29 Dec 2026, real imports, titles left out): two fakes were flagged (verdict delete), 31 of 98 min
+and 29 of 141 min; live mode would have refused to delete them because Unmonitor Deleted Movies was on (that is why step 0
 was needed). Imports within a few minutes of the expected runtime were kept, such as 93 of 94 min.
 
 0. Before anything else, set Settings, Media Management, "Unmonitor Deleted Movies" to off and Settings,
@@ -61,7 +61,7 @@ was needed). Imports within a few minutes of the expected runtime were kept, suc
 2. Wait for a real import. `guard.log` has one line per import: file minutes, expected minutes, verdict.
 3. Optional: the pinned image is known to have `ffprobe`, `curl`, `jq` and `timeout`; to recheck after an image bump:
    `kubectl -n downloads exec deploy/radarr -- sh -c 'command -v curl jq timeout; ls /app/bin/ffprobe'`.
-4. Went live by changing `RADARR_GUARD_DRYRUN` to `"0"` in the HelmRelease and merging. The Helm upgrade restarts Radarr.
+4. Go live by changing `RADARR_GUARD_DRYRUN` to `"0"` in the HelmRelease and merging (also the way back after an [Undo](#undo)). The Helm upgrade restarts Radarr.
 
 ### Post-merge check
 
@@ -71,6 +71,11 @@ a. `kubectl -n downloads exec deploy/radarr -- printenv RADARR_GUARD_DRYRUN` pri
 b. The next import's line in `guard.log` ends with `dry-run 0`.
 c. On the first fake, `guard.log` has `deleted file ... and blocklisted history ...`, the release is in Activity,
    Blocklist, and a new grab follows. If (c) fails, set `RADARR_GUARD_DRYRUN` back to `"1"` (see [Undo](#undo)).
+
+d. Post-merge step: the two fakes flagged on 28 Dec (31 of 98 min and 29 of 141 min) are still in the library,
+   because the guard acts only on new imports and the sweep (#1837) is open. For each, mark the grab failed in
+   Radarr, Activity, History (this blocklists the release and searches again), then delete the file. This also
+   gives check (c) a known case.
 
 The calls `DELETE moviefile` and `POST history/failed` run against the live Radarr for the first time at (c).
 
