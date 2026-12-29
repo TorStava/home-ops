@@ -82,7 +82,10 @@ spec:
       current: status.conditions.filter(e, e.type == 'Ready').all(e, e.status == 'True')
   patches:
     # note: remove bootstrap when switching to restore. could probably also remove managed and the init step, since the user is already created?
-    # Note: set the recovery target time to the time of the backup you want to restore to
+    # Restores to the latest archived WAL. For a point in time, add recoveryTarget.targetTime under
+    # bootstrap.recovery. Do not leave one pinned: a rebuild would restore to that old date.
+    # database and owner are required: without them CNPG names both "app" and the app Secret
+    # points at an empty database, while immich connects to the immich database.
     - target:
         kind: *postgresKind
       patch: |-
@@ -95,8 +98,8 @@ spec:
               - "vchord.so"
           bootstrap:
             recovery:
-              recoveryTarget:
-                targetTime: "2025-09-12 02:03:58.000000+02:00"
+              database: immich
+              owner: immich
           #   initdb:
           #     database: immich
           #     owner: immich
