@@ -81,8 +81,8 @@ spec:
       failed: status.conditions.filter(e, e.type == 'Ready').all(e, e.status == 'False')
       current: status.conditions.filter(e, e.type == 'Ready').all(e, e.status == 'True')
   patches:
-    # note: remove bootstrap when switching to restore. could probably also remove managed and the init step, since the user is already created?
-    # Restores to the latest archived WAL. For a point in time, add recoveryTarget.targetTime under
+    # The cnpg/restore component recovers from source (the barman-cloud backup of postgres-immich) and
+    # restores to the latest archived WAL. For a point in time, add recoveryTarget.targetTime under
     # bootstrap.recovery. Do not leave one pinned: a rebuild would restore to that old date.
     # bootstrap.recovery sets no database/owner, so CNPG names both "app": postgres-immich-app holds
     # role app and points at an empty app database that immich does not use. Immich connects with
