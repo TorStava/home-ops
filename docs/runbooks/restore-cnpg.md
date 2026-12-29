@@ -23,6 +23,7 @@ Each cluster uses the `cnpg/backup` component (`kubernetes/components/cnpg/backu
 | `postgres-cluster` | `database` | Shared cluster, several databases |
 | `postgres-immich` | `self-hosted` | vectorchord image, `shared_preload_libraries` |
 | `postgres-slektly` | `self-hosted` | Own bucket |
+| `postgres-fleet-hooks` | `self-hosted` | Shared postgres bucket, database `fleet_hooks` |
 | `postgres-turvis` | `self-hosted` | Own bucket in the EU jurisdiction, databases `turvis` and `keycloak` |
 
 The plugin resolves an `ObjectStore` only in the namespace of the Cluster that uses it. A scratch cluster in another
@@ -45,7 +46,7 @@ production archive.
 Set the variables once in the shell you use for every step:
 
 ```sh
-src_ns=database               # self-hosted for immich, slektly, turvis
+src_ns=database               # self-hosted for immich, slektly, turvis, fleet-hooks
 src=postgres-cluster          # the source Cluster
 scratch=cnpg-restore-check    # throwaway namespace, must not exist yet
 work="$(mktemp -d)"           # local folder for row counts

@@ -51,7 +51,7 @@ spec:
                 custom: true
                 spec:
                   httpGet:
-                    path: /readyz
+                    path: /healthz
                     port: &ops 9090
                   periodSeconds: 2
                   timeoutSeconds: 3
