@@ -40,8 +40,12 @@ Logs: `kubectl -n downloads exec deploy/radarr -- tail /config/radarr-guard/guar
 
 ## Dry run first
 
-`RADARR_GUARD_DRYRUN` is `"1"` in the [HelmRelease](../../kubernetes/apps/downloads/radarr/app/helmrelease.yaml).
-Anything but `0` is a dry run: the script probes the file, reads the API and sends ntfy messages marked
+**Status: live since Wed 30 Dec 2026.** `RADARR_GUARD_DRYRUN` is `"0"` in the
+[HelmRelease](../../kubernetes/apps/downloads/radarr/app/helmrelease.yaml). Step 0 below was done live
+(Unmonitor Deleted Movies off; Redownload Failed and Redownload Failed from Interactive Search on). To go back,
+see [Undo](#undo).
+
+Anything but `0` is a dry run (this is how the guard was first run): the script probes the file, reads the API and sends ntfy messages marked
 "(dry run)", but deletes and blocklists nothing and does not count.
 
 0. Before anything else, set Settings, Media Management, "Unmonitor Deleted Movies" to off and Settings,
@@ -53,7 +57,7 @@ Anything but `0` is a dry run: the script probes the file, reads the API and sen
 2. Wait for a real import. `guard.log` has one line per import: file minutes, expected minutes, verdict.
 3. Optional: the pinned image is known to have `ffprobe`, `curl`, `jq` and `timeout`; to recheck after an image bump:
    `kubectl -n downloads exec deploy/radarr -- sh -c 'command -v curl jq timeout; ls /app/bin/ffprobe'`.
-4. To go live, change `RADARR_GUARD_DRYRUN` to `"0"` in the HelmRelease and merge. Reloader restarts Radarr.
+4. Went live by changing `RADARR_GUARD_DRYRUN` to `"0"` in the HelmRelease and merging. Reloader restarts Radarr.
 
 ## Undo
 
