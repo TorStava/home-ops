@@ -112,7 +112,13 @@ spec:
               CRAWLER_STORE_PDF: "true"
               # the 50 default rejected archives of 59 and 75 MB
               MAX_ASSET_SIZE_MB: "100"
-              CRAWLER_NUM_WORKERS: "1"
+              # two crawl jobs at once (default 1); each can start its own parser subprocess
+              CRAWLER_NUM_WORKERS: "2"
+              # also keep a full local copy of each page (monolith); archives over 100 MB are discarded
+              CRAWLER_FULL_PAGE_ARCHIVE: "true"
+              CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB: "100"
+              # opt out of cookie consent dialogs while crawling (Karakeep's default is already true)
+              CRAWLER_ENABLE_AUTOCONSENT: "true"
               # the parse subprocess is OOM-killed on large archives at the 512 default
               CRAWLER_PARSER_MEM_LIMIT_MB: "2048"
             envFrom:
@@ -122,7 +128,7 @@ spec:
               requests:
                 memory: 768Mi
               limits:
-                memory: 4Gi
+                memory: 6Gi
       chrome:
         annotations:
           reloader.stakater.com/auto: "true"
