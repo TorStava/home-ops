@@ -82,3 +82,13 @@ Before opening an ADR PR, take the next free number on `main`. A check that pass
 before another PR merged the same number is stale: merge `main` and re-run it before
 this PR merges, and renumber yours (and its line in [README.md](README.md)) if it
 fails.
+
+## Flux Local Success (required check)
+
+`Flux Local Success` in `.github/workflows/flux-local.yaml` is the only required check
+of the Flux Local workflow. It needs `pre-job`, `test` and `diff`, and passes only when
+`pre-job` succeeded and `test` and `diff` either succeeded (the PR modified something
+under `kubernetes/`) or were skipped because it modified nothing there. A failed,
+cancelled or unexpectedly skipped job turns it red, so a failing `pre-job` can no longer
+slip through as two skipped jobs. `pre-job` uses `any_modified`, which counts deleted
+files, so a PR that only deletes manifests still runs the tests.

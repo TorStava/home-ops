@@ -15,7 +15,7 @@ jobs:
     name: Flux Local Pre-Job
     runs-on: ubuntu-latest
     outputs:
-      any_changed: ${{ steps.changed-files.outputs.any_changed }}
+      any_modified: ${{ steps.changed-files.outputs.any_modified }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,7 +30,7 @@ jobs:
     name: Flux Local Test
     needs: pre-job
     runs-on: ubuntu-latest
-    if: ${{ needs.pre-job.outputs.any_changed == 'true' }}
+    if: ${{ needs.pre-job.outputs.any_modified == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -218,7 +218,7 @@ jobs:
         resources: ["helmrelease", "kustomization"]
       max-parallel: 4
       fail-fast: false
-    if: ${{ needs.pre-job.outputs.any_changed == 'true' }}
+    if: ${{ needs.pre-job.outputs.any_modified == 'true' }}
     steps:
       - name: Checkout Pull Request Branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -444,14 +444,28 @@ jobs:
 
   flux-local-status:
     name: Flux Local Success
-    needs: ["test", "diff"]
+    needs: ["pre-job", "test", "diff"]
     runs-on: ubuntu-latest
     if: ${{ always() }}
+    env:
+      PRE_JOB: ${{ needs.pre-job.result }}
+      ANY_MODIFIED: ${{ needs.pre-job.outputs.any_modified }}
+      TEST: ${{ needs.test.result }}
+      DIFF: ${{ needs.diff.result }}
     steps:
-      - name: Any jobs failed?
-        if: ${{ contains(needs.*.result, 'failure') }}
-        run: exit 1
-
-      - name: All jobs passed or skipped?
-        if: ${{ !(contains(needs.*.result, 'failure')) }}
-        run: echo "All jobs passed or skipped" && echo "${{ toJSON(needs.*.result) }}"
+      # pre-job must succeed. test and diff must succeed, or be skipped only
+      # because pre-job reported no changes under kubernetes/ (any_modified
+      # includes deleted files). Anything else (failure, cancelled, an
+      # unexpected skip) fails the required check.
+      - name: Require explicit success or expected skip
+        run: |
+          echo "pre-job=$PRE_JOB any_modified=$ANY_MODIFIED test=$TEST diff=$DIFF"
+          [ "$PRE_JOB" = "success" ] || { echo "pre-job did not succeed"; exit 1; }
+          if [ "$ANY_MODIFIED" = "true" ]; then
+            expected="success"
+          else
+            expected="skipped"
+          fi
+          for result in "$TEST" "$DIFF"; do
+            [ "$result" = "$expected" ] || { echo "expected $expected, got $result"; exit 1; }
+          done
