@@ -24,7 +24,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [changedetection.io](changedetection.md): Playwright proxy, credential handling and first-run checks.
 - [Cluster upgrades](cluster-upgrades.md) covers planning and the dry run for Talos and Kubernetes upgrades.
-- [Whisparr library](runbooks/whisparr-library.md): where the protected library lives, who can open it, copy instead of hard-link, and the manual post-merge steps.
+- [Whisparr library](runbooks/whisparr-library.md): where the protected library lives, who can open it, copy instead of hard-link, and the `whisparr-setup` Job that sets up root folder, download clients and the Prowlarr entry.
 - [Downloads host allow-lists](downloads-hosts.md) covers route verification and Prowlarr indexer cleanup.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
 - [App pin cleanup](app-pin-cleanup.md): eligibility, rollout, and dry-run instructions for superseded image pins.

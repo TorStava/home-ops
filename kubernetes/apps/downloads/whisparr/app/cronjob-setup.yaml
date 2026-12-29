@@ -1,0 +1,99 @@
+---
+# Sets up Whisparr and its Prowlarr entry from Git (both keep these in their databases): root folder,
+# qBittorrent and SABnzbd clients, Prowlarr Apps entry. Adds what is missing, never overwrites.
+# A CronJob does not run when created, so the Job below runs the same pod once on deploy (Flux
+# recreates it when its spec changes); the CronJob repeats every 6 h to catch a reset database.
+# Needs curl and jq in the Whisparr image. Run once by hand: docs/runbooks/whisparr-library.md.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: whisparr-setup
+spec:
+  schedule: "23 */6 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            seccompProfile: { type: RuntimeDefault }
+            runAsNonRoot: true
+            runAsUser: 568
+            runAsGroup: 568
+          containers:
+            - name: ensure
+              image: ghcr.io/home-operations/whisparr:2.3.0.453@sha256:1bf929a953f5703fc7573d967c7f59efccf1610ed2649fd12eca84bf11dcada5
+              command: ["/bin/sh", "/scripts/whisparr-setup.sh"]
+              envFrom:
+                - secretRef:
+                    name: whisparr-setup
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests:
+                  cpu: 10m
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: whisparr-setup
+                defaultMode: 365 # 0555
+---
+# Runs once after deploy; kept (no TTL) so Flux does not recreate it every reconcile.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: whisparr-setup-initial
+  annotations:
+    kustomize.toolkit.fluxcd.io/force: enabled
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 900
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+        runAsNonRoot: true
+        runAsUser: 568
+        runAsGroup: 568
+      containers:
+        - name: ensure
+          image: ghcr.io/home-operations/whisparr:2.3.0.453@sha256:1bf929a953f5703fc7573d967c7f59efccf1610ed2649fd12eca84bf11dcada5
+          command: ["/bin/sh", "/scripts/whisparr-setup.sh"]
+          envFrom:
+            - secretRef:
+                name: whisparr-setup
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests:
+              cpu: 10m
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: whisparr-setup
+            defaultMode: 365 # 0555
