@@ -26,6 +26,7 @@ RULES = {
     "volsync-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/volsync-prometheusrule.yaml",
     "builders-disk-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/builders-disk-prometheusrule.yaml",
     "scratch-pool-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/scratch-pool-prometheusrule.yaml",
+    "data-pool-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/data-pool-prometheusrule.yaml",
     "cnpg-backup-alerts.yaml": f"{APPS}/observability/kube-prometheus-stack/app/cnpg-prometheusrule.yaml",
     "cnpg-alerts.yaml": f"{APPS}/database/cnpg/app/prometheusrule.yaml",
     "cloudflare-dns-alerts.yaml": f"{APPS}/network/cloudflare-dns/app/prometheusrule.yaml",

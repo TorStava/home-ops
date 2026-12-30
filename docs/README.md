@@ -84,3 +84,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0011](adr/0011-downloads-host-allow-lists.md) records how the downloads apps receive their host allow-lists.
 - [ADR 0012](adr/0012-back-up-existing-app-claims.md) covers attaching VolSync backups to bound application claims.
 - [ADR 0013](adr/0013-runner-dockerhub-mirror.md): Docker runners pull unprefixed Hub images through a mirror without the runner cache's per-read check.
+- [ADR 0014](adr/0014-docker-runner-scratch-on-data-pool.md): Docker runner scratch stays on the data pool, thick-provisioned.

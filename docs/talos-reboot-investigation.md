@@ -106,6 +106,9 @@ Correlate log timestamps with IML entries (± timezone).
 
 ### Controlled test (maintenance window)
 
+A graceful reboot can hang the ZFS export while a Docker runner ZVOL is mounted. Run the fence in
+[Before any node reboot](actions-runners.md#before-any-node-reboot) first.
+
 ```bash
 mise exec -- talosctl -n 192.168.1.5 reboot --debug
 ```

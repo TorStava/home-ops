@@ -1,0 +1,75 @@
+# promtool fixtures for data-pool-prometheusrule.yaml; run with scripts/test-alert-rules.py.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # 75% used, then 95% used, then back at the 70% warning boundary.
+      - series: 'openebs_zfs_pool_used_bytes{pool="zfspv-pool",node="node",object_namespace="openebs-system"}'
+        values: '75x20 95x20 70x20'
+      - series: 'openebs_zfs_pool_free_bytes{pool="zfspv-pool",node="node",object_namespace="openebs-system"}'
+        values: '25x20 5x20 30x20'
+      # A full scratch pool must never trigger data pool alerts.
+      - series: 'openebs_zfs_pool_used_bytes{pool="zfspv-scratch",node="node",object_namespace="openebs-system"}'
+        values: '100x60'
+      - series: 'openebs_zfs_pool_free_bytes{pool="zfspv-scratch",node="node",object_namespace="openebs-system"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DataPoolSpaceHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: DataPoolSpaceHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, pool: zfspv-pool, node: node, object_namespace: openebs-system}
+            exp_annotations:
+              summary: The ZFS data pool has less than 30% free space
+              description: >-
+                The zfspv-pool pool has had less than 30% free space for 15 minutes.
+                Check Docker runner jobs and leftover runner claims first; the pool also holds database volumes.
+                See docs/actions-runners.md, "Runner storage".
+      - eval_time: 30m
+        alertname: DataPoolSpaceCritical
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: DataPoolSpaceCritical
+        exp_alerts:
+          - exp_labels: {severity: critical, pool: zfspv-pool, node: node, object_namespace: openebs-system}
+            exp_annotations:
+              summary: The ZFS data pool has less than 10% free space
+              description: >-
+                The zfspv-pool pool has had less than 10% free space for 15 minutes.
+                Database writes can fail. Drain Docker runner jobs and delete leftover runner claims.
+                See docs/actions-runners.md, "Runner storage".
+      - eval_time: 50m
+        alertname: DataPoolSpaceHigh
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: DataPoolSpaceCritical
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      # Data pool metrics go stale at 6m, then recover. The scratch pool stays present.
+      - series: 'openebs_zfs_pool_used_bytes{pool="zfspv-pool",node="node",object_namespace="openebs-system"}'
+        values: '50x5 stale _x19 50x5'
+      - series: 'openebs_zfs_pool_free_bytes{pool="zfspv-pool",node="node",object_namespace="openebs-system"}'
+        values: '50x5 stale _x19 50x5'
+      - series: 'openebs_zfs_pool_free_bytes{pool="zfspv-scratch",node="node",object_namespace="openebs-system"}'
+        values: '50x31'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DataPoolMetricsMissing
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: DataPoolMetricsMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, pool: zfspv-pool}
+            exp_annotations:
+              summary: The ZFS data pool capacity metrics are missing
+              description: >-
+                The zfspv-pool pool capacity metrics (free or used bytes) have been missing for 15 minutes.
+                Check pool import and health, OpenEBS ZFSNode discovery, and kube-state-metrics access and configuration.
+                See docs/actions-runners.md, "Runner storage".
+      - eval_time: 30m
+        alertname: DataPoolMetricsMissing
+        exp_alerts: []

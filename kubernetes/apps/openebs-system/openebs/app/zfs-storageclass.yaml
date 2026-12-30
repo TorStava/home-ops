@@ -15,6 +15,25 @@ reclaimPolicy: Delete
 allowVolumeExpansion: true
 volumeBindingMode: Immediate
 ---
+# thinprovision "no" reserves each claim's full size, so a full pool refuses new runner claims
+# instead of failing database writes.
+# XFS on a ZVOL preserves idmapped mounts and the rootless Docker overlayfs backing filesystem.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: openebs-zfs-xfs-16k
+provisioner: zfs.csi.openebs.io
+parameters:
+  fstype: xfs
+  poolname: zfspv-pool
+  volblocksize: "16k"
+  compression: lz4
+  dedup: off
+  thinprovision: "no"
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+volumeBindingMode: Immediate
+---
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
