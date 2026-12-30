@@ -25,6 +25,7 @@ resources:
   - ./tdarr/ks.yaml
   - ./tubearchivist/ks.yaml
   - ./unpackerr/ks.yaml
+  - ./whisparr/ks.yaml
 patches:
   - target:
       kind: Namespace

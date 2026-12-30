@@ -1,6 +1,6 @@
 # Downloads host allow-lists
 
-Prowlarr, Sonarr, Sonarr 4K, Radarr and Radarr 4K read Allowed Hosts from
+Prowlarr, Sonarr, Sonarr 4K, Radarr, Radarr 4K and Whisparr read Allowed Hosts from
 `<APP>__SERVER__ALLOWEDHOSTS`. Each HelmRelease allows its own internal gateway
 hostname under `${SECRET_DOMAIN}` and its Kubernetes Service DNS names. Homepage,
 Unpackerr and Recyclarr use Service DNS. Gatus uses the internal gateway hostname.
