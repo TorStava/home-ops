@@ -18,6 +18,8 @@ BITRATE="${6:?}"
 case "$BITRATE" in
     '' | *[!0-9]*) echo "bitrate must be a positive integer (kbps)" >&2; exit 2 ;;
 esac
+BITRATE=$((10#$BITRATE))
+[ "$BITRATE" -gt 0 ] || { echo "bitrate must be a positive integer (kbps)" >&2; exit 2; }
 
 ENDPOINT="http://${HOST}:${PORT}/onvif/media_service"
 
