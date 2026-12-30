@@ -56,3 +56,7 @@ Check that the first import lands in `/mnt/whisparr` and the download is removed
 download clients in Whisparr (Settings > Download Clients) once.
 
 The script's tests: `sh scripts/tests/whisparr-setup-test.sh` (needs `jq`; a stub `curl` plays the APIs).
+
+## API key does not match the store item (HTTP 401)
+
+Whisparr 2.3 keeps its API key in `config.xml` on the config volume and ignores `WHISPARR__AUTH__APIKEY`. On a fresh volume the generated key then differs from the store item, and the setup Job gets 401. Fix once: write the store key into `<ApiKey>` in `/config/config.xml` (inside the pod, never printing it) and restart the Deployment. The volume is backed up, so the key survives a restore.

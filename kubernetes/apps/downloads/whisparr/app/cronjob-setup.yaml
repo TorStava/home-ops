@@ -47,11 +47,15 @@ spec:
                 - name: script
                   mountPath: /scripts
                   readOnly: true
+                - name: tmp
+                  mountPath: /tmp
           volumes:
             - name: script
               configMap:
                 name: whisparr-setup
                 defaultMode: 365 # 0555
+            - name: tmp
+              emptyDir: { medium: Memory, sizeLimit: 8Mi }
 ---
 # Runs once after deploy. A failed Job keeps KubeJobFailed firing until it is gone, so it expires
 # after a day (Flux then recreates it, which re-runs the setup).
@@ -94,8 +98,12 @@ spec:
             - name: script
               mountPath: /scripts
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: script
           configMap:
             name: whisparr-setup
             defaultMode: 365 # 0555
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 8Mi }
