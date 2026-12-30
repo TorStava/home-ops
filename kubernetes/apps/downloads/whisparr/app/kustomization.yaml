@@ -8,6 +8,7 @@ resources:
   - ./cronjob-setup.yaml
   - ./pvc.yaml
   - ./helmrelease.yaml
+  - ./httproute.yaml
 configMapGenerator:
   - name: whisparr-setup
     files:

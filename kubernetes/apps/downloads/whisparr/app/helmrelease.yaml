@@ -108,19 +108,6 @@ spec:
         ports:
           http:
             port: *port
-    route:
-      app:
-        hostnames: ["{{ .Release.Name }}.${SECRET_DOMAIN}"]
-        parentRefs:
-          - name: internal
-            namespace: kube-system
-            sectionName: https
-        annotations:
-          gethomepage.dev/enabled: 'true'
-          gethomepage.dev/group: Downloads
-          gethomepage.dev/name: Whisparr
-          gethomepage.dev/icon: whisparr.svg
-          gethomepage.dev/app: whisparr
     persistence:
       config:
         existingClaim: whisparr
