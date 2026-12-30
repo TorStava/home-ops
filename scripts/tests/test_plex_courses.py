@@ -1,5 +1,6 @@
 import importlib.util
 import pathlib
+
 import pytest
 
 spec = importlib.util.spec_from_file_location(
@@ -30,7 +31,6 @@ def test_exclude_normalizes_relative_forms():
 
 
 def test_exclude_rejects_escape():
-    import pytest
     for form in ["..", "../English", "English/../.."]:
         with pytest.raises(ValueError):
             pc.exclude_paths(FILES, [form])
@@ -42,9 +42,9 @@ def _mk(root, rel, data=b"x"):
     p.write_bytes(data)
 
 
-def _apply(src, dest, *extra):
+def _apply(src, dest, *extra, prune=True, only=None):
     import argparse
-    a = argparse.Namespace(src=str(src), dest=str(dest), prune=True, only=None, genre=None,
+    a = argparse.Namespace(src=str(src), dest=str(dest), prune=prune, only=only, genre=None,
                            exclude=list(extra))
     pc.cmd_apply(a)
 
@@ -161,17 +161,82 @@ def test_prune_after_marker_and_legacy_manifest(tmp_path):
     _mk(dest, "stale/y.txt")
     _apply(src, dest)
     assert not (dest / "stale").exists()
+    assert (dest / pc.MARKER).is_file()
+
+
+@pytest.mark.parametrize("name", [pc.MARKER, pc.MANIFEST])
+@pytest.mark.parametrize("kind", ["symlink", "dangling", "directory"])
+def test_prune_refuses_invalid_mirror_files_before_writing(tmp_path, name, kind):
+    src, dest = tmp_path / "src", tmp_path / "dest"
+    _mk(src, "Course/01 a.mp4")
+    _mk(dest, "unrelated.txt")
+    entry = dest / name
+    target = tmp_path / "other" / name
+    if kind == "symlink":
+        _mk(target.parent, name, b"other mirror")
+        entry.symlink_to(target)
+    else:
+        # Even a valid companion file must not bypass the check.
+        _mk(dest, pc.MANIFEST if name == pc.MARKER else pc.MARKER)
+        if kind == "dangling":
+            entry.symlink_to(target)
+        else:
+            entry.mkdir()
+
+    before = set(dest.iterdir())
+    with pytest.raises(SystemExit, match="regular file"):
+        _apply(src, dest)
+    assert set(dest.iterdir()) == before
+    assert (dest / "unrelated.txt").read_bytes() == b"x"
+    if kind == "symlink":
+        assert target.read_bytes() == b"other mirror"
+
+
+def test_pilot_leaves_hardlinked_marker_untouched(tmp_path):
+    src, dest = tmp_path / "src", tmp_path / "dest"
+    _mk(src, "Course/01 a.mp4")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me")
+    dest.mkdir()
+    marker = dest / pc.MARKER
+    marker.hardlink_to(outside)
+    _apply(src, dest, prune=False, only="Course")
+    assert marker.samefile(outside)
+    assert outside.read_text() == "keep me"
+    assert not (dest / pc.MANIFEST).exists()
+
+
+def test_prune_refuses_manifest_hardlinked_to_marker(tmp_path):
+    src, dest = tmp_path / "src", tmp_path / "dest"
+    _mk(src, "Course/01 a.mp4")
+    _mk(dest, pc.MARKER, b"keep me")
+    (dest / pc.MANIFEST).hardlink_to(dest / pc.MARKER)
+    with pytest.raises(SystemExit, match="multiple hardlinks"):
+        _apply(src, dest)
+    assert (dest / pc.MARKER).read_bytes() == b"keep me"
+    assert set(dest.iterdir()) == {dest / pc.MARKER, dest / pc.MANIFEST}
+
+
+def test_prune_accepts_read_only_marker(tmp_path):
+    src, dest = tmp_path / "src", tmp_path / "dest"
+    _mk(src, "Course/01 a.mp4")
+    _apply(src, dest)
+    marker = dest / pc.MARKER
+    marker.write_text("keep me")
+    marker.chmod(0o444)
+    _mk(dest, "stale.txt")
+    _apply(src, dest)
+    assert marker.read_text() == "keep me"
+    assert not (dest / "stale.txt").exists()
 
 
 def test_plain_apply_does_not_adopt_foreign_dest(tmp_path):
-    import argparse
     src, dest = tmp_path / "src", tmp_path / "dest"
     _mk(src, "Course/01 a.mp4")
     _mk(dest, "family/photo.jpg")
     before = sorted(p.relative_to(dest) for p in dest.rglob("*"))
-    a = argparse.Namespace(src=str(src), dest=str(dest), prune=False, only=None, genre=None, exclude=[])
     with pytest.raises(SystemExit):
-        pc.cmd_apply(a)
+        _apply(src, dest, prune=False)
     assert sorted(p.relative_to(dest) for p in dest.rglob("*")) == before
     with pytest.raises(SystemExit):
         _apply(src, dest)
