@@ -18,7 +18,7 @@ entries:
       name: Provider for Whisparr
     attrs:
       client_type: confidential
-      # From the authentik-app-credentials ExternalSecret (Bitwarden item: whisparr)
+      # From the authentik-app-credentials ExternalSecret (Bitwarden item: whisparr-oidc)
       client_id: !Env AK_WHISPARR_CLIENT_ID
       client_secret: !Env AK_WHISPARR_CLIENT_SECRET
       authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
