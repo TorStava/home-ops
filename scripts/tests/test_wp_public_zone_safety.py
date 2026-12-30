@@ -172,12 +172,18 @@ def test_an_edge_rule_without_the_host_guard_fails(tree):
     assert any("edge rule" in p for p in problems(tree))
 
 
-def test_the_edge_script_accepting_an_apex_fails(tree):
-    p = tree / "scripts/wp-public-edge"
-    text = p.read_text()
-    assert "validate_hosts() {" in text
-    p.write_text(text.replace("validate_hosts() {", "validate_hosts() {\n  HOSTS=(${WP_PUBLIC_HOSTS}); return 0", 1))
-    assert any("accepts" in x for x in problems(tree))
+def test_checker_detects_edge_script_accepting_only_the_apex_regression(tree, monkeypatch):
+    # Mutate just the apex case at the checker boundary. All other calls still execute the real script.
+    real_edge = zs.edge
+
+    def edge_with_apex(root, hosts):
+        if hosts == "example.com wptest-b.example.com":
+            return real_edge(root, zs.EDGE_EXAMPLE)
+        return real_edge(root, hosts)
+
+    monkeypatch.setattr(zs, "edge", edge_with_apex)
+    failures = problems(tree)
+    assert len(failures) == 1 and "accepts apex" in failures[0], failures
 
 
 ISSUER = "kubernetes/apps/cert-manager/cert-manager/app/clusterissuer.yaml"
