@@ -104,6 +104,7 @@ def test_docker_storage_class():
     assert docker_class["parameters"]["poolname"] == "zfspv-pool"
     assert docker_class["parameters"]["fstype"] == "xfs"
     assert docker_class["parameters"]["volblocksize"] == "16k"
+    assert docker_class["parameters"]["thinprovision"] == "no"
     assert docker_class["reclaimPolicy"] == "Delete"
 
 

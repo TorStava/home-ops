@@ -288,6 +288,7 @@ task talos:generate-config
 # Apply the config to the node
 task talos:apply-node IP=? MODE=?
 # e.g. task talos:apply-node IP=10.10.10.10 MODE=auto
+# MODE=auto reboots when a change needs it: first run the fence in docs/actions-runners.md#before-any-node-reboot
 ```
 
 ### ⬆️ Updating Talos and Kubernetes versions

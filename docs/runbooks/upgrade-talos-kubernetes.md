@@ -47,18 +47,11 @@ The client `talosctl` pinned in `.mise.toml` must not be older than the target T
   The controllers keep running and keep the cluster at that revision. Nothing else needs pausing:
   the Talos upgrade task runs without a drain (`--drain=false`), and the reboot stops every pod.
 
-  One exception: drain Docker runner jobs before the reboot. Their scratch volumes are ZVOLs mounted in the
-  pod, and a reboot with one mounted can hang the ZFS export at shutdown (see
-  [Runner storage](../actions-runners.md#runner-storage)). Wait until no Docker runner pod is running and no
-  claim of class `openebs-zfs-xfs-16k` is left:
-
-  ```sh
-  kubectl get pods -n actions-runners-docker
-  kubectl get pvc -A | grep openebs-zfs-xfs-16k
-  ```
-
-  If the queue stays busy, wait for a quiet window, or pause the Docker scale sets in a scratch change
-  and undo it after the node is back.
+  One exception: fence the Docker runner jobs before the reboot. Their scratch volumes are ZVOLs mounted in
+  the pod, and a reboot with one mounted can hang the ZFS export at shutdown (see
+  [Runner storage](../actions-runners.md#runner-storage)). Pause the Docker scale sets with the cluster-side
+  steps in [Before any node reboot](../actions-runners.md#before-any-node-reboot). They work while the Git
+  source is suspended. The pause is undone in section 7.
 
 ## 3. Preflight
 
@@ -112,6 +105,9 @@ Each item blocks the upgrade until it passes. If monitoring or backup data is mi
    ```
 
 ## 4. Upgrade Talos
+
+Right before the upgrade, repeat the pod and PVC check from [Before any node reboot](../actions-runners.md#before-any-node-reboot):
+no Docker runner pod and no `openebs-zfs-xfs-16k` claim may exist, and the sets must still be paused.
 
 ```sh
 task talos:upgrade-node IP="$NODE_IP"
@@ -177,6 +173,8 @@ First read what Renovate merged during the window, because it all applies at onc
 
 ```sh
 flux resume source git flux-system -n flux-system
+# undo the Docker runner pause: resume the suspended HelmReleases and the ResourceSet
+# (steps in actions-runners.md, "Before any node reboot")
 task reconcile
 flux get kustomizations -A --status-selector ready=false
 flux get helmreleases -A --status-selector ready=false
@@ -189,7 +187,8 @@ succeed; check them the next morning as in section 3.
 
 - **Talos upgrade failed.** Stop. Check the running version first: a failed boot can already have
   fallen back to the previous slot. If the new release is running and the previous slot is there,
-  roll back (the node reboots):
+  roll back (the node reboots). First repeat the Docker runner check from section 4: no Docker pod or
+  `openebs-zfs-xfs-16k` claim, sets still paused (re-run the pause if Flux or ARC resumed them):
 
   ```sh
   talosctl --nodes "$NODE_IP" rollback

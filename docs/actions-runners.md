@@ -109,10 +109,43 @@ scratch pool alerts, and reserved ZVOL space counts as used. When one fires, che
 **Reboot risk.** These ZVOLs are the first on the node. Talos stops `cri`, and with it the zfs extension's
 dependency chain, before it unmounts pod mounts, so `zpool export -a` runs while a running Docker job still
 holds its XFS-on-ZVOL mount. Upstream reports (siderolabs/extensions#1174, #1270) describe that wedging
-shutdown until power is cut. Planned reboots avoid it by draining Docker runner jobs first (see the
-[upgrade runbook](runbooks/upgrade-talos-kubernetes.md)). The remaining risk is an unplanned reboot (a kernel
-panic or a crash-triggered restart) while a Docker job runs: the node may hang in shutdown and need a power
-cut. No `ZFS_EXPORT_TIMEOUT` or other Talos change guards against it.
+shutdown until power is cut. Every graceful reboot runs that sequence: `task talos:upgrade-node`, a
+`task talos:apply-node` that needs a reboot (`MODE=auto` is the default), `talosctl reboot`, `shutdown`,
+`reset` and `rollback`, and a power-button (ACPI) shutdown. Fence them all with
+[Before any node reboot](#before-any-node-reboot).
+
+Not affected: a kernel panic (`kernel.panic=10` in `talos/patches/global/machine-kernel-watchdog.yaml`
+reboots from the kernel) and an iLO ASR reset (a hardware reset). Neither runs the Talos shutdown
+sequence or `zpool export`, so neither can hit this hang. What stays uncovered is a graceful reboot started
+without the fence. The upstream-confirmed mitigation, `ZFS_EXPORT_TIMEOUT=0` (siderolabs/extensions#1270
+comments), was declined: by decision there is no Talos change in this rollout, so the fence below is the
+only guard.
+
+### Before any node reboot
+
+Run this before every graceful reboot or shutdown of the node, and again before a Talos rollback.
+It works while the Flux Git source is suspended, because it acts on the cluster, not on Git.
+
+```sh
+# 1. Stop Flux from re-creating or re-scaling the Docker scale sets.
+kubectl -n flux-system annotate resourceset actions-runner-sets fluxcd.controlplane.io/reconcile=disabled --overwrite
+kubectl get helmreleases -A -o json \
+  | jq -r '.items[] | select(.spec.targetNamespace=="actions-runners-docker") | "\(.metadata.namespace) \(.metadata.name)"' \
+  | while read -r ns name; do flux suspend helmrelease "$name" -n "$ns"; done
+# 2. Stop ARC from starting Docker pods.
+kubectl -n actions-runners-docker get autoscalingrunnerset -o name \
+  | xargs -I{} kubectl -n actions-runners-docker patch {} --type merge -p '{"spec":{"maxRunners":0}}'
+# 3. Wait until both commands list nothing, then reboot at once.
+kubectl get pods -n actions-runners-docker
+kubectl get pvc -A | grep openebs-zfs-xfs-16k
+```
+
+Running jobs finish; new jobs wait queued. Repeat step 3 right before the reboot command: the check is only
+true at the moment it runs. After the node is back, undo the pause: `flux resume helmrelease` for each
+release suspended above (it restores `maxRunners` from the values; add `flux reconcile helmrelease <name> -n <ns> --force`
+if a set still shows 0), then remove the annotation from the ResourceSet with
+`kubectl -n flux-system annotate resourceset actions-runner-sets fluxcd.controlplane.io/reconcile-`.
+Not yet probed on the live cluster: run it once on an idle set in a quiet window and note the result here.
 
 PVC writes are outside ephemeral-storage limits and quota. Container writable layers, logs, and the Docker
 socket and externals emptyDirs still use the system disk. A Docker job retains 6Gi ephemeral-storage requests
