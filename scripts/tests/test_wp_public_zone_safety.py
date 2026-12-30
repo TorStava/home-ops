@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("zone_safety", ROOT / "scripts/check-wp-public-zone-safety.py")
@@ -56,8 +57,8 @@ def test_repo_passes():
         ("      - --namespace=network\n", "      - --namespace=\n", "--namespace="),
         ("      - --namespace=network\n", "      - --namespace=network\n      - --managed-record-types=MX\n", "managed-record-types"),
         (
-            "    extraArgs:\n",
-            "    env:\n      - name: EXTERNAL_DNS_REGEX_DOMAIN_FILTER\n        value: \".*\"\n    extraArgs:\n",
+            "    env:\n",
+            "    env:\n      - name: EXTERNAL_DNS_REGEX_DOMAIN_FILTER\n        value: \".*\"\n",
             "EXTERNAL_DNS_REGEX_DOMAIN_FILTER",
         ),
         ("    txtOwnerId: brtest\n", "    txtOwnerId: brtest\n    managedRecordTypes: [MX, TXT, A, CNAME]\n", "values keys"),
@@ -112,22 +113,22 @@ def test_the_main_instance_losing_a_filter_fails(tree):
 
 
 @pytest.mark.parametrize(
-    "old,new",
+    "field,change",
     [
-        ("      - --gateway-name=external\n", "      - --gateway-name=external\n      - --regex-domain-filter=.*\n"),
-        ("      - --gateway-name=external\n", "      - --gateway-name=external\n      - --zone-id-filter=0123\n"),
-        ("      - --gateway-name=external\n", ""),
-        ("    provider: cloudflare\n", "    provider: cloudflare\n    env:\n      - name: EXTERNAL_DNS_REGEX_DOMAIN_FILTER\n        value: .*\n"),
+        ("extraArgs", lambda args: args + ["--regex-domain-filter=.*"]),
+        ("extraArgs", lambda args: args + ["--zone-id-filter=example-id"]),
+        ("extraArgs", lambda args: [a for a in args if a != "--gateway-name=external"]),
+        ("env", lambda env: env + [{"name": "EXTERNAL_DNS_REGEX_DOMAIN_FILTER", "value": ".*"}]),
     ],
 )
-def test_the_main_instance_args_and_env_are_pinned(tree, old, new):
-    p = tree / DNS / "helmrelease.yaml"
-    text = p.read_text()
-    assert old in text
-    if "env:" in new:
-        text = text.replace("    env:\n", "    env0:\n", 1)  # keep one env key only
-    p.write_text(text.replace(old, new, 1))
-    assert problems(tree), "main instance args/env change passed"
+def test_the_main_instance_args_and_env_are_pinned(tree, field, change):
+    path = tree / DNS / "helmrelease.yaml"
+    release = yaml.safe_load(path.read_text())
+    values = release["spec"]["values"]
+    values[field] = change(values[field])
+    path.write_text(yaml.safe_dump(release))
+    failures = problems(tree)
+    assert failures and all(f"cloudflare-dns {field}" in p for p in failures), failures
 
 
 def test_the_main_instance_without_filters_and_owner_fails(tree):
@@ -177,3 +178,158 @@ def test_the_edge_script_accepting_an_apex_fails(tree):
     assert "validate_hosts() {" in text
     p.write_text(text.replace("validate_hosts() {", "validate_hosts() {\n  HOSTS=(${WP_PUBLIC_HOSTS}); return 0", 1))
     assert any("accepts" in x for x in problems(tree))
+
+
+ISSUER = "kubernetes/apps/cert-manager/cert-manager/app/clusterissuer.yaml"
+HOST_B = HOST_A.replace("wptest-a", "wptest-b")
+ZONE = "${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
+
+
+def add_yaml(tree, rel, obj):
+    path = tree / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(obj))
+
+
+@pytest.mark.parametrize("chart", [
+    {"chart": {"spec": {"chart": "external-dns"}}},
+    {"chartRef": {"kind": "OCIRepository", "name": "renamed-chart"}},
+])
+def test_unreviewed_external_dns_chart_outside_dns_dir_fails(tree, chart):
+    add_yaml(tree, "kubernetes/apps/default/other/chart.yaml", {
+        "kind": "OCIRepository", "metadata": {"name": "renamed-chart"},
+        "spec": {"url": "oci://example.com/charts/external-dns"},
+    })
+    add_yaml(tree, "kubernetes/apps/default/other/release.yaml", {
+        "kind": "HelmRelease", "metadata": {"name": "another-dns"}, "spec": chart,
+    })
+    assert any("another-dns" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("key", ["SECRET_CF_ZONE_ID_BRTEST", "CLOUDFLARE_DNS_TOKEN_BRTEST", "cloudflare-dns-brtest-secret"])
+@pytest.mark.parametrize("suffix", ["yaml", "conf"])
+def test_brtest_credentials_outside_release_fail(tree, key, suffix):
+    rel = f"kubernetes/apps/default/other/config.{suffix}"
+    path = tree / rel
+    path.parent.mkdir(parents=True)
+    path.write_text(f'entry: "{key}"\n')
+    assert any(rel in p and key in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("release", ["helmrelease.yaml", BR])
+@pytest.mark.parametrize("field,value", [
+    ("postRenderers", [{"kustomize": {"patches": []}}]),
+    ("valuesFrom", [{"kind": "ConfigMap", "name": "overrides"}]),
+    ("chartRef", {"kind": "OCIRepository", "name": "other"}),
+])
+def test_release_override_fails(tree, release, field, value):
+    path = tree / DNS / release
+    doc = yaml.safe_load(path.read_text())
+    doc["spec"][field] = value
+    path.write_text(yaml.safe_dump(doc))
+    assert any(field in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("target", [{"kind": "HelmRelease"}, {"name": "cloudflare-dns.*"}])
+def test_kustomization_patch_to_release_fails(tree, target):
+    rel = "kubernetes/apps/network/cloudflare-dns/app/kustomization.yaml"
+    path = tree / rel
+    doc = yaml.safe_load(path.read_text())
+    doc["patches"] = [{"target": target, "patch": "- op: remove\n  path: /spec/values/domainFilters"}]
+    path.write_text(yaml.safe_dump(doc))
+    assert any(rel in p and "patches" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("value", [f"admin-{HOST_A}", f"{HOST_A}.example.com", f"prefix#{ZONE}"])
+def test_zone_reference_must_be_exact_host(tree, value):
+    rel = "kubernetes/apps/default/other/config.yaml"
+    add_yaml(tree, rel, {"data": {"host": value}})
+    assert any(rel in p for p in problems(tree))
+
+
+def test_yaml_comments_do_not_count_as_zone_references(tree):
+    rel = "kubernetes/apps/network/comment.yaml"
+    (tree / rel).write_text(f"hostname: {HOST_A} # {ZONE}\n")
+    assert problems(tree) == []
+
+
+def test_clusterissuer_exemption_cannot_be_used_elsewhere(tree):
+    rel = "kubernetes/apps/network/clusterissuer.yaml"
+    add_yaml(tree, rel, {"data": {"host": ZONE}})
+    assert any(rel in p for p in problems(tree))
+
+
+def test_real_clusterissuer_exempts_no_other_fields(tree):
+    with (tree / ISSUER).open("a") as f:
+        f.write(f"\n---\nkind: ConfigMap\ndata:\n  host: '{ZONE}'\n")
+    assert any(ISSUER in p and "zone is named" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("selector", [
+    {"dnsZones": [ZONE]},
+    {"dnsNames": [HOST_A]},
+    {"dnsNames": [HOST_A, HOST_B], "dnsZones": [ZONE]},
+    {},
+])
+def test_issuer_solver_selector_is_pinned(tree, selector):
+    path = tree / ISSUER
+    docs = list(yaml.safe_load_all(path.read_text()))
+    docs[0]["spec"]["acme"]["solvers"][1]["selector"] = selector
+    path.write_text(yaml.safe_dump_all(docs))
+    assert any(ISSUER in p and "selector.dnsNames" in p for p in problems(tree))
+
+
+def test_issuer_cannot_fall_back_to_unrestricted_shared_solver(tree):
+    path = tree / ISSUER
+    docs = list(yaml.safe_load_all(path.read_text()))
+    del docs[0]["spec"]["acme"]["solvers"][0]["selector"]
+    path.write_text(yaml.safe_dump_all(docs))
+    assert any(ISSUER in p and "reviewed shared solver" in p for p in problems(tree))
+
+
+def test_issuer_must_use_dedicated_token(tree):
+    edit(tree, ISSUER, "name: cert-manager-brtest-secret", "name: cert-manager-secret")
+    assert any(ISSUER in p and "its own token" in p for p in problems(tree))
+
+
+def test_required_hosts_in_comments_do_not_count(tree):
+    rel = "kubernetes/apps/kube-system/cilium/gateway/certificate.yaml"
+    edit(tree, rel, f'dnsNames: ["{HOST_A}", "{HOST_B}"]', f'dnsNames: ["{HOST_A}"] # {HOST_B}')
+    assert any(rel in p and "must name exactly" in p for p in problems(tree))
+
+
+def test_chart_source_url_is_pinned(tree):
+    rel = f"{DNS}/ocirepository.yaml"
+    doc = yaml.safe_load((tree / rel).read_text())
+    doc["spec"]["url"] = "oci://example.com/charts/other"
+    add_yaml(tree, rel, doc)
+    assert any("chartRef source" in p for p in problems(tree))
+
+
+def test_helmchart_ref_is_discovered(tree):
+    add_yaml(tree, "kubernetes/apps/default/other/chart.yaml", {
+        "kind": "HelmChart", "metadata": {"name": "renamed-chart"},
+        "spec": {"chart": "external-dns"},
+    })
+    add_yaml(tree, "kubernetes/apps/default/other/release.yaml", {
+        "kind": "HelmRelease", "metadata": {"name": "another-dns"},
+        "spec": {"chartRef": {"kind": "HelmChart", "name": "renamed-chart"}},
+    })
+    assert any("another-dns" in p for p in problems(tree))
+
+
+def test_legacy_strategic_merge_patch_is_rejected(tree):
+    rel = "kubernetes/apps/network/cloudflare-dns/app/kustomization.yaml"
+    path = tree / rel
+    doc = yaml.safe_load(path.read_text())
+    doc["patchesStrategicMerge"] = ["patch.yaml"]
+    path.write_text(yaml.safe_dump(doc))
+    add_yaml(tree, f"{DNS}/patch.yaml", {"kind": "HelmRelease", "metadata": {"name": "cloudflare-dns"},
+                                         "spec": {"values": {"domainFilters": []}}})
+    assert any(rel in p and "patchesStrategicMerge" in p for p in problems(tree))
+
+
+def test_tunnel_sni_does_not_replace_required_ingress_hostname(tree):
+    rel = "kubernetes/apps/network/cloudflare-tunnel/app/resources/config.yaml"
+    edit(tree, rel, f'hostname: "{HOST_A}"', 'hostname: "other.example.com"')
+    assert any(rel in p and "must name exactly" in p for p in problems(tree))

@@ -16,10 +16,20 @@ SECRET_URL = "https://fixtures.example.com/db.sql.gz?token=SUPERSECRET"
 FAKE_KUBECTL = r"""#!/usr/bin/env python3
 import json, os, sys
 a = sys.argv[1:]
-if a[:2] == ["-n", "wp-public"]:
-    a = a[2:]
 log = os.environ["FAKE_LOG"]
 stdin = "" if sys.stdin.isatty() else sys.stdin.read()
+
+def unexpected():
+    open(log, "a").write(json.dumps({"args": a, "stdin": stdin, "unexpected": True}) + "\n")
+    sys.stderr.write("unexpected kubectl call: " + repr(a) + "\n")
+    sys.exit(3)
+
+if a[:2] == ["-n", "wp-public"]:
+    a = a[2:]
+    if not a or a[0] == "proxy" or any(arg in {"-n", "--namespace"} or arg.startswith("--namespace=") for arg in a):
+        unexpected()
+elif a != ["proxy", "--port=0"]:
+    unexpected()
 open(log, "a").write(json.dumps({"args": a, "stdin": stdin}) + "\n")
 verb = a[0]
 state = os.environ["FAKE_STATE"]
@@ -61,6 +71,11 @@ elif verb == "proxy":
     import http.server
     class H(http.server.BaseHTTPRequestHandler):
         def do_DELETE(self):
+            if not self.path.startswith("/api/v1/namespaces/wp-public/secrets/"):
+                open(log, "a").write(json.dumps({"args": ["DELETE", self.path], "unexpected": True}) + "\n")
+                self.send_response(404)
+                self.end_headers()
+                return
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
             open(log, "a").write(json.dumps({"args": ["DELETE", self.path], "stdin": body}) + "\n")
             cur = json.load(open(secretfile)) if os.path.exists(secretfile) else None
@@ -127,8 +142,36 @@ elif verb == "get" and a[1] == "pods" and a[-2:] == ["-o", "name"]:
     sys.exit(1 if os.environ.get("FAKE_POD_LIST_FAIL") else 0)
 elif verb == "get" and a[1] == "pods" and a[-1].startswith("jsonpath="):
     print("wptest-a-reset-pod")
-elif verb == "logs":
+elif verb == "logs" and len(a) == 2 and a[1] in {"job/wptest-a-reset", "job/wptest-b-reset"}:
     print("[1s] done")
+elif verb == "get" and len(a) == 3 and a[1:] in [
+    [kind, site + suffix] for site in ("wptest-a", "wptest-b")
+    for kind, suffix in (("deployment", "-wordpress"), ("statefulset", "-db"))
+]:
+    pass
+elif verb == "scale" and len(a) == 4 and a[1] == "deployment" and a[2] in {"wptest-a-wordpress", "wptest-b-wordpress"} and a[3].startswith("--replicas="):
+    pass
+elif verb == "wait" and (a[1:5] == ["--for=delete", "pod", "-l", "app=x"] or a[1:3] == ["--for=condition=Ready", "pod/wptest-a-reset-pod"]):
+    pass
+elif verb == "rollout" and len(a) == 5 and a[1] == "status" and a[2:4] in [
+    [kind, site + suffix] for site in ("wptest-a", "wptest-b")
+    for kind, suffix in (("deployment", "-wordpress"), ("statefulset", "-db"))
+]:
+    pass
+elif a == ["create", "-f", "-"] and "kind: Job" in stdin and "namespace: wp-public" in stdin:
+    pass
+elif verb == "delete" and a[1] == "job" and a[2] in {"wptest-a-reset", "wptest-b-reset"}:
+    pass
+elif verb == "exec" and a[1:] in [
+    ["-i", "wptest-a-reset-pod", "--", "sh", "-c", "[ -p /scratch/db ] && cat >/scratch/db"],
+    ["-i", "wptest-a-reset-pod", "--", "sh", "-c", "[ -p /scratch/content ] && cat >/scratch/content"],
+    ["wptest-a-reset-pod", "--", "mv", "/scratch/plugin.zip.part", "/scratch/plugin.zip"],
+]:
+    pass
+elif verb == "cp" and len(a) == 4 and a[1] == "--" and a[3] == "wptest-a-reset-pod:/scratch/plugin.zip.part":
+    pass
+else:
+    unexpected()
 """
 
 
@@ -152,6 +195,7 @@ def run(tmp, args, env=None, job_state="ok"):
     }
     p = subprocess.run([str(SCRIPT), *args], env=e, capture_output=True, text=True, timeout=60)
     calls = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+    assert not any(c.get("unexpected") for c in calls), calls
     return p, calls
 
 
@@ -162,6 +206,22 @@ def lock_free(tmp):
 
 def verbs(calls):
     return [" ".join(c["args"][:3]) for c in calls]
+
+
+@pytest.mark.parametrize("args", [
+    ["get", "deployment", "wptest-a-wordpress"],
+    ["-n", "default", "get", "deployment", "wptest-a-wordpress"],
+    ["-n", "wp-public", "unsupported"],
+    ["-n", "wp-public", "get", "deployment", "wptest-a-wordpress", "--namespace=default", "-o", "json"],
+])
+def test_fake_kubectl_rejects_unexpected_calls(tmp_path, args):
+    fake = tmp_path / "kubectl"
+    fake.write_text(FAKE_KUBECTL)
+    log = tmp_path / "log"
+    p = subprocess.run(["python3", str(fake), *args], input="", capture_output=True, text=True,
+                       env={**os.environ, "FAKE_LOG": str(log), "FAKE_STATE": str(tmp_path)})
+    assert p.returncode == 3
+    assert json.loads(log.read_text().splitlines()[-1])["unexpected"]
 
 
 def test_refuses_unknown_site_and_bad_source_before_any_call(tmp_path):
@@ -243,7 +303,9 @@ def test_local_uploads_wait_for_pipes_and_publish_complete_plugin(tmp_path):
 
 
 def test_failure_releases_lock(tmp_path):
-    run(tmp_path, ["wptest-b", "--db", SECRET_URL, "--content", SECRET_URL], job_state="failed")
+    p, calls = run(tmp_path, ["wptest-b", "--db", SECRET_URL, "--content", SECRET_URL], job_state="failed")
+    assert p.returncode != 0 and "stays at 0" in p.stderr
+    assert (tmp_path / "state" / "lock.json").exists()
     assert lock_free(tmp_path)
 
 
@@ -366,10 +428,17 @@ def test_volume_override_is_only_the_sites_own_claim(tmp_path):
 def test_namespace_site_and_image_are_pinned(tmp_path):
     p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL, "--print-job"],
                    env={"WP_PUBLIC_NAMESPACE": "kube-system", "WP_PUBLIC_SITES": "other wptest-a"})
+    assert p.returncode == 0, p.stderr
     assert "namespace: wp-public" in p.stdout
-    p, calls = run(tmp_path, ["other", "--db", SECRET_URL, "--content", SECRET_URL], env={"WP_PUBLIC_SITES": "other"})
+    assert calls == []
+    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL],
+                   env={"WP_PUBLIC_NAMESPACE": "kube-system", "WP_PUBLIC_SITES": "other wptest-a"})
+    assert p.returncode == 0, p.stderr
+    assert any(c["args"][:2] == ["scale", "deployment"] for c in calls)
+    (tmp_path / "other").mkdir()
+    p, calls = run(tmp_path / "other", ["other", "--db", SECRET_URL, "--content", SECRET_URL], env={"WP_PUBLIC_SITES": "other"})
     assert p.returncode != 0 and calls == []
-    p, calls = run(tmp_path, ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env={"WP_PUBLIC_RESET_IMAGE": "evil/image:1"})
+    p, calls = run(tmp_path / "other", ["wptest-a", "--db", SECRET_URL, "--content", SECRET_URL], env={"WP_PUBLIC_RESET_IMAGE": "evil/image:1"})
     assert p.returncode != 0 and calls == []
 
 
