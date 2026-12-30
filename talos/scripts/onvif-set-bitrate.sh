@@ -6,7 +6,7 @@ set -euo pipefail
 #
 # Resolves <profile_token> to its video encoder configuration, fetches that
 # configuration and changes only RateControl/BitrateLimit; every other setting
-# is sent back unchanged.
+# is sent back unchanged. <bitrate_kbps> is 1-100000. Tests: scripts/tests/test_onvif_set_bitrate.py.
 
 HOST="${1:?Usage: $0 <host> <port> <user> <pass> <profile_token> <bitrate>}"
 PORT="${2:?}"
@@ -15,11 +15,14 @@ PASS="${4:?}"
 PROFILE="${5:?}"
 BITRATE="${6:?}"
 
+# 1-100000 kbps. Strip leading zeros and check the length before any arithmetic,
+# so a long digit string cannot overflow 64-bit $(( )) and pass the range check.
+bad_bitrate() { echo "bitrate must be an integer from 1 to 100000 (kbps)" >&2; exit 2; }
 case "$BITRATE" in
-    '' | *[!0-9]*) echo "bitrate must be a positive integer (kbps)" >&2; exit 2 ;;
+    '' | *[!0-9]*) bad_bitrate ;;
 esac
-BITRATE=$((10#$BITRATE))
-[ "$BITRATE" -gt 0 ] || { echo "bitrate must be a positive integer (kbps)" >&2; exit 2; }
+BITRATE="${BITRATE#"${BITRATE%%[!0]*}"}"
+[ -n "$BITRATE" ] && [ "${#BITRATE}" -le 6 ] && [ "$BITRATE" -le 100000 ] || bad_bitrate
 
 ENDPOINT="http://${HOST}:${PORT}/onvif/media_service"
 
