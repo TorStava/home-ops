@@ -72,7 +72,7 @@ One-time setup after the blueprint is live (Settings > General > Security):
 
 1. Authentication: `Oidc`. Authentication Required: `Enabled` (or `Disabled for Local Addresses`).
 2. OIDC Authority: `https://<authentik host>/application/o/whisparr/` (the provider's issuer URL, https only).
-3. Client ID and Client Secret: the `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` fields of the `whisparr` store item.
+3. Client ID and Client Secret: the `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` fields of the `whisparr-oidc` store item.
 4. User: the Operator's Authentik **email**. The provider sends the email as `sub` (Authentik reports
    `email_verified` as false, so Whisparr only matches `sub`). A changed email locks that user out.
 5. Scopes: `openid profile email`. Save, sign out, then sign in again with the Authentik button.
