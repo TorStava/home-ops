@@ -2,7 +2,11 @@
 set -euo pipefail
 
 # Usage: ./onvif-set-bitrate.sh <host> <port> <username> <password> <profile_token> <bitrate_kbps>
-# Example: ./onvif-set-bitrate.sh 192.168.1.157 10080 admin password PROFILE_000 4096
+# Example: ./onvif-set-bitrate.sh 192.0.2.10 10080 admin password PROFILE_000 4096
+#
+# Resolves <profile_token> to its video encoder configuration, fetches that
+# configuration and changes only RateControl/BitrateLimit; every other setting
+# is sent back unchanged.
 
 HOST="${1:?Usage: $0 <host> <port> <user> <pass> <profile_token> <bitrate>}"
 PORT="${2:?}"
@@ -10,6 +14,10 @@ USER="${3:?}"
 PASS="${4:?}"
 PROFILE="${5:?}"
 BITRATE="${6:?}"
+
+case "$BITRATE" in
+    '' | *[!0-9]*) echo "bitrate must be a positive integer (kbps)" >&2; exit 2 ;;
+esac
 
 ENDPOINT="http://${HOST}:${PORT}/onvif/media_service"
 
@@ -35,9 +43,9 @@ gen_ws_security() {
 HEADER
 }
 
-echo "=== Step 1: Getting current encoder configuration for ${HOST}:${PORT} ==="
-
-GET_BODY=$(cat <<SOAP
+# envelope <body-xml>: wrap a body in a SOAP envelope with fresh WS-Security.
+envelope() {
+    cat <<SOAP
 <?xml version="1.0" encoding="UTF-8"?>
 <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
             xmlns:trt="http://www.onvif.org/ver10/media/wsdl"
@@ -46,117 +54,76 @@ GET_BODY=$(cat <<SOAP
 $(gen_ws_security)
   </s:Header>
   <s:Body>
-    <trt:GetVideoEncoderConfiguration>
-      <trt:ConfigurationToken>V_ENC_000</trt:ConfigurationToken>
-    </trt:GetVideoEncoderConfiguration>
+$1
   </s:Body>
 </s:Envelope>
 SOAP
-)
+}
 
-RESPONSE=$(curl -s --connect-timeout 5 \
-    -H "Content-Type: application/soap+xml; charset=utf-8" \
-    -d "$GET_BODY" \
-    "$ENDPOINT")
+# soap <body-xml>: send a request, print the response, fail on transport errors or SOAP faults.
+soap() {
+    local resp
+    resp=$(curl -sS --fail-with-body --connect-timeout 5 --max-time 20 \
+        -H "Content-Type: application/soap+xml; charset=utf-8" \
+        -d "$(envelope "$1")" "$ENDPOINT") || { echo "request failed: $resp" >&2; return 1; }
+    printf '%s' "$resp" | python3 -I -c '
+import sys
+import xml.etree.ElementTree as ET
+root = ET.fromstring(sys.stdin.read())
+if any(e.tag.endswith("}Fault") for e in root.iter()):
+    sys.exit("SOAP fault: " + " ".join(t.strip() for t in root.itertext() if t.strip()))
+' >&2 || return 1
+    printf '%s' "$resp"
+}
 
-echo "$RESPONSE" | python3 -c "
-import sys, xml.dom.minidom
-try:
-    print(xml.dom.minidom.parseString(sys.stdin.read()).toprettyxml(indent='  '))
-except:
-    print('Failed to parse response')
-" 2>/dev/null || echo "$RESPONSE"
+echo "=== Step 1: Resolving profile ${PROFILE} on ${HOST}:${PORT} ==="
+PROFILE_XML=$(soap "<trt:GetProfile><trt:ProfileToken>${PROFILE}</trt:ProfileToken></trt:GetProfile>")
+ENC_TOKEN=$(printf '%s' "$PROFILE_XML" | python3 -I -c '
+import sys
+import xml.etree.ElementTree as ET
+for e in ET.fromstring(sys.stdin.read()).iter():
+    if e.tag.endswith("}VideoEncoderConfiguration") and e.get("token"):
+        print(e.get("token")); break
+')
+[ -n "$ENC_TOKEN" ] || { echo "profile ${PROFILE} has no video encoder configuration" >&2; exit 1; }
+echo "Encoder configuration token: ${ENC_TOKEN}"
 
-echo ""
-echo "=== Step 2: Setting main stream bitrate to ${BITRATE} kbps ==="
+echo "=== Step 2: Fetching current encoder configuration ==="
+CURRENT=$(soap "<trt:GetVideoEncoderConfiguration><trt:ConfigurationToken>${ENC_TOKEN}</trt:ConfigurationToken></trt:GetVideoEncoderConfiguration>")
 
-SET_BODY=$(cat <<SOAP
-<?xml version="1.0" encoding="UTF-8"?>
-<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
-            xmlns:trt="http://www.onvif.org/ver10/media/wsdl"
-            xmlns:tt="http://www.onvif.org/ver10/schema">
-  <s:Header>
-$(gen_ws_security)
-  </s:Header>
-  <s:Body>
-    <trt:SetVideoEncoderConfiguration>
-      <trt:Configuration token="V_ENC_000">
-        <tt:Name>V_ENC_000</tt:Name>
-        <tt:UseCount>1</tt:UseCount>
-        <tt:Encoding>H264</tt:Encoding>
-        <tt:Resolution>
-          <tt:Width>1920</tt:Width>
-          <tt:Height>1080</tt:Height>
-        </tt:Resolution>
-        <tt:Quality>6</tt:Quality>
-        <tt:RateControl>
-          <tt:FrameRateLimit>25</tt:FrameRateLimit>
-          <tt:EncodingInterval>1</tt:EncodingInterval>
-          <tt:BitrateLimit>${BITRATE}</tt:BitrateLimit>
-        </tt:RateControl>
-        <tt:H264>
-          <tt:GovLength>50</tt:GovLength>
-          <tt:H264Profile>Main</tt:H264Profile>
-        </tt:H264>
-        <tt:SessionTimeout>PT60S</tt:SessionTimeout>
-      </trt:Configuration>
-      <trt:ForcePersistence>true</trt:ForcePersistence>
-    </trt:SetVideoEncoderConfiguration>
-  </s:Body>
-</s:Envelope>
-SOAP
-)
+# Rewrite only BitrateLimit; print the Set request body with everything else as returned.
+SET_BODY=$(printf '%s' "$CURRENT" | python3 -I -c '
+import sys
+import xml.etree.ElementTree as ET
+TRT = "http://www.onvif.org/ver10/media/wsdl"
+TT = "http://www.onvif.org/ver10/schema"
+ET.register_namespace("trt", TRT)
+ET.register_namespace("tt", TT)
+cfg = next((e for e in ET.fromstring(sys.stdin.read()).iter() if e.tag.endswith("}Configuration")), None)
+if cfg is None:
+    sys.exit("no Configuration in response")
+limit = cfg.find("{%s}RateControl/{%s}BitrateLimit" % (TT, TT))
+if limit is None:
+    sys.exit("configuration has no RateControl/BitrateLimit")
+print("current BitrateLimit: " + limit.text, file=sys.stderr)
+limit.text = sys.argv[1]
+cfg.tag = "{%s}Configuration" % TRT
+print("<trt:SetVideoEncoderConfiguration>" + ET.tostring(cfg, encoding="unicode")
+      + "<trt:ForcePersistence>true</trt:ForcePersistence></trt:SetVideoEncoderConfiguration>")
+' "$BITRATE")
 
-RESPONSE=$(curl -s --connect-timeout 5 \
-    -H "Content-Type: application/soap+xml; charset=utf-8" \
-    -d "$SET_BODY" \
-    "$ENDPOINT")
+echo "=== Step 3: Setting BitrateLimit to ${BITRATE} kbps ==="
+soap "$SET_BODY" >/dev/null
 
-echo "$RESPONSE" | python3 -c "
-import sys, xml.dom.minidom
-try:
-    print(xml.dom.minidom.parseString(sys.stdin.read()).toprettyxml(indent='  '))
-except:
-    print('Failed to parse response')
-" 2>/dev/null || echo "$RESPONSE"
+echo "=== Step 4: Verifying ==="
+VERIFIED=$(soap "<trt:GetVideoEncoderConfiguration><trt:ConfigurationToken>${ENC_TOKEN}</trt:ConfigurationToken></trt:GetVideoEncoderConfiguration>" |
+    python3 -I -c '
+import sys
+import xml.etree.ElementTree as ET
+for e in ET.fromstring(sys.stdin.read()).iter():
+    if e.tag.endswith("}BitrateLimit"):
+        print(e.text); break
+')
+[ "$VERIFIED" = "$BITRATE" ] || { echo "verification failed: BitrateLimit is '${VERIFIED}'" >&2; exit 1; }
 
-echo ""
-echo "=== Step 3: Verifying new configuration ==="
-
-VERIFY_BODY=$(cat <<SOAP
-<?xml version="1.0" encoding="UTF-8"?>
-<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"
-            xmlns:trt="http://www.onvif.org/ver10/media/wsdl"
-            xmlns:tt="http://www.onvif.org/ver10/schema">
-  <s:Header>
-$(gen_ws_security)
-  </s:Header>
-  <s:Body>
-    <trt:GetVideoEncoderConfiguration>
-      <trt:ConfigurationToken>V_ENC_000</trt:ConfigurationToken>
-    </trt:GetVideoEncoderConfiguration>
-  </s:Body>
-</s:Envelope>
-SOAP
-)
-
-RESPONSE=$(curl -s --connect-timeout 5 \
-    -H "Content-Type: application/soap+xml; charset=utf-8" \
-    -d "$VERIFY_BODY" \
-    "$ENDPOINT")
-
-echo "$RESPONSE" | python3 -c "
-import sys, xml.dom.minidom
-try:
-    print(xml.dom.minidom.parseString(sys.stdin.read()).toprettyxml(indent='  '))
-except:
-    print('Failed to parse response')
-" 2>/dev/null || echo "$RESPONSE"
-
-echo ""
-echo "Done. Changes:"
-echo "  - Bitrate: -> ${BITRATE} kbps"
-echo "  - Quality: -> 6"
-echo "  - FPS: -> 25"
-echo "  - GOP: -> 50 (2s at 25fps)"
-echo "  - EncodingInterval: -> 1"
+echo "Done. BitrateLimit on ${ENC_TOKEN} (profile ${PROFILE}) is now ${BITRATE} kbps; other settings untouched."
