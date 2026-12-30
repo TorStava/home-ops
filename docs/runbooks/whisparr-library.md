@@ -73,15 +73,17 @@ One-time setup after the blueprint is live (Settings > General > Security):
 1. Authentication: `Oidc`. Authentication Required: `Enabled` only. Do not use `Disabled for Local Addresses`: the
    route is internal-only, so every client is on a private address, and with Trusted Networks set (step 2)
    `X-Forwarded-For` carries the client's LAN address, so that option would skip authentication for everyone.
-2. Trusted Networks: `10.42.0.0/16` (the cluster pod network, `clusterPodNets` in `talos/talconfig.yaml`). Whisparr
-   trusts forwarded headers only from these networks (empty means loopback only). The gateway ends TLS and
+2. Trusted Networks: `10.42.0.0/16` (the cluster pod network, `clusterPodNets` in `talos/talconfig.yaml`) plus the
+   node's own address as `/32` (`kubectl get node -o wide`): the gateway proxy runs on the host network, so Whisparr sees
+   the node address, not a pod address. Whisparr trusts forwarded headers only from these networks (empty means
+   loopback only). The setting needs a restart: choose Restart Now, or `kubectl -n downloads rollout restart deployment/whisparr`. The gateway ends TLS and
    forwards plain http, so without this Whisparr builds an `http://` `redirect_uri` and Authentik's strict https
-   match refuses it. After saving, check that the authorize request carries an `https://` `redirect_uri`.
+   match refuses it. After the restart, check that the authorize request carries an `https://` `redirect_uri`.
 3. OIDC Authority: `https://<authentik host>/application/o/whisparr/` (the provider's issuer URL, https only).
 4. Client ID and Client Secret: the `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` fields of the `whisparr-oidc` store item.
 5. User: the Operator's Authentik **email**. The provider sends the email as `sub` (Authentik reports
    `email_verified` as false, so Whisparr only matches `sub`). A changed email locks that user out.
-6. Scopes: `openid profile email`. Save, sign out, then sign in again with the Authentik button.
+6. Scopes: `openid profile email`. Save, restart (step 2), sign out, then sign in again with the Authentik button.
 
 Behaviour: an unauthenticated visit lands on Whisparr's login page with the Authentik button, then the
 Authentik login. Non-Operators are refused by Authentik. An Operator whose email is not the configured user is
