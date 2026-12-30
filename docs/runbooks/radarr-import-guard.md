@@ -1,12 +1,13 @@
 # Radarr import guard
 
-Fake releases (20 to 30 minutes of stills labelled as a full film) must not stay in the library. One layer
-catches them after the grab. Prevention (minimum custom-format score, size limits) is Recyclarr's job and is
+Fake releases (20 to 30 minutes of stills labelled as a full film) must not stay in the library. The import guard
+catches them after the grab, and a read-only sweep (below) re-checks movies imported in the last 2 days every day and the whole library on Sundays. Prevention (minimum custom-format score, size limits) is Recyclarr's job and is
 not covered here.
 
 | Layer | What | Where |
 | --- | --- | --- |
 | On import | A Radarr Custom Script connection runs `radarr-guard.sh` after every import and upgrade. | [radarr-guard.sh](../../kubernetes/apps/downloads/radarr/app/radarr-guard.sh), mounted from the `radarr-guard` ConfigMap at `/scripts` |
+| Sweep | Two read-only CronJobs run the runtime checker: `radarr-sweep` (daily, last 2 days of imports) and `radarr-sweep-full` (Sundays, every movie). They report and never change anything. | [cronjob-sweep.yaml](../../kubernetes/apps/downloads/radarr/app/cronjob-sweep.yaml), see [Runtime sweep](#runtime-sweep-cronjobs) |
 
 A CronJob `radarr-guard-connection` (hourly) creates the "Radarr Guard" connection in Radarr and repairs its
 triggers and script path, because Radarr keeps connections in its database, not in Git.
@@ -68,6 +69,75 @@ Anything but `0` is a dry run: the script probes the file, reads the API and sen
 The `radarr-guard` ExternalSecret ([externalsecret-guard.yaml](../../kubernetes/apps/downloads/radarr/app/externalsecret-guard.yaml))
 reads one field from the secret store (see that manifest for the field): it must hold a token of an ntfy account with write access to topic `downloads`. Until it exists the Radarr pod still
 starts (the Secret is optional) but ntfy messages fail with an `ntfy send failed` log line (a 401/403 from ntfy counts as a failure).
+
+## Runtime sweep (CronJobs)
+
+The guard only sees imports while it runs. A read-only sweep re-checks the library and reports; it never
+deletes or changes anything. It is a pinned copy of the external runtime checker, maintained outside this repo (its
+header docstring is the contract: env, JSON, exit codes). It uses the guard's 70% rule and flags more: real runtime
+under 45 min when the expected one is 60 min or more, Radarr status announced/tba/inCinemas ("impossible WEB"), and a
+Plex duration under 70%. It can therefore flag files the guard keeps.
+
+| CronJob | When (Europe/Oslo) | Scope |
+| --- | --- | --- |
+| `radarr-sweep` | Monday to Saturday 03:30 | movies imported in the last 2 days, Radarr and Radarr 4K |
+| `radarr-sweep-full` | Sundays 04:30 | every movie, Radarr and Radarr 4K |
+
+Both live in [cronjob-sweep.yaml](../../kubernetes/apps/downloads/radarr/app/cronjob-sweep.yaml), run
+`python3 /scripts/radarr-runtime-check --json --4k` (plus `--full`), `concurrencyPolicy: Forbid`, and a deadline
+(30 min daily, 4 h weekly). The media share is mounted read-only at `/mnt/data`, the same path as in the Radarr pods,
+so no `RADARR_PATH_MAP` is set; the first run proves it (see below).
+
+- Image: `docker.io/library/python` (alpine, the pin `plex-courses` uses) for python3 >= 3.11. Radarr's image has no
+  python. `ffprobe` comes from a Kubernetes image volume of `mwader/static-ffmpeg` (same reference as `plex-courses`,
+  bumped by hand, not by Renovate), so no custom image.
+- Secrets: the API keys are read from the existing `radarr-secret` and `radarr-4k-secret`, `NTFY_TOKEN` from the
+  `radarr-guard` Secret (optional), `PLEX_TOKEN` from the small `radarr-sweep` ExternalSecret. Plex is an optional
+  cross-check: if it is unreachable the checker skips that layer and never fails.
+- Alerts: suspects, unreadable files and the checker's own failures arrive as one ntfy message each on topic `downloads`.
+  Exit 0 means the run finished (suspects or not). Exit 2 (Radarr or ffprobe failure, a wrong mount or path map, a
+  failed alert) fails the Job. Usually a ntfy message arrives first: a "runtime check failed" alert for a Radarr or
+  ffprobe failure, but for a wrong mount or path map the message is the "N unreadable" alert. When the alert itself
+  fails (ntfy down, a missing or wrong token) no message arrives and only `KubeJobFailed` signals it; read the Job logs. A failed Job also raises
+  `KubeJobFailed` (Pushover, repeats every 12 h) until the Job is gone: it is kept 1 day (`ttlSecondsAfterFinished`),
+  or clear it at once with `kubectl -n downloads delete job <name>` after reading its logs.
+- A job that never runs is not alerted on: the repo has no CronJob-staleness alert. Check with
+  `kubectl -n downloads get cronjob radarr-sweep radarr-sweep-full` (LAST SCHEDULE). Follow-up, not built here.
+
+### Run now
+
+```sh
+kubectl -n downloads create job --from=cronjob/radarr-sweep sweep-now
+kubectl -n downloads logs job/sweep-now      # the JSON result: checked, unreadable, suspects, plex
+kubectl -n downloads delete job sweep-now
+```
+
+Use `--from=cronjob/radarr-sweep-full` for the full sweep. After the first merge, run the first check from
+`radarr-sweep-full` (the daily job only looks at the last 2 days, so after a quiet period it reports `checked` 0 and
+exits 0, which proves nothing): `checked` must be more than 0 and the Job must exit 0. Exit 2 with the stderr line
+"ffprobe could not read any file of <instance> (check RADARR_PATH_MAP and the media mount)" means the movie path Radarr
+reports differs from `/mnt/data`: add `RADARR_PATH_MAP` / `RADARR_4K_PATH_MAP` (`FROM=TO`) to the env of both
+CronJobs. The alert path is only exercised when there is a suspect or a failure.
+
+### Update the script copy
+
+The script is a pinned copy,
+[radarr-runtime-check.py](../../kubernetes/apps/downloads/radarr/app/radarr-runtime-check.py), in the
+`radarr-runtime-check` ConfigMap. The ConfigMap annotation `home-ops/source-sha` (in
+[kustomization.yaml](../../kubernetes/apps/downloads/radarr/app/kustomization.yaml)) records the commit of the external checker.
+To update:
+
+1. Copy the checker's file at the new commit over `kubernetes/apps/downloads/radarr/app/radarr-runtime-check.py` (the
+   source and fetch command are in the operator's private notes, not in this repo).
+2. Put `<sha>` in `home-ops/source-sha`. Read the new header docstring: if env or exit codes changed, adjust `cronjob-sweep.yaml`.
+3. Open a PR; the Job picks up the new ConfigMap on its next run (no restart needed).
+
+### Undo
+
+Remove `cronjob-sweep.yaml`, `externalsecret-sweep.yaml` and the `radarr-runtime-check` generator from
+`kustomization.yaml` (prune deletes the CronJobs). Pause without a PR:
+`for c in radarr-sweep radarr-sweep-full; do kubectl -n downloads patch cronjob $c -p '{"spec":{"suspend":true}}'; done`. The manifests do not set `suspend`, so Flux does not revert it: the pause lasts
+until you resume with the same patch and `"suspend":false`. Nothing alerts on a forgotten pause.
 
 ## Tests
 
