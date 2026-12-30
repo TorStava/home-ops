@@ -1,5 +1,6 @@
 import importlib.util
 import pathlib
+import pytest
 
 spec = importlib.util.spec_from_file_location(
     "plex_courses", pathlib.Path(__file__).parents[1] / "plex-courses" / "plex_courses.py")
@@ -136,3 +137,45 @@ def test_plan_exclude(tmp_path):
     pc.cmd_plan(argparse.Namespace(src=str(src), from_list=None, out=str(tmp_path / "o"), exclude=["English"]))
     review = (tmp_path / "o" / "review.tsv").read_text()
     assert "Course B" in review and "Course A" not in review
+
+
+def test_prune_refuses_dest_without_marker(tmp_path):
+    src, dest = tmp_path / "src", tmp_path / "dest"
+    _mk(src, "Course/01 a.mp4")
+    _mk(dest, "unrelated/file.txt")
+    with pytest.raises(SystemExit):
+        _apply(src, dest)
+    assert (dest / "unrelated/file.txt").exists()
+    assert not (dest / pc.MARKER).exists()
+
+
+def test_prune_after_marker_and_legacy_manifest(tmp_path):
+    src, dest = tmp_path / "src", tmp_path / "dest"
+    _mk(src, "Course/01 a.mp4")
+    _apply(src, dest)  # empty DEST: allowed, writes the marker
+    assert (dest / pc.MARKER).exists()
+    _mk(dest, "stale/x.txt")
+    _apply(src, dest)
+    assert not (dest / "stale").exists() and (dest / pc.MARKER).exists()
+    (dest / pc.MARKER).unlink()  # legacy mirror: manifest only
+    _mk(dest, "stale/y.txt")
+    _apply(src, dest)
+    assert not (dest / "stale").exists()
+
+
+def test_plain_apply_does_not_adopt_foreign_dest(tmp_path):
+    import argparse
+    src, dest = tmp_path / "src", tmp_path / "dest"
+    _mk(src, "Course/01 a.mp4")
+    _mk(dest, "family/photo.jpg")
+    before = sorted(p.relative_to(dest) for p in dest.rglob("*"))
+    a = argparse.Namespace(src=str(src), dest=str(dest), prune=False, only=None, genre=None, exclude=[])
+    with pytest.raises(SystemExit):
+        pc.cmd_apply(a)
+    assert sorted(p.relative_to(dest) for p in dest.rglob("*")) == before
+    with pytest.raises(SystemExit):
+        _apply(src, dest)
+    assert (dest / "family/photo.jpg").exists()
+    (dest / pc.MARKER).touch()  # explicit adoption
+    _apply(src, dest)
+    assert not (dest / "family/photo.jpg").exists()

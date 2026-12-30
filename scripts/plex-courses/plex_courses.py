@@ -32,6 +32,9 @@ from xml.sax.saxutils import escape
 VIDEO = {".mp4", ".mkv", ".avi", ".webm", ".mov", ".flv", ".wmv", ".m4v", ".ts", ".mpg", ".mpeg"}
 SUBS = {".srt", ".vtt", ".ass", ".ssa"}
 MANIFEST = ".plex-courses-manifest.tsv"
+# Written by apply into a new, empty or already-marked/manifest DEST; apply (with or without
+# --prune) refuses a non-empty DEST that has neither it nor a manifest.
+MARKER = ".plex-courses-mirror"
 # Course cover art at the course root, linked into the show folder as poster.<ext>.
 COVER = re.compile(r"^(poster|cover|folder|show)\.(jpe?g|png)$", re.I)
 
@@ -333,6 +336,14 @@ def cmd_apply(a):
         files = exclude_paths(walk(src), a.exclude)
     except ValueError as err:
         sys.exit(str(err))
+    # A mirror this tool made has the marker (or, from before the marker, a manifest).
+    is_mirror = (not os.path.exists(dest) or not os.listdir(dest)
+                 or os.path.exists(os.path.join(dest, MARKER))
+                 or os.path.exists(os.path.join(dest, MANIFEST)))
+    if not is_mirror:  # exit before any write: plain apply also replaces files at target paths
+        sys.exit(f"refusing apply: DEST is not empty and has no {MARKER} or {MANIFEST}, so it is not a "
+                 "mirror made by this tool (wrong DEST?). To adopt the folder on purpose: touch DEST/"
+                 f"{MARKER} (then apply --prune deletes everything in DEST that the plan does not want)")
     os.makedirs(dest, exist_ok=True)  # an empty plan (everything excluded) still needs its DEST
     shows = make_plan(files)
     if a.genre:  # one category for the whole tree (language courses sit under per-language folders)
@@ -340,6 +351,8 @@ def cmd_apply(a):
             sh["subject"] = a.genre
     if a.only:
         shows = [sh for sh in shows if re.search(a.only, sh["src"], re.I)]
+    with open(os.path.join(dest, MARKER), "w") as m:
+        m.write("mirror made by plex_courses.py apply; --prune only runs where this file or the manifest exists\n")
     drop_reassigned_art(dest, shows)  # after --only: a pilot must not touch shows it skips
     listdir = functools.lru_cache(maxsize=4096)(os.listdir)
     wanted, texts, keep, made, kept = {}, {}, set(), 0, 0
@@ -395,7 +408,7 @@ def cmd_apply(a):
         for root, dirs, files in os.walk(dest, topdown=False):
             for f in files:
                 rel = os.path.relpath(os.path.join(root, f), dest).replace(os.sep, "/")
-                if rel not in wanted and rel != MANIFEST and rel not in texts and rel not in keep:
+                if rel not in wanted and rel not in (MANIFEST, MARKER) and rel not in texts and rel not in keep:
                     os.unlink(os.path.join(root, f))
                     pruned += 1
             if root != dest and not os.listdir(root):
