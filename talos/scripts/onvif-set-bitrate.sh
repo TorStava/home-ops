@@ -65,70 +65,115 @@ $1
 SOAP
 }
 
-# soap <body-xml>: send a request, print the response, fail on transport errors or SOAP faults.
+# Serialize token text before inserting the request into the SOAP envelope.
+get_request() {
+    python3 -I - "$@" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+operation, field, token = sys.argv[1:]
+request = ET.Element("trt:" + operation)
+ET.SubElement(request, "trt:" + field).text = token
+print(ET.tostring(request, encoding="unicode"))
+PY
+}
+
 soap() {
     local resp
     resp=$(curl -sS --fail-with-body --connect-timeout 5 --max-time 20 \
         -H "Content-Type: application/soap+xml; charset=utf-8" \
         -d "$(envelope "$1")" "$ENDPOINT") || { echo "request failed: $resp" >&2; return 1; }
-    printf '%s' "$resp" | python3 -I -c '
-import sys
-import xml.etree.ElementTree as ET
-root = ET.fromstring(sys.stdin.read())
-if any(e.tag.endswith("}Fault") for e in root.iter()):
-    sys.exit("SOAP fault: " + " ".join(t.strip() for t in root.itertext() if t.strip()))
-' >&2 || return 1
     printf '%s' "$resp"
 }
 
-echo "=== Step 1: Resolving profile ${PROFILE} on ${HOST}:${PORT} ==="
-PROFILE_XML=$(soap "<trt:GetProfile><trt:ProfileToken>${PROFILE}</trt:ProfileToken></trt:GetProfile>")
-ENC_TOKEN=$(printf '%s' "$PROFILE_XML" | python3 -I -c '
+# Both encoder reads must select the same configuration and bitrate field.
+media_response() {
+    python3 -I -c '
+import re
 import sys
-import xml.etree.ElementTree as ET
-for e in ET.fromstring(sys.stdin.read()).iter():
-    if e.tag.endswith("}VideoEncoderConfiguration") and e.get("token"):
-        print(e.get("token")); break
-')
-[ -n "$ENC_TOKEN" ] || { echo "profile ${PROFILE} has no video encoder configuration" >&2; exit 1; }
+from xml.dom import XMLNS_NAMESPACE, minidom
+from xml.parsers.expat import ExpatError
+
+SOAP = "http://www.w3.org/2003/05/soap-envelope"
+TRT = "http://www.onvif.org/ver10/media/wsdl"
+TT = "http://www.onvif.org/ver10/schema"
+
+def child(parent, namespace, name):
+    matches = [n for n in parent.childNodes if n.namespaceURI == namespace and n.localName == name]
+    if len(matches) != 1:
+        sys.exit(f"expected one {name} under {parent.nodeName}")
+    return matches[0]
+
+def check_token(node, expected):
+    if node.getAttribute("token") != expected:
+        sys.exit(f"unexpected {node.localName} token")
+
+try:
+    doc = minidom.parse(sys.stdin.buffer)
+except ExpatError as error:
+    sys.exit(f"invalid SOAP response: {error}")
+
+body = child(child(doc, SOAP, "Envelope"), SOAP, "Body")
+if any(n.namespaceURI == SOAP and n.localName == "Fault" for n in body.childNodes):
+    sys.exit("SOAP fault")
+
+action = sys.argv[1]
+if action == "profile":
+    profile = child(child(body, TRT, "GetProfileResponse"), TRT, "Profile")
+    check_token(profile, sys.argv[2])
+    encoder = child(profile, TT, "VideoEncoderConfiguration").getAttribute("token")
+    if not encoder.strip():
+        sys.exit("missing video encoder token")
+    print(encoder)
+    sys.exit()
+if action == "set":
+    child(body, TRT, "SetVideoEncoderConfigurationResponse")
+    sys.exit()
+
+token, bitrate = sys.argv[2:]
+cfg = child(child(body, TRT, "GetVideoEncoderConfigurationResponse"), TRT, "Configuration")
+check_token(cfg, token)
+limit = child(child(cfg, TT, "RateControl"), TT, "BitrateLimit")
+if any(n.nodeType == n.ELEMENT_NODE for n in limit.childNodes):
+    sys.exit("invalid BitrateLimit")
+value = "".join(n.data for n in limit.childNodes if n.nodeType in (n.TEXT_NODE, n.CDATA_SECTION_NODE)).strip()
+if not re.fullmatch(r"[+-]?[0-9]+", value):
+    sys.exit("invalid BitrateLimit")
+if action == "verify":
+    if int(value) != int(bitrate):
+        sys.exit(f"verification failed: BitrateLimit is {value}")
+    sys.exit()
+
+print("current BitrateLimit: " + value, file=sys.stderr)
+while limit.firstChild:
+    limit.removeChild(limit.firstChild)
+limit.appendChild(doc.createTextNode(bitrate))
+
+# Keep original prefixes, including those in QName values such as xsi:type.
+# Copy inherited declarations nearest first so local bindings take precedence.
+parent = cfg.parentNode
+while parent.nodeType == parent.ELEMENT_NODE:
+    for attr in parent.attributes.values():
+        if attr.namespaceURI == XMLNS_NAMESPACE and not cfg.hasAttribute(attr.name):
+            cfg.setAttributeNS(XMLNS_NAMESPACE, attr.name, attr.value)
+    parent = parent.parentNode
+print("<trt:SetVideoEncoderConfiguration>" + cfg.toxml()
+      + "<trt:ForcePersistence>true</trt:ForcePersistence></trt:SetVideoEncoderConfiguration>")
+' "$@"
+}
+
+echo "=== Step 1: Resolving profile ${PROFILE} on ${HOST}:${PORT} ==="
+GET_PROFILE=$(get_request GetProfile ProfileToken "$PROFILE")
+ENC_TOKEN=$(soap "$GET_PROFILE" | media_response profile "$PROFILE")
 echo "Encoder configuration token: ${ENC_TOKEN}"
 
 echo "=== Step 2: Fetching current encoder configuration ==="
-CURRENT=$(soap "<trt:GetVideoEncoderConfiguration><trt:ConfigurationToken>${ENC_TOKEN}</trt:ConfigurationToken></trt:GetVideoEncoderConfiguration>")
-
-# Rewrite only BitrateLimit; print the Set request body with everything else as returned.
-SET_BODY=$(printf '%s' "$CURRENT" | python3 -I -c '
-import sys
-import xml.etree.ElementTree as ET
-TRT = "http://www.onvif.org/ver10/media/wsdl"
-TT = "http://www.onvif.org/ver10/schema"
-ET.register_namespace("trt", TRT)
-ET.register_namespace("tt", TT)
-cfg = next((e for e in ET.fromstring(sys.stdin.read()).iter() if e.tag.endswith("}Configuration")), None)
-if cfg is None:
-    sys.exit("no Configuration in response")
-limit = cfg.find("{%s}RateControl/{%s}BitrateLimit" % (TT, TT))
-if limit is None:
-    sys.exit("configuration has no RateControl/BitrateLimit")
-print("current BitrateLimit: " + limit.text, file=sys.stderr)
-limit.text = sys.argv[1]
-cfg.tag = "{%s}Configuration" % TRT
-print("<trt:SetVideoEncoderConfiguration>" + ET.tostring(cfg, encoding="unicode")
-      + "<trt:ForcePersistence>true</trt:ForcePersistence></trt:SetVideoEncoderConfiguration>")
-' "$BITRATE")
+GET_CONFIG=$(get_request GetVideoEncoderConfiguration ConfigurationToken "$ENC_TOKEN")
+SET_BODY=$(soap "$GET_CONFIG" | media_response update "$ENC_TOKEN" "$BITRATE")
 
 echo "=== Step 3: Setting BitrateLimit to ${BITRATE} kbps ==="
-soap "$SET_BODY" >/dev/null
+soap "$SET_BODY" | media_response set
 
 echo "=== Step 4: Verifying ==="
-VERIFIED=$(soap "<trt:GetVideoEncoderConfiguration><trt:ConfigurationToken>${ENC_TOKEN}</trt:ConfigurationToken></trt:GetVideoEncoderConfiguration>" |
-    python3 -I -c '
-import sys
-import xml.etree.ElementTree as ET
-for e in ET.fromstring(sys.stdin.read()).iter():
-    if e.tag.endswith("}BitrateLimit"):
-        print(e.text); break
-')
-[ "$VERIFIED" = "$BITRATE" ] || { echo "verification failed: BitrateLimit is '${VERIFIED}'" >&2; exit 1; }
-
-echo "Done. BitrateLimit on ${ENC_TOKEN} (profile ${PROFILE}) is now ${BITRATE} kbps; other settings untouched."
+soap "$GET_CONFIG" | media_response verify "$ENC_TOKEN" "$BITRATE"
+echo "Done. BitrateLimit on ${ENC_TOKEN} (profile ${PROFILE}) is now ${BITRATE} kbps."

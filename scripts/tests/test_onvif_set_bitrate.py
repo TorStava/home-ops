@@ -6,7 +6,6 @@ RateControl/BitrateLimit changes and that HTTP and SOAP faults fail the script.
 """
 
 import base64
-import copy
 import hashlib
 import shutil
 import subprocess
@@ -14,6 +13,7 @@ import threading
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from xml.sax.saxutils import quoteattr
 
 import pytest
 
@@ -25,19 +25,22 @@ TT = "http://www.onvif.org/ver10/schema"
 WSSE = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
 WSU = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"
 VENDOR = "urn:example:vendor"
+XSI = "http://www.w3.org/2001/XMLSchema-instance"
 
 USER, PASS = "admin", "pass word"
 PROFILE, ENC_TOKEN = "PROFILE_B", "VEC_B"
 
-CONFIG = f"""<trt:Configuration xmlns:trt="{TRT}" xmlns:tt="{TT}" xmlns:v="{VENDOR}" token="{ENC_TOKEN}">
+def configuration(token=ENC_TOKEN):
+    return f"""<trt:Configuration token={quoteattr(token)}>
 <tt:Name>sub</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>H264</tt:Encoding>
 <tt:Resolution><tt:Width>640</tt:Width><tt:Height>360</tt:Height></tt:Resolution>
 <tt:Quality>3</tt:Quality>
 <tt:RateControl><tt:FrameRateLimit>12</tt:FrameRateLimit><tt:EncodingInterval>1</tt:EncodingInterval><tt:BitrateLimit>512</tt:BitrateLimit></tt:RateControl>
 <tt:H264><tt:GovLength>24</tt:GovLength><tt:H264Profile>Main</tt:H264Profile></tt:H264>
 <tt:SessionTimeout>PT60S</tt:SessionTimeout>
-<v:Extension><v:SmartCodec>on</v:SmartCodec></v:Extension>
+<v:Extension><v:SmartCodec xmlns:xsi="{XSI}" xsi:type="v:CodecMode">on</v:SmartCodec></v:Extension>
 </trt:Configuration>"""
+
 
 pytestmark = pytest.mark.skipif(
     not all(shutil.which(t) for t in ("bash", "curl", "openssl")),
@@ -45,8 +48,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def envelope(body):
-    return f'<?xml version="1.0"?><s:Envelope xmlns:s="{S}" xmlns:trt="{TRT}" xmlns:tt="{TT}"><s:Body>{body}</s:Body></s:Envelope>'
+def envelope(body, header=""):
+    return (
+        f'<s:Envelope xmlns:s="{S}" xmlns:trt="{TRT}" xmlns:tt="{TT}" xmlns:v="{VENDOR}">'
+        f"<s:Header>{header}</s:Header><s:Body>{body}</s:Body></s:Envelope>"
+    )
 
 
 FAULT = envelope("<s:Fault><s:Code><s:Value>s:Sender</s:Value></s:Code><s:Reason><s:Text>nope</s:Text></s:Reason></s:Fault>")
@@ -55,8 +61,12 @@ FAULT = envelope("<s:Fault><s:Code><s:Value>s:Sender</s:Value></s:Code><s:Reason
 class Camera:
     """State shared by the handler: the stored config and how to misbehave."""
 
-    def __init__(self, fail_set=None, clamp=None):
-        self.config = ET.fromstring(CONFIG)
+    def __init__(self, fail_set=None, clamp=None, profile=PROFILE, encoder=ENC_TOKEN):
+        self.profile = self.returned_profile = profile
+        self.encoder = encoder
+        self.config = configuration(encoder)
+        self.header = ""
+        self.readback_token = None
         self.fail_set = fail_set  # None, "http500" or "fault200"
         self.clamp = clamp
         self.set_bodies = []
@@ -75,26 +85,32 @@ class Camera:
         if not self.auth_ok(root):
             return 400, FAULT
         op = root.find(f"{{{S}}}Body")[0]
-        name = op.tag.split("}")[1]
-        if name == "GetProfile":
-            if op.findtext(f"{{{TRT}}}ProfileToken") != PROFILE:
+        if op.tag == f"{{{TRT}}}GetProfile":
+            if op.findtext(f"{{{TRT}}}ProfileToken") != self.profile:
                 return 400, FAULT
             return 200, envelope(
-                f'<trt:GetProfileResponse><trt:Profile token="{PROFILE}"><tt:Name>b</tt:Name>'
-                f'<tt:VideoEncoderConfiguration token="{ENC_TOKEN}"><tt:Name>sub</tt:Name></tt:VideoEncoderConfiguration>'
-                "</trt:Profile></trt:GetProfileResponse>"
+                f"<trt:GetProfileResponse><trt:Profile token={quoteattr(self.returned_profile)}><tt:Name>b</tt:Name>"
+                f"<tt:VideoEncoderConfiguration token={quoteattr(self.encoder)}><tt:Name>sub</tt:Name></tt:VideoEncoderConfiguration>"
+                "</trt:Profile></trt:GetProfileResponse>", self.header,
             )
-        if name == "GetVideoEncoderConfiguration":
-            if op.findtext(f"{{{TRT}}}ConfigurationToken") != ENC_TOKEN:
+        if op.tag == f"{{{TRT}}}GetVideoEncoderConfiguration":
+            if op.findtext(f"{{{TRT}}}ConfigurationToken") != self.encoder:
                 return 400, FAULT
-            body = ET.tostring(self.config, encoding="unicode")
-            return 200, envelope(f"<trt:GetVideoEncoderConfigurationResponse>{body}</trt:GetVideoEncoderConfigurationResponse>")
-        if name == "SetVideoEncoderConfiguration":
-            self.set_bodies.append(op)
+            return 200, envelope(
+                f"<trt:GetVideoEncoderConfigurationResponse>{self.config}</trt:GetVideoEncoderConfigurationResponse>",
+                self.header,
+            )
+        if op.tag == f"{{{TRT}}}SetVideoEncoderConfiguration":
+            self.set_bodies.append(raw)
             # Apply before any failure, so the read-back passes and only the fault check can fail the run.
-            self.config = copy.deepcopy(op.find(f"{{{TRT}}}Configuration"))
+            config = op.find(f"{{{TRT}}}Configuration")
+            if config.get("token") != self.encoder:
+                return 400, FAULT
+            if self.readback_token is not None:
+                config.set("token", self.readback_token)
             if self.clamp is not None:
-                self.config.find(f"{{{TT}}}RateControl/{{{TT}}}BitrateLimit").text = str(self.clamp)
+                config.find(f"{{{TT}}}RateControl/{{{TT}}}BitrateLimit").text = str(self.clamp)
+            self.config = ET.tostring(config, encoding="unicode")
             if self.fail_set == "http500":
                 return 500, FAULT
             if self.fail_set == "fault200":
@@ -119,7 +135,7 @@ def run(camera, bitrate, profile=PROFILE):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
     try:
         return subprocess.run(
             ["bash", str(SCRIPT), "127.0.0.1", str(server.server_port), USER, PASS, profile, bitrate],
@@ -139,12 +155,65 @@ def test_changes_only_bitrate_limit():
     done = run(camera, "004096")
     assert done.returncode == 0, done.stdout + done.stderr
     assert len(camera.set_bodies) == 1
-    op = camera.set_bodies[0]
+    raw = camera.set_bodies[0]
+    op = ET.fromstring(raw).find(f"{{{S}}}Body/{{{TRT}}}SetVideoEncoderConfiguration")
     assert op.findtext(f"{{{TRT}}}ForcePersistence") == "true"
     sent = op.find(f"{{{TRT}}}Configuration")
-    expected = ET.fromstring(CONFIG)
+    expected = ET.fromstring(envelope(configuration())).find(f"{{{S}}}Body/{{{TRT}}}Configuration")
     expected.find(f"{{{TT}}}RateControl/{{{TT}}}BitrateLimit").text = "4096"
     assert canonical(sent) == canonical(expected)
+    # Resolving the QName against the actual wire XML catches a dangling prefix in xsi:type.
+    wire = ET.canonicalize(raw, qname_aware_attrs={f"{{{XSI}}}type"})
+    assert f'xmlns:v="{VENDOR}"' in wire and 'xsi:type="v:CodecMode"' in wire
+    assert "other settings untouched" not in done.stdout
+
+
+def test_escaped_profile_and_encoder_tokens():
+    camera = Camera(profile="profile&<B>", encoder='video&"B"')
+    done = run(camera, "4096", profile=camera.profile)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(camera.set_bodies) == 1
+
+
+@pytest.mark.parametrize("mismatch", ["profile", "encoder", "readback"])
+def test_wrong_token_fails(mismatch):
+    camera = Camera()
+    if mismatch == "profile":
+        camera.returned_profile = "PROFILE_A"
+    elif mismatch == "encoder":
+        camera.config = configuration("VEC_A")
+    else:
+        camera.readback_token = "VEC_A"
+    done = run(camera, "4096")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert len(camera.set_bodies) == (1 if mismatch == "readback" else 0)
+    assert "Done." not in done.stdout
+
+
+def test_header_cannot_select_another_encoder_or_configuration():
+    camera = Camera()
+    camera.header = '<tt:VideoEncoderConfiguration token="VEC_A"/>' + configuration("VEC_A")
+    done = run(camera, "4096")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(camera.set_bodies) == 1
+
+
+@pytest.mark.parametrize("config", [
+    configuration() + configuration("VEC_A"),
+    configuration().replace("tt:RateControl", "v:RateControl"),
+    configuration().replace("tt:BitrateLimit", "v:BitrateLimit"),
+])
+def test_ambiguous_or_missing_configuration_path_prevents_write(config):
+    camera = Camera()
+    camera.config = config
+    done = run(camera, "4096")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert camera.set_bodies == []
+
+
+def test_equivalent_numeric_readback_succeeds():
+    done = run(Camera(clamp="004096"), "4096")
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 @pytest.mark.parametrize("fail_set,message", [("http500", "request failed"), ("fault200", "SOAP fault")])
@@ -162,8 +231,11 @@ def test_unknown_profile_fails():
     assert camera.set_bodies == []
 
 
-def test_clamped_value_fails_verification():
-    done = run(Camera(clamp=2048), "4096")
+@pytest.mark.parametrize("header", ["", "<v:BitrateLimit>4096</v:BitrateLimit>", "<tt:BitrateLimit>4096</tt:BitrateLimit>"])
+def test_clamped_value_fails_verification(header):
+    camera = Camera(clamp=2048)
+    camera.header = header
+    done = run(camera, "4096")
     assert done.returncode == 1, done.stdout + done.stderr
     assert "verification failed" in done.stderr
 

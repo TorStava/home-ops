@@ -20,9 +20,13 @@ They need no cluster or credentials. The CI Check Script Tests workflow runs the
 that change files under `scripts/` or modify `talos/scripts/onvif-set-bitrate.sh`, the runner manifests
 or the workflow itself.
 
-The ONVIF tests use a mock camera to verify that only the selected encoder's `BitrateLimit` changes
-and that HTTP errors and SOAP faults fail the script. The runner test uses `kubectl kustomize` to
-compare generated chart and image versions with the controller and existing runner.
+The ONVIF tests use a mock camera to check profile and encoder tokens, including tokens that need
+XML escaping. They inspect the outgoing XML to verify that only `RateControl/BitrateLimit` changes
+and vendor namespace bindings survive. The script checks the selected encoder's bitrate on readback.
+Unrelated SOAP headers cannot mask a different value. HTTP errors and SOAP faults fail the run.
+
+The runner test uses `kubectl kustomize` to compare generated chart and image versions with the
+controller and existing runner.
 
 ## Run every check before you push
 

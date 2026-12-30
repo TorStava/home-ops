@@ -68,6 +68,15 @@ def test_missing_tool_skips_and_strict_fails(tmp_path):
     assert "1 failed: kubeconform" in strict.stderr
 
 
+def test_script_tests_require_openssl(tmp_path):
+    script = fake_repo(tmp_path)
+    for tool in ("kubectl", "jq", "curl"):
+        (tmp_path / tool).symlink_to(sys.executable)
+    result = run(script, "--strict", "script-tests", path=str(tmp_path))
+    assert lines(result) == ["SKIP script-tests: openssl not found"]
+    assert result.returncode == 1
+
+
 def test_unknown_check_or_option_is_a_usage_error_before_any_check(tmp_path):
     script = fake_repo(tmp_path, failing=set(STUBBED))
     for args in (["no-such-check"], ["--bogus"]):
