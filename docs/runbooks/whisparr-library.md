@@ -60,3 +60,27 @@ The script's tests: `sh scripts/tests/whisparr-setup-test.sh` (needs `jq`; a stu
 ## API key does not match the store item (HTTP 401)
 
 Whisparr 2.3 keeps its API key in `config.xml` on the config volume and ignores `WHISPARR__AUTH__APIKEY`. On a fresh volume the generated key then differs from the store item, and the setup Job gets 401. Fix once: write the store key into `<ApiKey>` in `/config/config.xml` (inside the pod, never printing it) and restart the Deployment. The volume is backed up, so the key survives a restore.
+
+## Sign-in with Authentik (OIDC)
+
+Whisparr 2.3 has native OIDC. Authentik lets only the **Operators** group reach the application (blueprint
+`app-whisparr`), and Whisparr then admits exactly **one** configured user. It cannot check a group. Whisparr
+reads the OIDC settings from `config.xml` on the config volume (set in the UI, kept by the volume backup). It
+ignores `WHISPARR__AUTH__*` and any OIDC environment variable, so Git cannot set them.
+
+One-time setup after the blueprint is live (Settings > General > Security):
+
+1. Authentication: `Oidc`. Authentication Required: `Enabled` (or `Disabled for Local Addresses`).
+2. OIDC Authority: `https://<authentik host>/application/o/whisparr/` (the provider's issuer URL, https only).
+3. Client ID and Client Secret: the `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` fields of the `whisparr` store item.
+4. User: the Operator's Authentik **email**. The provider sends the email as `sub` (Authentik reports
+   `email_verified` as false, so Whisparr only matches `sub`). A changed email locks that user out.
+5. Scopes: `openid profile email`. Save, sign out, then sign in again with the Authentik button.
+
+Behaviour: an unauthenticated visit lands on Whisparr's login page with the Authentik button, then the
+Authentik login. Non-Operators are refused by Authentik. An Operator whose email is not the configured user is
+refused by Whisparr (`/login?ssoFailed=true`).
+
+In-cluster clients (Prowlarr, the download clients, the `whisparr-setup` Job) send `X-Api-Key`. That scheme
+does not use OIDC, so they keep working. Lockout fix: edit `<AuthenticationMethod>` in `/config/config.xml`
+(inside the pod) to `external` and restart.

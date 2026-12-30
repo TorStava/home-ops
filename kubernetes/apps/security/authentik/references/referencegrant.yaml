@@ -111,20 +111,3 @@ spec:
     - group: ''
       kind: Service
       name: ${AUTH_SVC}
----
-# yaml-language-server: $schema=https://schemas.tholinka.dev/gateway.networking.k8s.io/referencegrant_v1beta1.json
-# Lets apps in downloads route their hostname through the authentik embedded
-# outpost (proxy provider), e.g. downloads/whisparr.
-apiVersion: gateway.networking.k8s.io/v1beta1
-kind: ReferenceGrant
-metadata:
-  name: downloads-httproute-ref-authentik-outpost
-spec:
-  from:
-    - group: gateway.networking.k8s.io
-      kind: HTTPRoute
-      namespace: downloads
-  to:
-    - group: ''
-      kind: Service
-      name: ${AUTH_SVC}
