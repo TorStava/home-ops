@@ -22,6 +22,7 @@ spec:
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
+          enableServiceLinks: false # the service env vars (SABNZBD_PORT=tcp://...) clash with the script settings
           securityContext:
             seccompProfile: { type: RuntimeDefault }
             runAsNonRoot: true
@@ -73,6 +74,7 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
+      enableServiceLinks: false # the service env vars (SABNZBD_PORT=tcp://...) clash with the script settings
       securityContext:
         seccompProfile: { type: RuntimeDefault }
         runAsNonRoot: true
