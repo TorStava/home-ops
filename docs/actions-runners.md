@@ -52,7 +52,7 @@ Use `openebs-zfs-16k-scratch` or `openebs-zfs-128k-scratch` for rebuildable work
 Both classes reclaim their datasets on claim deletion. Application and CNPG data belong on the data
 pool. Workload migration to the scratch classes is a separate rollout from creating the StorageClasses.
 
-Check `zpool status zfspv-scratch` on the node with the ZFS tools and use `zpool list zfspv-scratch`
+Check `zpool status zfspv-scratch` in the [ZFS debug pod](builders.md#zfs-debug-pod) and use `zpool list zfspv-scratch`
 for raw pool size. Use `zfs list -p -o name,used,available zfspv-scratch` for the used and available
 bytes reported by OpenEBS and used by the alerts. ZFS available space accounts for the slop reserve.
 `ScratchPoolSpaceHigh` warns below 30% free and `ScratchPoolSpaceCritical` fires below 10% free, each

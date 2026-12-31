@@ -22,7 +22,7 @@ Use `openebs-zfs-16k-scratch` (16k record size) or `openebs-zfs-128k-scratch` (1
 for rebuildable scratch PVCs. Both classes are thin-provisioned with a Delete reclaim policy.
 Keep application and CNPG data on the data pool. Changing the workload storage class is a separate rollout.
 
-Check the pool with `zpool status zfspv-scratch` on the node using the ZFS tools, and use
+Check the pool with `zpool status zfspv-scratch` in the [ZFS debug pod](#zfs-debug-pod), and use
 `zpool list zfspv-scratch` for raw pool size. For the capacity used by the alerts, run
 `zfs list -p -o name,used,available zfspv-scratch`, which reports used and available bytes with the
 slop reserve accounted for. The `ScratchPoolSpaceHigh` (below 30% free) and
