@@ -136,7 +136,8 @@ jobs:
             CLUSTER_LB_IMMICH: "192.0.2.10"
             CLUSTER_LB_FORGEJO: "192.0.2.12"
             CLUSTER_LB_TDARR: "192.0.2.11"
-            # Kubeconform substitutes these values as YAML. Keep the list and inner quotes.
+            # check-kubeconform.py substitutes these values into the render as YAML text.
+            # kubeconform and flux-local do not. Keep the list and inner quotes.
             CNPG_DISABLED_SERVICES: "['ro', 'r']"
             CNPG_IMAGE: "ghcr.io/cloudnative-pg/postgresql:16"
             CNPG_LIMITS_MEMORY: "512Mi"
@@ -337,7 +338,9 @@ jobs:
             CLUSTER_LB_IMMICH: "192.0.2.10"
             CLUSTER_LB_FORGEJO: "192.0.2.12"
             CLUSTER_LB_TDARR: "192.0.2.11"
-            # Kubeconform substitutes these values as YAML. Keep the list and inner quotes.
+            # This copy mirrors the first one, which check-kubeconform.py reads. The diff
+            # job only sees flux-local's placeholder markers. The quotes stay only so the
+            # 2 copies keep the same values.
             CNPG_DISABLED_SERVICES: "['ro', 'r']"
             CNPG_IMAGE: "ghcr.io/cloudnative-pg/postgresql:16"
             CNPG_LIMITS_MEMORY: "512Mi"
