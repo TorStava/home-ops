@@ -82,7 +82,6 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | authentik | security | postgres-init | external | no | yes | database/postgres-cluster, openebs-system/openebs |
 | trivy-operator | security | trivy, trivy-operator | internal | no | yes | observability/kube-prometheus-stack |
 | actual | self-hosted | actual-server | internal | yes | yes | volsync-system/volsync |
-| affine | self-hosted | affine, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
 | afterword | self-hosted | afterword, curl, postgres-init | external | no | yes | database/postgres-cluster |
 | audiobookshelf | self-hosted | audiobookshelf | internal | yes | yes | volsync-system/volsync |
 | bambu-studio | self-hosted | bambustudio, gossa | internal | yes | yes | volsync-system/volsync |
@@ -91,7 +90,6 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | browserless | self-hosted | chromium | — | yes | no | volsync-system/volsync |
 | changedetection | self-hosted | — | internal | yes | yes | self-hosted/browserless, self-hosted/ntfy, volsync-system/volsync |
 | collabora | self-hosted | code | external | no | yes | — |
-| docmost | self-hosted | docmost, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
 | drawio | self-hosted | drawio | internal | no | yes | — |
 | excalidraw | self-hosted | excalidraw | internal | no | yes | openebs-system/openebs |
 | firefly-iii | self-hosted | alpine, core, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, observability/keda, openebs-system/openebs, volsync-system/volsync |
@@ -106,7 +104,6 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | homepage | self-hosted | homepage | internal | no | yes | — |
 | immich | self-hosted | immich-pet-tagger | external, internal | yes | yes | database/cnpg-crds, database/dragonfly-cluster, observability/keda, openebs-system/openebs, self-hosted/immich, self-hosted/immich-init, self-hosted/postgres-immich, volsync-system/volsync |
 | it-tools | self-hosted | it-tools | internal | no | yes | — |
-| jellyfin | self-hosted | jellyfin | internal | yes | yes | volsync-system/volsync |
 | joplin | self-hosted | postgres-init, server | internal | no | yes | database/postgres-cluster |
 | karakeep | self-hosted | karakeep, karakeep-chrome, meilisearch | internal | yes | yes | volsync-system/volsync |
 | localai | self-hosted | localai | internal | yes | yes | volsync-system/volsync |

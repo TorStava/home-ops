@@ -122,7 +122,6 @@ Each row gives the explicit timeout, wait setting, health-check presence, and de
 | `kubernetes/apps/security/authentik/ks.yaml` | `authentik-references` | 5m | unset | — | — |
 | `kubernetes/apps/security/trivy-operator/ks.yaml` | `trivy-operator` | 10m | unset | — | observability/kube-prometheus-stack |
 | `kubernetes/apps/self-hosted/actual/ks.yaml` | `actual` | 5m | false | — | volsync-system/volsync |
-| `kubernetes/apps/self-hosted/affine/ks.yaml` | `affine` | 5m | false | — | database/dragonfly-cluster, volsync-system/volsync, database/postgres-cluster |
 | `kubernetes/apps/self-hosted/afterword/ks.yaml` | `afterword` | 5m | unset | — | database/postgres-cluster |
 | `kubernetes/apps/self-hosted/audiobookshelf/ks.yaml` | `audiobookshelf` | 5m | false | — | volsync-system/volsync |
 | `kubernetes/apps/self-hosted/bambu-studio/ks.yaml` | `bambu-studio` | 5m | false | — | volsync-system/volsync |
@@ -130,7 +129,6 @@ Each row gives the explicit timeout, wait setting, health-check presence, and de
 | `kubernetes/apps/self-hosted/bookorbit/ks.yaml` | `bookorbit` | 5m | unset | — | volsync-system/volsync, database/postgres-cluster |
 | `kubernetes/apps/self-hosted/browserless/ks.yaml` | `browserless` | 5m | false | — | volsync-system/volsync |
 | `kubernetes/apps/self-hosted/collabora/ks.yaml` | `collabora` | 5m | unset | — | — |
-| `kubernetes/apps/self-hosted/docmost/ks.yaml` | `docmost` | 5m | unset | — | volsync-system/volsync, database/postgres-cluster, database/dragonfly-cluster |
 | `kubernetes/apps/self-hosted/drawio/ks.yaml` | `drawio` | 5m | unset | — | — |
 | `kubernetes/apps/self-hosted/excalidraw/ks.yaml` | `excalidraw` | 5m | false | — | openebs-system/openebs |
 | `kubernetes/apps/self-hosted/firefly-iii/ks.yaml` | `firefly-iii` | 5m | false | — | observability/keda, openebs-system/openebs, database/postgres-cluster, database/dragonfly-cluster, volsync-system/volsync |
@@ -146,7 +144,6 @@ Each row gives the explicit timeout, wait setting, health-check presence, and de
 | `kubernetes/apps/self-hosted/immich/ks.yaml` | `immich-pet-tagger` | 5m | unset | — | self-hosted/immich |
 | `kubernetes/apps/self-hosted/immich/ks.yaml` | `immich` | 5m | unset | — | observability/keda, database/dragonfly-cluster, self-hosted/postgres-immich |
 | `kubernetes/apps/self-hosted/it-tools/ks.yaml` | `it-tools` | 5m | unset | — | — |
-| `kubernetes/apps/self-hosted/jellyfin/ks.yaml` | `jellyfin` | 5m | false | — | volsync-system/volsync |
 | `kubernetes/apps/self-hosted/joplin/ks.yaml` | `joplin` | 5m | unset | — | database/postgres-cluster |
 | `kubernetes/apps/self-hosted/karakeep/ks.yaml` | `karakeep` | 5m | false | — | volsync-system/volsync |
 | `kubernetes/apps/self-hosted/localai/ks.yaml` | `localai` | 5m | false | — | volsync-system/volsync |

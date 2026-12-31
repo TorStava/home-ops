@@ -105,12 +105,10 @@ instead, see [Backups](backups.md). Cache and metrics volumes are not backed up 
 | observability | `prometheus-kube-prometheus-stack-db-…` | openebs-zfs-128k | 50 | 7.12 | 14 | no | yes | metrics, rebuilt |
 | observability | `storage-loki-0` | openebs-zfs-128k | 50 | 2.75 | 5 | yes | yes |  |
 | self-hosted | `actual` | openebs-zfs-128k | 5 | 0.02 | 0 | yes | yes |  |
-| self-hosted | `affine` | openebs-zfs-128k | 10 | 0.00 | 0 | yes | yes |  |
 | self-hosted | `audiobookshelf` | openebs-zfs-128k | 5 | 0.12 | 2 | yes | yes |  |
 | self-hosted | `bambu-studio` | openebs-zfs-128k | 20 | 0.49 | 2 | yes | yes |  |
 | self-hosted | `bookorbit` | openebs-zfs-128k | 5 | 3.03 | 61 | yes | yes |  |
 | self-hosted | `browserless` | openebs-zfs-128k | 2 | - | - | yes | no | ORPHAN: app uses only emptyDir |
-| self-hosted | `docmost` | openebs-zfs-128k | 10 | 0.00 | 0 | yes | yes |  |
 | self-hosted | `firefly-iii` | openebs-zfs-128k | 5 | 0.00 | 0 | yes | yes |  |
 | self-hosted | `forgejo` | openebs-zfs-128k | 50 | 1.24 | 2 | yes | yes |  |
 | self-hosted | `freshrss` | openebs-zfs-128k | 2 | 0.02 | 1 | yes | yes |  |
@@ -119,8 +117,6 @@ instead, see [Backups](backups.md). Cache and metrics volumes are not backed up 
 | self-hosted | `immich-ml-cache` | openebs-zfs-256k | 25 | 18.60 | 74 | no | yes | cache |
 | self-hosted | `immich-pet-tagger` | openebs-zfs-256k | 10 | 0.00 | 0 | no | yes | VolSync sources-only since #1637; see backups.md |
 | self-hosted | `immich-photos` | immich-nfs | 931.32 | 868.76 | 93 | no | yes | NFS; see note below |
-| self-hosted | `jellyfin` | openebs-zfs-128k | 20 | 7.68 | 38 | yes | yes |  |
-| self-hosted | `jellyfin-cache` | openebs-zfs-128k | 5 | 0.00 | 0 | no | yes | cache |
 | self-hosted | `karakeep` | openebs-zfs-128k | 5 | 0.03 | 1 | yes | yes |  |
 | self-hosted | `localai` | openebs-zfs-128k | 30 | 9.72 | 32 | yes | yes |  |
 | self-hosted | `mkfd` | openebs-zfs-128k | 1 | 0.00 | 0 | no | yes | VolSync sources-only since #1637; see backups.md |
