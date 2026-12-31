@@ -7,7 +7,8 @@
 #      matched by implementation or name
 #   3. Whisparr registered in Prowlarr Apps (full sync); an application sync runs only when it was added
 # Every failure exits non-zero with one line saying why (the Job then fails and KubeJobFailed fires).
-# The keys come from the environment (secretRef) and reach curl through stdin, never argv, never a log.
+# The keys come from the environment (secretRef). They reach curl through stdin and jq through its environment:
+# never a process argv, never a log.
 # Runbook: docs/runbooks/whisparr-library.md.
 
 : "${WHISPARR_URL:=http://whisparr.downloads.svc.cluster.local}"
@@ -125,9 +126,11 @@ ensure_client() {
   if [ "$_have" -gt 0 ]; then log "download client $_name present"; return 0; fi
   _base=$(printf '%s' "$SCHEMA" | jq -c --arg i "$_impl" '[.[] | select(.implementation == $i)] | first // empty')
   [ -n "$_base" ] || die "Whisparr has no $_impl download client type"
-  _want=$(printf '%s' "$_base" | jq -c --arg n "$_name" --arg h "$_host" --argjson p "$_port" \
-    --arg k "$_key" --arg u "$_user" --arg pw "$_pass" --arg c "$WHISPARR_CATEGORY" '
-    . + {name: $n, enable: true}
+  # Key, user and password reach jq through its environment (env.NAME), not its argv.
+  _want=$(printf '%s' "$_base" | WS_KEY=$_key WS_USER=$_user WS_PASS=$_pass jq -c --arg n "$_name" --arg h "$_host" \
+    --argjson p "$_port" --arg c "$WHISPARR_CATEGORY" '
+    env.WS_KEY as $k | env.WS_USER as $u | env.WS_PASS as $pw
+    | . + {name: $n, enable: true}
     | (if has("removeCompletedDownloads") then .removeCompletedDownloads = true else . end)
     | .fields |= map(
         if .name == "host" then .value = $h
@@ -159,8 +162,9 @@ ensure_prowlarr_app() {
   papi GET /api/v1/applications/schema || die "cannot read the Prowlarr application schema (HTTP $API_CODE)"
   _base=$(printf '%s' "$API_BODY" | jq -c '[.[] | select(.implementation == "Whisparr")] | first // empty')
   [ -n "$_base" ] || die "Prowlarr has no Whisparr application type"
-  _want=$(printf '%s' "$_base" | jq -c --arg w "$WHISPARR_URL" --arg p "$PROWLARR_URL" --arg k "$WHISPARR_API_KEY" '
-    . + {name: "Whisparr", syncLevel: "fullSync"}
+  _want=$(printf '%s' "$_base" | WS_KEY=$WHISPARR_API_KEY jq -c --arg w "$WHISPARR_URL" --arg p "$PROWLARR_URL" '
+    env.WS_KEY as $k
+    | . + {name: "Whisparr", syncLevel: "fullSync"}
     | .fields |= map(
         if .name == "prowlarrUrl" then .value = $p
         elif .name == "baseUrl" then .value = $w
