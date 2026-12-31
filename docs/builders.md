@@ -37,8 +37,19 @@ If the scratch pool needs to be rolled back or rebuilt, drain builder and runner
 workload storage changes and delete the disposable scratch claims. Wait for their PVs and datasets
 to be reclaimed. Verify the pool contains only rebuildable data, then rebuild it:
 
-1. "On the node" means a debug pod on Talos, which has no shell. Start a privileged debug pod with the ZFS
-   tools on the node, as in the `zpool status` step of [Actions runners](actions-runners.md).
+1. <a id="zfs-debug-pod"></a>"On the node" means a debug pod on Talos, which has no shell. The ZFS tools
+   come from the `siderolabs/zfs` system extension and live in the host's `/usr/local/sbin`. Start a
+   privileged debug pod on the node and enter the host mount namespace:
+
+   ```sh
+   kubectl debug -n kube-system -it --profile=sysadmin --image=docker.io/library/alpine:latest node/<node>
+   # inside the pod:
+   nsenter --mount=/proc/1/ns/mnt -- /usr/local/sbin/zpool status zfspv-scratch
+   ```
+
+   Prefix every `zpool` and `zfs` command in this section with `nsenter --mount=/proc/1/ns/mnt --`, and
+   use `/dev/disk/by-id/` paths as seen by the host. Exit the shell and delete the debug pod
+   (`kubectl delete pod -n kube-system <node-debugger-pod>`) when done.
 2. Record the two member disks with `zpool status zfspv-scratch` before destroying the pool, and note
    their stable names under `/dev/disk/by-id/`. Then `zpool destroy zfspv-scratch`.
 3. Recreate it with the same mirror and properties:
@@ -51,10 +62,6 @@ to be reclaimed. Verify the pool contains only rebuildable data, then rebuild it
 4. Check `zpool status zfspv-scratch`, then confirm OpenEBS sees the pool again with
    `kubectl get zfsnode -n openebs-system -o yaml`: the pool is listed under `pools` with `free` and `used`.
 5. Resume the scratch workloads and recreate scratch through the Jobs and PVCs that use it.
-
-Before merge: pool verified live Mon 28 Dec 2026. The `zfspv-scratch` pool exists, the `ZFSNode` lists it
-with about 430 GiB free, the live CRD has `pools[].free` and `used`, and the five `openebs-zfs-*`
-StorageClasses are present.
 
 ## Dedicated work disk
 
