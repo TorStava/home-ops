@@ -6,8 +6,9 @@ record or rule outside `wptest-a.<zone>` and `wptest-b.<zone>`. Static, no clust
 
 1. external-dns: the main instance must not list the zone at all. Exactly one instance (`cloudflare-dns-brtest`)
    lists it, with exactly the two exact-host filters, `upsert-only`, its own `txtOwnerId`, source `crd` only, one
-   namespace, and no regex, exclude or zone-wide filter argument. Discover all external-dns charts,
-   forbid overrides of the reviewed releases and reserve the test zone credentials for their intended use.
+   namespace, and no regex, exclude or zone-wide filter argument. Discover all external-dns charts (also inside
+   ResourceSets), allow only the reviewed chart sources and templated references, forbid overrides of the reviewed
+   releases and reserve the test zone credentials and the shared DNS token for their intended use.
 2. Cloudflare rules: `scripts/wp-public-edge plan` for example hosts must scope both expressions to the two names,
    and the script must refuse an apex, a `www` name, a third name or two zones.
 3. Everything else that names the zone (DNSEndpoint, tunnel ingress, gateway listeners, certificate) lists only
@@ -37,10 +38,22 @@ TOKEN_KEYS = re.compile(
     r"[A-Z_]*(?:CF|CLOUDFLARE)_[A-Z_]*BRTEST[A-Z_]*TOKEN|"
     r"[A-Z_]*BRTEST[A-Z_]*(?:CF|CLOUDFLARE)_[A-Z_]*TOKEN|cloudflare-dns-brtest-secret)"
 )
-# The token that actually reaches the test zone is the shared external-dns one: only the two reviewed releases
-# (and the ExternalSecret that creates it) may name it, so no other instance can borrow it.
+# The shared Cloudflare token can reach the test zone. Its Secret name is reserved to the two reviewed releases and
+# the ExternalSecret that creates it; its field in the secret store is reserved to the two ExternalSecrets that read
+# it today. Neither stops a new Secret that copies the token by another route on its own, so check_store_item also
+# limits how an ExternalSecret may read the store item that holds it.
 SHARED_DNS_SECRET = "cloudflare-dns-secret"
 SHARED_DNS_SECRET_PATHS = {f"{DNS_DIR}/{f}" for f in ("helmrelease.yaml", "helmrelease-brtest.yaml", "externalsecret.yaml")}
+DNS_STORE_FIELD = "CLOUDFLARE_DNS_TOKEN"
+DNS_STORE_FIELD_PATHS = {f"{DNS_DIR}/externalsecret.yaml", "kubernetes/apps/cert-manager/cert-manager/app/externalsecret.yaml"}
+DNS_STORE_ITEM = "cloudflare"
+# A Flux ResourceSet template can compute a chart source or reference, which no static check can follow. These are
+# the reviewed templated values (path, kind, field, value); any other templated chart source or reference fails.
+REVIEWED_TEMPLATED = {
+    ("kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml", "OCIRepository", "spec", "<< inputs.chart | toJson >>"),
+    ("kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml", "HelmRelease", "chartRef.name",
+     "gha-runner-scale-set-repo-<< $id >><< $suffix >>"),
+}
 ACME_SECRET = "cert-manager-brtest-secret"
 ACME_TOKEN = "CERT_MANAGER_BRTEST_API_TOKEN"
 ISSUER_SECRET_PATH = "kubernetes/apps/cert-manager/cert-manager/app/externalsecret.yaml"
@@ -48,6 +61,11 @@ HOST_PATTERN = re.compile(r"wptest-[ab]\.\$\{" + VAR + r":-brtest\.invalid\}")
 BRTEST_RELEASE = "cloudflare-dns-brtest"
 FORBIDDEN_ARGS = ("--regex-domain-filter", "--exclude-domains", "--regex-domain-exclusion", "--domain-filter")
 MAIN_RELEASE = "cloudflare-dns"
+# The only external-dns chart sources: anything else could be swapped in under a templated reference.
+REVIEWED_DNS_SOURCES = {
+    ("OCIRepository", MAIN_RELEASE, f"{DNS_DIR}/ocirepository.yaml"),
+    ("OCIRepository", "pihole-external-dns", "kubernetes/apps/network/pihole-external-dns/app/ocirepository.yaml"),
+}
 # The shared sync instance: its zones are pinned so removing or emptying the filters (which would make it
 # manage every zone the token reaches, the test zone included) fails. Changing this set is a reviewed edit here.
 MAIN_FILTERS = {
@@ -117,6 +135,24 @@ def chart_is_external_dns(chart: str) -> bool:
     return bool(re.fullmatch(r"external-dns(?::[^/]+|@[^/]+|-[0-9][^/]*\.tgz)?", name))
 
 
+TEMPLATE_LINE = re.compile(r"\s*(?:<<.*?>>\s*)+")
+
+
+def template_documents(text):
+    """The documents in a string, or None. A ResourceSet template is read with its `<< >>` action-only lines
+    dropped (both branches of an if are kept), so its resources are checked like plain ones."""
+    try:
+        return list(yaml.load_all(text, Loader=Loader))
+    except yaml.YAMLError:
+        pass
+    if "<<" not in text:
+        return None
+    try:
+        return list(yaml.load_all("\n".join(l for l in text.splitlines() if not TEMPLATE_LINE.fullmatch(l)), Loader=Loader))
+    except yaml.YAMLError:
+        return None
+
+
 def nested_documents(value, depth=0):
     """Every mapping at any depth, including documents inside a string (a ResourceSet resourcesTemplate)."""
     if depth > 40:
@@ -129,37 +165,80 @@ def nested_documents(value, depth=0):
         for item in value:
             yield from nested_documents(item, depth + 1)
     elif isinstance(value, str) and "\n" in value:
-        try:
-            parsed = list(yaml.load_all(value, Loader=Loader))
-        except yaml.YAMLError:
-            return  # a template that is not plain YAML is still covered by the credential reservation
-        for item in parsed:
+        # A resourcesTemplate that cannot be read at all fails in check_templates.
+        for item in template_documents(value) or []:
             yield from nested_documents(item, depth + 1)
 
 
-def external_dns_releases(manifests):
-    manifests = [(path, nested) for path, doc in manifests for nested in nested_documents(doc)]
-    sources = set()
-    for _, doc in manifests:
-        if not isinstance(doc, dict) or not isinstance(doc.get("metadata"), dict):
-            continue
-        kind = doc.get("kind")
-        spec = doc.get("spec") or {}
-        if (kind == "OCIRepository" and chart_is_external_dns(spec.get("url", ""))) or (
-            kind == "HelmChart" and chart_is_external_dns(spec.get("chart", ""))
+def mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def chart_fields(doc):
+    """(field, value) for every field of a chart source or HelmRelease that picks the chart."""
+    kind, spec = str(doc.get("kind")), doc.get("spec")
+    if kind in {"OCIRepository", "HelmChart"} and not isinstance(spec, dict):
+        yield "spec", spec
+    spec = mapping(spec)
+    if kind == "OCIRepository":
+        yield "url", spec.get("url", "")
+    elif kind == "HelmChart":
+        yield "chart", spec.get("chart", "")
+        yield "sourceRef.name", mapping(spec.get("sourceRef")).get("name", "")
+    elif kind == "HelmRelease":
+        ref = spec.get("chartRef")
+        yield "chartRef", ref if not isinstance(ref, dict) else ""
+        yield "chartRef.kind", mapping(ref).get("kind", "")
+        yield "chartRef.name", mapping(ref).get("name", "")
+        chart = mapping(mapping(spec.get("chart")).get("spec"))
+        yield "chart.spec.chart", chart.get("chart", "")
+        yield "chart.spec.sourceRef.name", mapping(chart.get("sourceRef")).get("name", "")
+
+
+def flat(manifests):
+    return [(path, nested) for path, doc in manifests for nested in nested_documents(doc)
+            if isinstance(nested.get("metadata"), dict)]
+
+
+def external_dns_sources(manifests):
+    for path, doc in flat(manifests):
+        spec = mapping(doc.get("spec"))
+        if (doc.get("kind") == "OCIRepository" and chart_is_external_dns(spec.get("url", ""))) or (
+            doc.get("kind") == "HelmChart" and chart_is_external_dns(spec.get("chart", ""))
         ):
-            sources.add((kind, doc["metadata"].get("name")))
-    for path, doc in manifests:
-        if not isinstance(doc, dict) or doc.get("kind") != "HelmRelease" or not isinstance(doc.get("metadata"), dict):
+            yield path, doc
+
+
+def external_dns_releases(manifests):
+    sources = {(doc["kind"], doc["metadata"].get("name")) for _, doc in external_dns_sources(manifests)}
+    for path, doc in flat(manifests):
+        if doc.get("kind") != "HelmRelease":
             continue
-        name = doc["metadata"]["name"]
-        spec = doc.get("spec") or {}
-        ref = spec.get("chartRef") or {}
-        chart = (spec.get("chart") or {}).get("spec") or {}
+        name = doc["metadata"].get("name")
+        spec = mapping(doc.get("spec"))
+        ref = mapping(spec.get("chartRef"))
+        chart = mapping(mapping(spec.get("chart")).get("spec"))
         if name in {MAIN_RELEASE, BRTEST_RELEASE} or chart_is_external_dns(chart.get("chart", "")) or chart_is_external_dns(ref.get("name", "")) or (
             ref.get("kind"), ref.get("name")
         ) in sources:
             yield path, doc
+
+
+def check_templates(manifests, problems: list[str]) -> None:
+    """A templated chart source or reference can resolve to external-dns: allow only the reviewed ones."""
+    for path, doc in manifests:
+        for item in nested_documents(doc):
+            text = item.get("resourcesTemplate")
+            if isinstance(text, str) and template_documents(text) is None:
+                problems.append(f"{path}: a resourcesTemplate this check cannot read (it must be YAML once its `<< >>` action-only lines are dropped)")
+    for path, doc in flat(manifests):
+        for field, value in chart_fields(doc):
+            if (value and not isinstance(value, str)) or "<<" in str(value):
+                if not isinstance(value, str) or (path, doc["kind"], field, value) not in REVIEWED_TEMPLATED:
+                    problems.append(f"{path}: {doc['kind']} {field} is templated ({str(value)[:60]!r}); only the reviewed templated chart sources and references are allowed")
+    for path, doc in external_dns_sources(manifests):
+        if (doc["kind"], doc["metadata"].get("name"), path) not in REVIEWED_DNS_SOURCES:
+            problems.append(f"{path}: unreviewed external-dns chart source {doc['kind']} {doc['metadata'].get('name')}")
 
 
 def check_external_dns(manifests, problems: list[str]) -> None:
@@ -276,6 +355,8 @@ def check_zone_names(manifests, problems: list[str]) -> None:
                 problems.append(f"{path}: {ZONE_KEY} is reserved for {BRTEST_RELEASE}")
             if not is_brtest and (token := TOKEN_KEYS.search(value)):
                 problems.append(f"{path}: {token.group()} is reserved for {BRTEST_RELEASE}")
+            if DNS_STORE_FIELD in value and path not in DNS_STORE_FIELD_PATHS:
+                problems.append(f"{path}: {DNS_STORE_FIELD} is reserved for the two reviewed ExternalSecrets that read it")
             if SHARED_DNS_SECRET in value and path not in SHARED_DNS_SECRET_PATHS:
                 problems.append(f"{path}: {SHARED_DNS_SECRET} is reserved for the two reviewed external-dns releases")
             if ACME_TOKEN in value or ACME_SECRET in value:
@@ -301,6 +382,48 @@ def check_zone_names(manifests, problems: list[str]) -> None:
                     names.append(name)
         if sorted(names) != sorted(HOSTS):
             problems.append(f"{rel}: must name exactly {sorted(HOSTS)} for the test zone in {field}")
+
+
+# In an ExternalSecret template, only `.NAME` field reads and plain functions: `index`, `range`, `$` or a bare `.`
+# could read the shared DNS token without naming it.
+TEMPLATE_ACTION = re.compile(r"\{\{(.*?)\}\}", re.S)
+UNSAFE_TEMPLATE = re.compile(r"\b(?:index|range|with|template|include|define|block|get|pick|values|keys|toYaml|toJson\s+\.)\b|\$|\.(?![A-Za-z_])")
+
+
+def check_store_item(manifests, problems: list[str]) -> None:
+    """The store item that holds the shared DNS token may reach a Secret only through named template fields."""
+    for path, doc in manifests:
+        for item in nested_documents(doc):
+            if str(item.get("kind")) not in {"ExternalSecret", "ClusterExternalSecret"}:
+                continue
+            spec = mapping(item.get("spec"))
+            spec = mapping(spec.get("externalSecretSpec")) if item["kind"] == "ClusterExternalSecret" else spec
+            data_from = spec.get("dataFrom") if isinstance(spec.get("dataFrom"), list) else []
+            data = spec.get("data") if isinstance(spec.get("data"), list) else []
+            name = mapping(item.get("metadata")).get("name")
+            if any(isinstance(d, dict) and "find" in d for d in data_from):
+                problems.append(f"{path}: ExternalSecret {name} must not use dataFrom.find (it can select the {DNS_STORE_ITEM!r} store item)")
+            if any(mapping(mapping(d).get("remoteRef")).get("key") == DNS_STORE_ITEM for d in data):
+                problems.append(f"{path}: ExternalSecret {name} must not read the {DNS_STORE_ITEM!r} store item through data.remoteRef (the provider returns the whole item)")
+            extracts = [mapping(d) for d in data_from if mapping(mapping(d).get("extract")).get("key") == DNS_STORE_ITEM]
+            if not extracts:
+                continue
+            template = mapping(mapping(spec.get("target")).get("template"))
+            fields = template.get("data")
+            why = []
+            if any("rewrite" in d for d in extracts):
+                why.append("no rewrite")
+            if "templateFrom" in template or template.get("mergePolicy", "Replace") != "Replace":
+                why.append("no templateFrom or merge policy")
+            if not isinstance(fields, dict) or not fields:
+                why.append("a template.data that names its fields")
+            else:
+                for value in fields.values():
+                    for action in TEMPLATE_ACTION.findall(str(value)):
+                        if UNSAFE_TEMPLATE.search(action):
+                            why.append(f"only .NAME reads in template.data, got {{{{{action.strip()[:40]}}}}}")
+            if why:
+                problems.append(f"{path}: ExternalSecret {name} extracts the {DNS_STORE_ITEM!r} store item, so it needs {', '.join(why)}")
 
 
 def check_issuer(manifests, problems: list[str]) -> None:
@@ -366,7 +489,11 @@ def check_patches(root: Path, manifests, problems: list[str]) -> None:
             return True  # a selector we cannot read is treated as matching everything
 
     def read(base: Path, ref):
-        return base.parent.joinpath(ref).read_text()
+        # A file we cannot read gives no target, which is treated as matching everything.
+        try:
+            return base.parent.joinpath(str(ref)).read_text()
+        except OSError:
+            return ""
 
     def body_lists(body):
         """Patch lists planted inside a patch body: spec.patches in a merge patch, or a JSON patch op."""
@@ -375,11 +502,13 @@ def check_patches(root: Path, manifests, problems: list[str]) -> None:
                 if isinstance(item.get(field), list):
                     yield field, item[field], item.get("targetNamespace")
             op_path = str(item.get("path", ""))
+            value = item.get("value")
             for field in PATCH_FIELDS:
-                if op_path.endswith(f"/{field}") and isinstance(item.get("value"), list):
-                    yield field, item["value"], None
-                if op_path.endswith(f"/{field}/-") and item.get("value") is not None:
-                    yield field, [item["value"]], None
+                if op_path.endswith(f"/{field}") and isinstance(value, list):
+                    yield field, value, None
+                # One element: appended (/-) or set at an index (/0), as a single patch.
+                if re.search(rf"/{field}/(?:\d+|-)$", op_path) and value is not None:
+                    yield field, [value], None
 
     def check_list(path, base, field, patches, namespace, depth=0):
         for patch in patches or []:
@@ -414,17 +543,31 @@ def check_patches(root: Path, manifests, problems: list[str]) -> None:
                 for inner_field, inner, inner_ns in body_lists(body):
                     check_list(path, base, f"{field} (nested {inner_field})", inner, inner_ns, depth + 1)
 
+    def replacements(base, entries):
+        """Inline replacements, and the ones in a replacements file (Kustomize takes a list or a single object)."""
+        for replacement in entries if isinstance(entries, list) else [entries]:
+            if isinstance(replacement, dict) and "path" in replacement and "targets" not in replacement:
+                loaded = yaml.load(read(base, replacement["path"]), Loader=Loader)
+                loaded = loaded if isinstance(loaded, list) else [loaded]
+                for item in loaded:
+                    # A shape we cannot read is treated as targeting everything.
+                    yield item if isinstance(item, dict) and isinstance(item.get("targets"), list) else {"targets": [{}]}
+            elif isinstance(replacement, dict):
+                yield replacement
+
     base_of = lambda path: root / path
-    for path, doc in manifests:
-        if not isinstance(doc, dict) or doc.get("kind") not in {"Kustomization", "Component"}:
+    # Every Kustomization or Component at any depth: a ResourceSet's resources or resourcesTemplate can hold a
+    # Flux Kustomization with its own patches.
+    for path, doc in ((path, item) for path, top in manifests for item in nested_documents(top)):
+        if str(doc.get("kind")) not in {"Kustomization", "Component"}:
             continue
         spec = doc.get("spec", doc)
+        if not isinstance(spec, dict):
+            continue
         for field in PATCH_FIELDS:
             check_list(path, base_of(path), field, spec.get(field), spec.get("targetNamespace"))
-        for replacement in spec.get("replacements") or []:
-            if isinstance(replacement, dict) and "path" in replacement and "targets" not in replacement:
-                replacement = yaml.safe_load(read(base_of(path), replacement["path"])) or {}
-            for target in (replacement.get("targets") or []) if isinstance(replacement, dict) else []:
+        for replacement in replacements(base_of(path), spec.get("replacements") or []):
+            for target in replacement.get("targets") or []:
                 select = target.get("select") if isinstance(target, dict) else None
                 if could_target(select or {}, spec.get("targetNamespace")):
                     problems.append(f"{path}: replacements must not target the reviewed external-dns releases, chart or ClusterIssuer")
@@ -478,6 +621,8 @@ def run(root: Path) -> list[str]:
     check_zone_names(manifests, problems)
     check_issuer(manifests, problems)
     check_patches(root, manifests, problems)
+    check_templates(manifests, problems)
+    check_store_item(manifests, problems)
     check_edge(root, problems)
     return problems
 

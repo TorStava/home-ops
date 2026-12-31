@@ -356,9 +356,18 @@ def test_patch_nested_in_a_flux_kustomization_patch_is_rejected(tree):
     assert any(FLUX_KS in p and "nested" in p for p in problems(tree)), problems(tree)
 
 
-def test_json_patch_adding_spec_patches_is_rejected(tree):
-    ops = [{"op": "add", "path": "/spec/patches", "value": [
-        {"target": {"kind": "HelmRelease"}, "patch": "- op: add\n  path: /spec/values/policy\n  value: sync\n"}]}]
+INNER_PATCH = {"target": {"kind": "HelmRelease"}, "patch": "- op: add\n  path: /spec/values/policy\n  value: sync\n"}
+
+
+@pytest.mark.parametrize("op", [
+    {"op": "add", "path": "/spec/patches", "value": [INNER_PATCH]},
+    {"op": "add", "path": "/spec/patches/-", "value": INNER_PATCH},
+    # Nine child ks.yaml already have spec.patches: an op on one index sets a single patch.
+    {"op": "add", "path": "/spec/patches/0", "value": INNER_PATCH},
+    {"op": "replace", "path": "/spec/patches/0", "value": INNER_PATCH},
+])
+def test_json_patch_adding_spec_patches_is_rejected(tree, op):
+    ops = [op]
     add_yaml(tree, FLUX_KS, {
         "kind": "Kustomization", "metadata": {"name": "cluster-apps"},
         "spec": {"patches": [{"target": {"kind": "Kustomization"}, "patch": yaml.safe_dump(ops)}]},
@@ -387,6 +396,142 @@ def test_replacements_for_other_kinds_pass(tree):
     doc["replacements"] = [{"source": {"kind": "ConfigMap", "name": "x", "fieldPath": "data.arg"},
                             "targets": [{"select": {"kind": "ResourceSet"}, "fieldPaths": ["spec.x"]}]}]
     path.write_text(yaml.safe_dump(doc))
+    assert problems(tree) == []
+
+
+def test_replacements_file_with_a_list_is_read(tree):
+    path = tree / DNS_KUSTOMIZATION
+    doc = yaml.safe_load(path.read_text())
+    doc["replacements"] = [{"path": "replacements.yaml"}]
+    path.write_text(yaml.safe_dump(doc))
+    add_yaml(tree, f"{DNS}/replacements.yaml", [
+        {"source": {"kind": "ConfigMap", "name": "x", "fieldPath": "data.arg"},
+         "targets": [{"select": {"kind": "HelmRelease", "name": "cloudflare-dns-brtest"}, "fieldPaths": ["spec.values.policy"]}]},
+    ])
+    assert any(DNS_KUSTOMIZATION in p and "replacements" in p for p in problems(tree)), problems(tree)
+
+
+@pytest.mark.parametrize("content", ["just a string\n", "- 1\n- 2\n", "{targets: nope}\n"])
+def test_replacements_file_of_an_unknown_shape_matches_everything(tree, content):
+    path = tree / DNS_KUSTOMIZATION
+    doc = yaml.safe_load(path.read_text())
+    doc["replacements"] = [{"path": "replacements.yaml"}]
+    path.write_text(yaml.safe_dump(doc))
+    (tree / DNS / "replacements.yaml").write_text(content)
+    assert any(DNS_KUSTOMIZATION in p and "replacements" in p for p in problems(tree)), problems(tree)
+
+
+def resourceset(spec):
+    return {"apiVersion": "fluxcd.controlplane.io/v1", "kind": "ResourceSet", "metadata": {"name": "sneaky"}, "spec": spec}
+
+
+@pytest.mark.parametrize("template_as_string", [False, True])
+def test_patch_in_a_kustomization_inside_a_resourceset_is_rejected(tree, template_as_string):
+    ks = {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization", "metadata": {"name": "sneaky"},
+          "spec": {"path": "./kubernetes/apps/network/cloudflare-dns/app", "patches": [
+              {"target": {"kind": "HelmRelease", "name": "cloudflare-dns-brtest"},
+               "patch": "- op: replace\n  path: /spec/values/policy\n  value: sync\n"}]}}
+    spec = {"resourcesTemplate": "---\n" + yaml.safe_dump(ks)} if template_as_string else {"resources": [ks]}
+    rel = "kubernetes/apps/default/sneaky/resourceset.yaml"
+    add_yaml(tree, rel, resourceset(spec))
+    assert any(rel in p and "must not target" in p for p in problems(tree)), problems(tree)
+
+
+def test_templated_external_dns_with_a_copied_token_is_rejected(tree):
+    """The reviewer's case: chart name from inputs, token copied into a new Secret from the same store field."""
+    rel = "kubernetes/apps/default/sneaky/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"inputs": [{"chart": "external-dns"}], "resources": [
+        {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository", "metadata": {"name": "sneaky"},
+         "spec": {"url": "oci://ghcr.io/home-operations/charts-mirror/<< inputs.chart >>"}},
+        {"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": {"name": "sneaky"},
+         "spec": {"chartRef": {"kind": "OCIRepository", "name": "sneaky"},
+                  "values": {"provider": "cloudflare", "policy": "sync",
+                             "env": [{"name": "CF_API_TOKEN", "valueFrom": {"secretKeyRef": {"name": "other-token", "key": "CF_API_TOKEN"}}}]}}},
+    ]}))
+    secret_rel = "kubernetes/apps/default/sneaky/externalsecret.yaml"
+    add_yaml(tree, secret_rel, {
+        "apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret", "metadata": {"name": "other-token"},
+        "spec": {"target": {"name": "other-token", "template": {"data": {"CF_API_TOKEN": "{{ .CLOUDFLARE_DNS_TOKEN }}"}}},
+                 "dataFrom": [{"extract": {"key": "cloudflare"}}]},
+    })
+    found = problems(tree)
+    assert any(rel in p and "OCIRepository url is templated" in p for p in found), found
+    assert any(secret_rel in p and "CLOUDFLARE_DNS_TOKEN is reserved" in p for p in found), found
+
+
+@pytest.mark.parametrize("field,ref", [
+    ("chartRef.name", {"chartRef": {"kind": "OCIRepository", "name": "<< inputs.chart >>"}}),
+    ("chartRef.kind", {"chartRef": {"kind": "<< inputs.kind >>", "name": "cloudflare-dns"}}),
+    ("chartRef", {"chartRef": "<< inputs.ref | toJson >>"}),
+    ("chart.spec.chart", {"chart": {"spec": {"chart": "<< inputs.chart >>"}}}),
+])
+def test_templated_chart_reference_is_rejected(tree, field, ref):
+    rel = "kubernetes/apps/default/sneaky/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resources": [
+        {"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": {"name": "sneaky"}, "spec": ref}]}))
+    assert any(rel in p and f"HelmRelease {field} is templated" in p for p in problems(tree)), problems(tree)
+
+
+RUNNERS = "kubernetes/apps/actions-runners/scale-sets"
+
+
+@pytest.fixture
+def runners(tree):
+    shutil.copytree(ROOT / RUNNERS, tree / RUNNERS)
+    assert problems(tree) == []
+    return tree
+
+
+def test_reviewed_runner_template_is_read(runners):
+    # The template is read (both branches kept), so its templated chart reference is seen and must stay the reviewed one.
+    edit(runners, f"{RUNNERS}/app/resourceset.yaml", "name: gha-runner-scale-set-repo-<< $id >><< $suffix >>\n      driftDetection",
+         "name: << inputs.chartName >>\n      driftDetection")
+    assert any("HelmRelease chartRef.name is templated" in p for p in problems(runners)), problems(runners)
+
+
+def test_runner_chart_source_swapped_to_external_dns_is_rejected(runners):
+    edit(runners, f"{RUNNERS}/docker-source/ocirepository.yaml",
+         "oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set",
+         "oci://ghcr.io/home-operations/charts-mirror/external-dns")
+    assert any("unreviewed external-dns chart source" in p for p in problems(runners)), problems(runners)
+
+
+def test_unreadable_resources_template_is_rejected(tree):
+    rel = "kubernetes/apps/default/sneaky/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "---\nkind: HelmRelease\nspec: {<< inputs.x >>\n  - a: [\n"}))
+    assert any(rel in p and "cannot read" in p for p in problems(tree)), problems(tree)
+
+
+def store_secret(template=None, data_from=None, data=None):
+    spec = {"target": {"name": "copy"}}
+    if template is not None:
+        spec["target"]["template"] = template
+    spec["dataFrom"] = data_from if data_from is not None else [{"extract": {"key": "cloudflare"}}]
+    if data is not None:
+        spec["data"] = data
+    return {"apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret", "metadata": {"name": "copy"}, "spec": spec}
+
+
+@pytest.mark.parametrize("secret,needle", [
+    (store_secret(), "template.data"),
+    (store_secret({"data": {"T": '{{ index . (print "CLOUDFLARE_DNS" "_TOKEN") }}'}}), "only .NAME reads"),
+    (store_secret({"data": {"T": "{{ range $k, $v := . }}{{ $v }}{{ end }}"}}), "only .NAME reads"),
+    (store_secret({"data": {"T": "{{ toJson . }}"}}), "only .NAME reads"),
+    (store_secret({"data": {"T": "{{ .A }}"}, "mergePolicy": "Merge"}), "merge policy"),
+    (store_secret({"data": {"T": "{{ .A }}"}, "templateFrom": [{"configMap": {"name": "x"}}]}), "templateFrom"),
+    (store_secret({"data": {"T": "{{ .X }}"}}, [{"extract": {"key": "cloudflare"}, "rewrite": [{"regexp": {"source": "(.*)DNS_TOK(.*)", "target": "X"}}]}]), "no rewrite"),
+    (store_secret({"data": {"T": "{{ .A }}"}}, [{"find": {"name": {"regexp": "^cloud"}}}]), "dataFrom.find"),
+    (store_secret({"data": {"T": "{{ .A }}"}}, [], [{"secretKey": "T", "remoteRef": {"key": "cloudflare"}}]), "data.remoteRef"),
+])
+def test_reading_the_shared_token_item_by_another_route_is_rejected(tree, secret, needle):
+    rel = "kubernetes/apps/default/sneaky/externalsecret.yaml"
+    add_yaml(tree, rel, secret)
+    assert any(rel in p and needle in p for p in problems(tree)), problems(tree)
+
+
+def test_named_fields_from_the_shared_item_pass(tree):
+    add_yaml(tree, "kubernetes/apps/default/ok/externalsecret.yaml",
+             store_secret({"data": {"T": '{{ toJson (dict "a" .CLOUDFLARE_ACCOUNT_TAG) | b64enc }}'}}))
     assert problems(tree) == []
 
 

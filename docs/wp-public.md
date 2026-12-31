@@ -43,9 +43,20 @@ tests in `scripts/tests/test_wp_public_zone_safety.py`). The operator performs t
 
 The check parses every YAML and JSON file under `kubernetes/`, not only the DNS and certificate manifests, so it
 can fail on a PR that touches nothing else: the failure line names the file and the parser error (an anchor or
-alias that is defined twice or not at all is the usual cause). It also reads nested documents (a `ResourceSet`'s
-resources, patches inside a patch body, `replacements` targets), and only the two reviewed external-dns releases and
-their ExternalSecret may name `cloudflare-dns-secret`, the token that reaches the test zone.
+alias that is defined twice or not at all is the usual cause). It also reads nested documents: a `ResourceSet`'s
+`resources` and `resourcesTemplate` (read with its `<< >>` action-only lines dropped; a template it still cannot read
+fails), Flux Kustomizations inside them, patches inside a patch body (including a JSON op on `/spec/patches/0`), and
+`replacements`, inline or from a file holding one object or a list.
+
+The shared Cloudflare token can reach the test zone. Three fences guard it. Only the two reviewed external-dns
+releases and their ExternalSecret may name its Secret, `cloudflare-dns-secret`. Only the two ExternalSecrets that
+read it today (external-dns and cert-manager) may name its field in the secret store. Any ExternalSecret that
+extracts the store item holding it must use a `template.data` of named `.FIELD` reads: no `index`, `range`, `$`,
+bare `.`, `rewrite`, `templateFrom` or merge policy. No ExternalSecret may use `dataFrom.find` or read that item
+through `data.remoteRef`, since this provider returns the whole item. A templated chart source or reference (an
+`OCIRepository` or `HelmChart` URL, spec or source name, or a HelmRelease `chartRef` or chart name containing `<<`)
+fails unless it is one of the reviewed values in the check, today only the actions-runner `ResourceSet`. The only
+external-dns chart sources allowed are the two reviewed `OCIRepository` objects.
 
 1. **DNS: external-dns owns exactly two names.** The main external-dns (`cloudflare-dns`, `policy: sync`, owner
    `default`) does not list the zone. A second instance, `cloudflare-dns-brtest`, does: `domainFilters` are the two
