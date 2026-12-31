@@ -52,7 +52,7 @@ but deletes and blocklists nothing and does not count.
 0. Before anything else, set Settings, Media Management, "Unmonitor Deleted Movies" to off and Settings,
    Download Clients, "Redownload Failed" and "Redownload Failed from Interactive Search" to on, and keep the
    movies you want guarded monitored (an unmonitored movie is never searched, so the guard leaves its file).
-   A dry-run message that says "Would NOT delete" names the setting that is still wrong.
+   A dry-run message that says "Would NOT delete" names the setting that is still wrong, or says the movie is unmonitored.
 1. After the merge, make sure the ntfy token secret exists (see [Before the first merge](#before-the-first-merge)),
    then check the connection exists (Radarr, Settings, Connect, "Radarr Guard", triggers On File
    Import and On File Upgrade). Run it now with

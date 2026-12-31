@@ -215,7 +215,7 @@ guard_run() {
   problem=$(redownload_problem "$src" "$monitored")
   if [ "$dry" = 1 ]; then
     if [ -n "$problem" ]; then
-      notify "$pfx: short file, would not remove" "$summary. Would NOT delete: $problem. Fix the setting before going live."
+      notify "$pfx: short file, would not remove" "$summary. Would NOT delete: $problem. Fix the setting or monitor the movie before going live."
       log "$title: dry run, live mode would refuse: $problem"
     else
       notify "$pfx: fake release found" "$summary. Would delete the file, blocklist the release and search again."
@@ -224,7 +224,7 @@ guard_run() {
     return 0
   fi
   if [ -n "$problem" ]; then
-    notify "$pfx: short file, not removed" "$summary. Not deleted: $problem. Fix the setting or handle the file by hand."
+    notify "$pfx: short file, not removed" "$summary. Not deleted: $problem. Fix the setting, monitor the movie, or handle the file by hand."
     log "$title: not deleted, $problem"
     return 0
   fi

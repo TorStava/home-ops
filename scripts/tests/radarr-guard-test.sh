@@ -124,6 +124,8 @@ if command -v jq >/dev/null 2>&1; then
   run 1500 1
   check "dry run, retry cap: one alert" "1" "$(ntfy_count)"
   check "dry run, retry cap: title says dry run" "1" "$(dry_titles)"
+  # Reset the retry counter so the runs below reach the grab lookup and settings checks.
+  rm -rf "$tmp/state"
   run 1500 1 NOMATCH
   check "dry run, no grab record: title says dry run" "1" "$(dry_titles)"
   run 1500 0 ""
