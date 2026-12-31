@@ -11,7 +11,7 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | `k3s-runner-<id>` (slots 3, 9–24) | 1 each |
 | `k3s-runner-4`, `k3s-runner-5` | 4 each |
 | `k3s-runner-8` | 3 |
-| `k3s-runner-<id>-docker` (slots 3, 12, 13, 14, 18) | 1 each |
+| `k3s-runner-<id>-docker` (slots 3, 10, 12, 13, 14, 18) | 1 each |
 | `k3s-runner-9-docker` | 4 |
 | `k3s-runner-4-docker`, `k3s-runner-5-docker` | 4 each |
 | `k3s-runner-8-docker` | 3 |
@@ -209,7 +209,7 @@ The [key list](../scripts/cluster-secrets.keys) reserves slots 3–24 for `value
 and [both CI fixtures](../.github/workflows/flux-local.yaml) have placeholders.
 To extend the range, update the key list and both fixtures.
 
-All 33 listener slots are in use. There are 22 plain sets, nine paired Docker sets,
+All 34 listener slots are in use. There are 22 plain sets, ten paired Docker sets,
 the slot 2 Docker set (label `k3s-runner-docker`) and the organization set. A set with `maxRunners: 0`
 still has a listener. Before adding a set, check the [ordinary namespace quota](#limits-and-isolation)
 and update the [CI listener budget](../scripts/check-cluster-secret-keys.py) and its
@@ -238,7 +238,7 @@ slot above 2.
 For a trusted repository in slot 3 or above, budget one additional listener and
 check the [Docker quota and TUN capacity](#docker-scale-set). Edit the existing
 input in [resourceset.yaml](../kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml).
-For example, add `docker: true` to slot 10 and keep `maxRunners: 1`. Both sets reuse
+For example, slot 10 has `docker: true` with `maxRunners: 1` and `dockerMaxRunners: 1`. Both sets reuse
 the same URL key. Keep plain jobs on `k3s-runner-10` and route jobs that need a
 daemon to `k3s-runner-10-docker` after [verification](#verify).
 
@@ -275,16 +275,16 @@ adopted them with unchanged UIDs before retiring the old owner.
   need a daemon. `sudo` and `apt-get` do not work either (no privilege escalation).
 - `runners-low` has a negative value and does not preempt: runners wait behind normal workloads and may be evicted first.
 - The [ordinary quota](../kubernetes/apps/actions-runners/platform/app/limits.yaml) covers
-  60 jobs, 33 listeners and one controller plus 10% rounded up. It allows 104 pods.
-  Requests can total 33385m CPU, 68Gi memory and 142Gi ephemeral storage.
-  Limits can total 202 CPU, 465Gi memory and 632Gi ephemeral storage. Each ordinary runner
+  60 jobs, 34 listeners and one controller plus 10% rounded up. It allows 105 pods.
+  Requests can total 33396m CPU, 68Gi memory and 142Gi ephemeral storage.
+  Limits can total 202 CPU, 465Gi memory and 633Gi ephemeral storage. Each ordinary runner
   requests 500m CPU, 1Gi memory and 2Gi ephemeral storage, with limits of 3 CPU, 7Gi and 9Gi.
 - The controller requests 20m CPU and 128Mi memory, with limits of 200m and 512Mi. Each listener
   requests 10m CPU and 32Mi memory, with limits of 100m and 64Mi. Docker listeners count against
   this quota. The LimitRange adds a 256Mi ephemeral request and 1Gi limit to each listener
   and the controller. Docker job pods have a separate quota.
 - At the earlier caps of 4 and 6 (now an upper bound), plain jobs request 120Gi of ephemeral storage, Docker jobs 240Gi
-  and the controller and listeners 8.5Gi. Compare the 368.5Gi total plus other
+  and the controller and listeners 8.75Gi. Compare the 368.75Gi total plus other
   workloads' requests with node allocatable storage. Check actual free space
   separately. A burst of image pulls and builds can trigger disk pressure even
   when the scheduler accepts the requests.
@@ -300,9 +300,9 @@ adopted them with unchanged UIDs before retiring the old owner.
 ### Docker scale set
 
 > The quota and the job counts in this section were sized for the earlier caps of 4 and 6 runners per set.
-> At the current caps (19 Docker pods at most) they are an upper bound, not the current load.
+> At the current caps (20 Docker pods at most) they are an upper bound, not the current load.
 
-All eleven Docker sets (slots 2, 3, 4, 5, 8, 9, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slots 4 and 5 run up to 4 Docker pods and slot 8 up to 3, the rest 1, so at most 19 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare. The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
+All twelve Docker sets (slots 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slots 4 and 5 run up to 4 Docker pods and slot 8 up to 3, the rest 1, so at most 20 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare. The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
 and two organization pods fit the [44-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
 with 10% headroom rounded up. Each pair below gives requests / limits for the runner and daemon combined.
 
