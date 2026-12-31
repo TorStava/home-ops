@@ -2,17 +2,17 @@
 
 A read-only snapshot of every PersistentVolumeClaim in the cluster: class, requested against used size, owner app
 and VolSync coverage, with orphans and shrink candidates flagged. Nothing was deleted or resized. Taken Thu 10 Dec 2026
-(issue #1374). The figures and rows below exclude the subsequently retired ebook readers, Linkwarden and their backup caches.
+(issue #1374). The figures and rows below exclude the subsequently retired ebook readers, Linkwarden, Jellyfin, Docmost, Affine and their backup caches.
 Repeat the inventory with the commands at the end.
 
 ## Summary
 
-- 72 PVCs outside the VolSync cache volumes. 71 are on ZFS storage classes (69 on `openebs-zfs-128k`, 2 on
+- 68 PVCs outside the VolSync cache volumes. 67 are on ZFS storage classes (65 on `openebs-zfs-128k`, 2 on
   `openebs-zfs-256k`, the Immich volumes) and one is the NFS photo library (class `immich-nfs`, `1T` requested, which
   is 1,000,000,000,000 bytes or about 931.32 GiB).
-- Excluding the NFS volume, the rows below total about 833 GiB requested and 106 GiB used (13%).
-- 96 more PVCs named `volsync-src-<app>-{local,remote}-cache` hold the restic caches of the 96 ReplicationSource
-  objects (two per app, one local and one remote, so 48 apps): 792 GiB requested in total, 8 GiB each except Tdarr's 20 GiB. No pod mounts them between runs, so they have no
+- Excluding the NFS volume, the rows below total about 788 GiB requested and 99 GiB used (13%).
+- 90 more PVCs named `volsync-src-<app>-{local,remote}-cache` hold the restic caches of the 90 ReplicationSource
+  objects (two per app, one local and one remote, so 45 apps): 744 GiB requested in total, 8 GiB each except Tdarr's 20 GiB. No pod mounts them between runs, so they have no
   usage figure.
 - All five ZFS storage classes (`openebs-zfs-16k`, `-64k`, `-128k`, `-256k`, `-1m`) have `allowVolumeExpansion: true`.
   A PVC cannot shrink in place: a smaller volume means a new claim and a data migration. Whether VolSync can do it
@@ -53,7 +53,7 @@ the figures are one sample, not a trend.
 | `downloads/maintainerr-cache`, `downloads/sonarr-4k-cache`, `downloads/sonarr-cache` | 10 each | 0.00 to 0.05 | Caches, not backed up. |
 
 Also candidates, though small: the 8 GiB VolSync cache volumes of apps whose data is under 1 GiB (most of them).
-The 96 cache volumes request 792 GiB. Whether the pool is thin-provisioned decides how much of that is real; this
+The 96 cache volumes request 744 GiB. Whether the pool is thin-provisioned decides how much of that is real; this
 snapshot did not read the ZFS pool, so the gain from any shrink is unknown.
 
 Volumes close to full (above 60%, ZFS only; the NFS photo claim is covered in the note under the table): `config-pihole-0` 76%, `immich-ml-cache` 74%, `tubearchivist-elasticsearch` 68%,
@@ -105,12 +105,10 @@ instead, see [Backups](backups.md). Cache and metrics volumes are not backed up 
 | observability | `prometheus-kube-prometheus-stack-db-…` | openebs-zfs-128k | 50 | 7.12 | 14 | no | yes | metrics, rebuilt |
 | observability | `storage-loki-0` | openebs-zfs-128k | 50 | 2.75 | 5 | yes | yes |  |
 | self-hosted | `actual` | openebs-zfs-128k | 5 | 0.02 | 0 | yes | yes |  |
-| self-hosted | `affine` | openebs-zfs-128k | 10 | 0.00 | 0 | yes | yes |  |
 | self-hosted | `audiobookshelf` | openebs-zfs-128k | 5 | 0.12 | 2 | yes | yes |  |
 | self-hosted | `bambu-studio` | openebs-zfs-128k | 20 | 0.49 | 2 | yes | yes |  |
 | self-hosted | `bookorbit` | openebs-zfs-128k | 5 | 3.03 | 61 | yes | yes |  |
 | self-hosted | `browserless` | openebs-zfs-128k | 2 | - | - | yes | no | ORPHAN: app uses only emptyDir |
-| self-hosted | `docmost` | openebs-zfs-128k | 10 | 0.00 | 0 | yes | yes |  |
 | self-hosted | `firefly-iii` | openebs-zfs-128k | 5 | 0.00 | 0 | yes | yes |  |
 | self-hosted | `forgejo` | openebs-zfs-128k | 50 | 1.24 | 2 | yes | yes |  |
 | self-hosted | `freshrss` | openebs-zfs-128k | 2 | 0.02 | 1 | yes | yes |  |
@@ -119,8 +117,6 @@ instead, see [Backups](backups.md). Cache and metrics volumes are not backed up 
 | self-hosted | `immich-ml-cache` | openebs-zfs-256k | 25 | 18.60 | 74 | no | yes | cache |
 | self-hosted | `immich-pet-tagger` | openebs-zfs-256k | 10 | 0.00 | 0 | no | yes | VolSync sources-only since #1637; see backups.md |
 | self-hosted | `immich-photos` | immich-nfs | 931.32 | 868.76 | 93 | no | yes | NFS; see note below |
-| self-hosted | `jellyfin` | openebs-zfs-128k | 20 | 7.68 | 38 | yes | yes |  |
-| self-hosted | `jellyfin-cache` | openebs-zfs-128k | 5 | 0.00 | 0 | no | yes | cache |
 | self-hosted | `karakeep` | openebs-zfs-128k | 5 | 0.03 | 1 | yes | yes |  |
 | self-hosted | `localai` | openebs-zfs-128k | 30 | 9.72 | 32 | yes | yes |  |
 | self-hosted | `mkfd` | openebs-zfs-128k | 1 | 0.00 | 0 | no | yes | VolSync sources-only since #1637; see backups.md |
@@ -149,7 +145,7 @@ Its backup is the NAS's concern and is not verified, as [Backups](backups.md) al
 Read-only, from a machine with cluster access:
 
 ```sh
-kubectl get pvc -A -o json                 # 72 PVCs plus 96 volsync-src-*-cache
+kubectl get pvc -A -o json                 # 68 PVCs plus 90 volsync-src-*-cache
 kubectl get sc                             # five openebs-zfs-* classes, all expandable
 kubectl get replicationsource -A -o json   # 96 objects; .spec.sourcePVC
 kubectl get pods -A -o json                # volumes[].persistentVolumeClaim.claimName, to find unmounted claims

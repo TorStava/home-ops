@@ -79,20 +79,17 @@ Containers with a startup probe (written by hand, with no generator: re-check it
 | `home-automation/node-red` | `app` | 5m | 10m | yes |
 | `network/pihole` | `pihole` | 30s | 5m (default) | yes |
 | `self-hosted/actual` | `main` | 5m | 15m | yes |
-| `self-hosted/affine` | `app` | 2m30s | 15m | yes |
 | `self-hosted/afterword` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/audiobookshelf` | `main` | 1m | 5m (default) | yes |
 | `self-hosted/bookorbit` | `app` | 5m | 10m | yes |
 | `self-hosted/changedetection` | `app` | 2m | 5m (default) | yes |
 | `self-hosted/collabora` | `app` | 2m30s | 5m (default) | yes |
-| `self-hosted/docmost` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/drawio` | `app` | 5m | 10m | yes |
 | `self-hosted/freshrss` | `main` | 5m | 15m | yes |
 | `self-hosted/gods-eye-view` | `app` | 1m | 5m (default) | yes |
 | `self-hosted/grocy` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/healthchecks` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/homebox` | `app` | 30s | 5m (default) | yes |
-| `self-hosted/jellyfin` | `app` | 1m | 15m | yes |
 | `self-hosted/joplin` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/karakeep` | `karakeep` | 5m | 15m | yes |
 | `self-hosted/karakeep` | `app` | 5m | 15m | yes |
