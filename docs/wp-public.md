@@ -41,6 +41,12 @@ That zone also carries a live site and its mail. `scripts/check-wp-public-zone-s
 edge configuration and certificate solver selectors in CI (workflow `WP Public Zone Safety`, with regression
 tests in `scripts/tests/test_wp_public_zone_safety.py`). The operator performs the live dry run before apply.
 
+The check parses every YAML and JSON file under `kubernetes/`, not only the DNS and certificate manifests, so it
+can fail on a PR that touches nothing else: the failure line names the file and the parser error (an anchor or
+alias that is defined twice or not at all is the usual cause). It also reads nested documents (a `ResourceSet`'s
+resources, patches inside a patch body, `replacements` targets), and only the two reviewed external-dns releases and
+their ExternalSecret may name `cloudflare-dns-secret`, the token that reaches the test zone.
+
 1. **DNS: external-dns owns exactly two names.** The main external-dns (`cloudflare-dns`, `policy: sync`, owner
    `default`) does not list the zone. A second instance, `cloudflare-dns-brtest`, does: `domainFilters` are the two
    exact hostnames (not the zone), `policy: upsert-only` (it never deletes), its own `txtOwnerId: brtest`, source

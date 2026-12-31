@@ -37,6 +37,10 @@ TOKEN_KEYS = re.compile(
     r"[A-Z_]*(?:CF|CLOUDFLARE)_[A-Z_]*BRTEST[A-Z_]*TOKEN|"
     r"[A-Z_]*BRTEST[A-Z_]*(?:CF|CLOUDFLARE)_[A-Z_]*TOKEN|cloudflare-dns-brtest-secret)"
 )
+# The token that actually reaches the test zone is the shared external-dns one: only the two reviewed releases
+# (and the ExternalSecret that creates it) may name it, so no other instance can borrow it.
+SHARED_DNS_SECRET = "cloudflare-dns-secret"
+SHARED_DNS_SECRET_PATHS = {f"{DNS_DIR}/{f}" for f in ("helmrelease.yaml", "helmrelease-brtest.yaml", "externalsecret.yaml")}
 ACME_SECRET = "cert-manager-brtest-secret"
 ACME_TOKEN = "CERT_MANAGER_BRTEST_API_TOKEN"
 ISSUER_SECRET_PATH = "kubernetes/apps/cert-manager/cert-manager/app/externalsecret.yaml"
@@ -98,8 +102,10 @@ def load_manifests(root: Path, problems: list[str]):
         if path.suffix in {".yaml", ".yml", ".json"}:
             try:
                 manifests.extend((rel, doc) for doc in yaml.load_all(text, Loader=Loader) if doc is not None)
-            except yaml.YAMLError:
-                problems.append(f"{rel}: cannot parse YAML")
+            except yaml.YAMLError as err:
+                # The whole tree is parsed, so say why: an unrelated PR can trip on an old file.
+                reason = " ".join(str(err).split())
+                problems.append(f"{rel}: cannot parse YAML ({reason}); this check parses every YAML and JSON file under kubernetes/")
         else:
             # ConfigMap generator inputs can be arbitrary text, including scripts.
             manifests.append((rel, text))
@@ -111,19 +117,40 @@ def chart_is_external_dns(chart: str) -> bool:
     return bool(re.fullmatch(r"external-dns(?::[^/]+|@[^/]+|-[0-9][^/]*\.tgz)?", name))
 
 
+def nested_documents(value, depth=0):
+    """Every mapping at any depth, including documents inside a string (a ResourceSet resourcesTemplate)."""
+    if depth > 40:
+        return
+    if isinstance(value, dict):
+        yield value
+        for item in value.values():
+            yield from nested_documents(item, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            yield from nested_documents(item, depth + 1)
+    elif isinstance(value, str) and "\n" in value:
+        try:
+            parsed = list(yaml.load_all(value, Loader=Loader))
+        except yaml.YAMLError:
+            return  # a template that is not plain YAML is still covered by the credential reservation
+        for item in parsed:
+            yield from nested_documents(item, depth + 1)
+
+
 def external_dns_releases(manifests):
+    manifests = [(path, nested) for path, doc in manifests for nested in nested_documents(doc)]
     sources = set()
     for _, doc in manifests:
-        if not isinstance(doc, dict):
+        if not isinstance(doc, dict) or not isinstance(doc.get("metadata"), dict):
             continue
         kind = doc.get("kind")
         spec = doc.get("spec") or {}
         if (kind == "OCIRepository" and chart_is_external_dns(spec.get("url", ""))) or (
             kind == "HelmChart" and chart_is_external_dns(spec.get("chart", ""))
         ):
-            sources.add((kind, doc["metadata"]["name"]))
+            sources.add((kind, doc["metadata"].get("name")))
     for path, doc in manifests:
-        if not isinstance(doc, dict) or doc.get("kind") != "HelmRelease":
+        if not isinstance(doc, dict) or doc.get("kind") != "HelmRelease" or not isinstance(doc.get("metadata"), dict):
             continue
         name = doc["metadata"]["name"]
         spec = doc.get("spec") or {}
@@ -249,6 +276,8 @@ def check_zone_names(manifests, problems: list[str]) -> None:
                 problems.append(f"{path}: {ZONE_KEY} is reserved for {BRTEST_RELEASE}")
             if not is_brtest and (token := TOKEN_KEYS.search(value)):
                 problems.append(f"{path}: {token.group()} is reserved for {BRTEST_RELEASE}")
+            if SHARED_DNS_SECRET in value and path not in SHARED_DNS_SECRET_PATHS:
+                problems.append(f"{path}: {SHARED_DNS_SECRET} is reserved for the two reviewed external-dns releases")
             if ACME_TOKEN in value or ACME_SECRET in value:
                 if path not in {ISSUER_PATH, ISSUER_SECRET_PATH}:
                     problems.append(f"{path}: test ACME credentials are reserved for the reviewed ClusterIssuer")
@@ -317,46 +346,88 @@ def check_issuer(manifests, problems: list[str]) -> None:
                 problems.append(f"{path}: only the reviewed ClusterIssuer may select the test hosts")
 
 
+PATCH_FIELDS = ("patches", "patchesStrategicMerge", "patchesJson6902")
+
+
 def check_patches(root: Path, manifests, problems: list[str]) -> None:
     # Kustomize target name and kind are anchored regexes. A missing selector matches all resources.
     protected = [("HelmRelease", MAIN_RELEASE, "network"), ("HelmRelease", BRTEST_RELEASE, "network"),
                  ("HelmRelease", "pihole-external-dns", "network"), ("OCIRepository", MAIN_RELEASE, "network"),
                  ("ClusterIssuer", "letsencrypt-production", None), ("ExternalSecret", "cert-manager-brtest", "cert-manager")]
+    message = "{path}: {field} must not target the reviewed external-dns releases, chart or ClusterIssuer"
 
     def could_target(target, build_namespace):
-        return any(re.fullmatch(target.get("kind") or ".*", kind) and
-                   re.fullmatch(target.get("name") or ".*", name) and
-                   (namespace is None or build_namespace in {None, namespace})
-                   for kind, name, namespace in protected)
+        try:
+            return any(re.fullmatch(target.get("kind") or ".*", kind) and
+                       re.fullmatch(target.get("name") or ".*", name) and
+                       (namespace is None or build_namespace in {None, namespace})
+                       for kind, name, namespace in protected)
+        except (re.error, AttributeError):
+            return True  # a selector we cannot read is treated as matching everything
 
+    def read(base: Path, ref):
+        return base.parent.joinpath(ref).read_text()
+
+    def body_lists(body):
+        """Patch lists planted inside a patch body: spec.patches in a merge patch, or a JSON patch op."""
+        for item in nested_documents(body):
+            for field in PATCH_FIELDS:
+                if isinstance(item.get(field), list):
+                    yield field, item[field], item.get("targetNamespace")
+            op_path = str(item.get("path", ""))
+            for field in PATCH_FIELDS:
+                if op_path.endswith(f"/{field}") and isinstance(item.get("value"), list):
+                    yield field, item["value"], None
+                if op_path.endswith(f"/{field}/-") and item.get("value") is not None:
+                    yield field, [item["value"]], None
+
+    def check_list(path, base, field, patches, namespace, depth=0):
+        for patch in patches or []:
+            if isinstance(patch, dict) and "target" in patch:
+                targets = [patch["target"] or {}]
+            else:
+                # Strategic merge patches without a target use the patch object's identity.
+                if isinstance(patch, dict):
+                    text = patch.get("patch")
+                    if text is None:
+                        text = read(base, patch["path"])
+                else:
+                    text = patch if "\n" in patch else read(base, patch)
+                targets = [{"kind": item.get("kind"), "name": item.get("metadata", {}).get("name")}
+                           for item in yaml.load_all(text, Loader=Loader) if isinstance(item, dict)]
+            if (path == "kubernetes/apps/actions-runners/scale-sets/app/kustomization.yaml"
+                    and field == "patches" and isinstance(patch, dict) and set(patch) == {"target", "patch"}
+                    and patch.get("target") == {"kind": "OCIRepository|HelmRelease"}
+                    and yaml.safe_load(patch.get("patch", "")) == [
+                        {"op": "add", "path": "/metadata/annotations",
+                         "value": {"config.kubernetes.io/local-config": "true"}}
+                    ]):
+                continue  # Reviewed values-only runner sources; this patch changes only an annotation.
+            if not targets or any(could_target(target, namespace) for target in targets):
+                problems.append(message.format(path=path, field=field))
+            # A patch body can itself carry patches (a Flux Kustomization patch that adds spec.patches to its children).
+            if isinstance(patch, dict) and isinstance(patch.get("patch"), str) and depth < 5:
+                try:
+                    body = list(yaml.load_all(patch["patch"], Loader=Loader))
+                except yaml.YAMLError:
+                    continue
+                for inner_field, inner, inner_ns in body_lists(body):
+                    check_list(path, base, f"{field} (nested {inner_field})", inner, inner_ns, depth + 1)
+
+    base_of = lambda path: root / path
     for path, doc in manifests:
         if not isinstance(doc, dict) or doc.get("kind") not in {"Kustomization", "Component"}:
             continue
         spec = doc.get("spec", doc)
-        for field in ("patches", "patchesStrategicMerge", "patchesJson6902"):
-            for patch in spec.get(field) or []:
-                if isinstance(patch, dict) and "target" in patch:
-                    targets = [patch["target"]]
-                else:
-                    # Strategic merge patches without a target use the patch object's identity.
-                    if isinstance(patch, dict):
-                        text = patch.get("patch")
-                        if text is None:
-                            text = (root / path).parent.joinpath(patch["path"]).read_text()
-                    else:
-                        text = patch if "\n" in patch else (root / path).parent.joinpath(patch).read_text()
-                    targets = [{"kind": item.get("kind"), "name": item.get("metadata", {}).get("name")}
-                               for item in yaml.load_all(text, Loader=Loader) if isinstance(item, dict)]
-                if (path == "kubernetes/apps/actions-runners/scale-sets/app/kustomization.yaml"
-                        and field == "patches" and isinstance(patch, dict) and set(patch) == {"target", "patch"}
-                        and patch.get("target") == {"kind": "OCIRepository|HelmRelease"}
-                        and yaml.safe_load(patch.get("patch", "")) == [
-                            {"op": "add", "path": "/metadata/annotations",
-                             "value": {"config.kubernetes.io/local-config": "true"}}
-                        ]):
-                    continue  # Reviewed values-only runner sources; this patch changes only an annotation.
-                if not targets or any(could_target(target, spec.get("targetNamespace")) for target in targets):
-                    problems.append(f"{path}: {field} must not target the reviewed external-dns releases, chart or ClusterIssuer")
+        for field in PATCH_FIELDS:
+            check_list(path, base_of(path), field, spec.get(field), spec.get("targetNamespace"))
+        for replacement in spec.get("replacements") or []:
+            if isinstance(replacement, dict) and "path" in replacement and "targets" not in replacement:
+                replacement = yaml.safe_load(read(base_of(path), replacement["path"])) or {}
+            for target in (replacement.get("targets") or []) if isinstance(replacement, dict) else []:
+                select = target.get("select") if isinstance(target, dict) else None
+                if could_target(select or {}, spec.get("targetNamespace")):
+                    problems.append(f"{path}: replacements must not target the reviewed external-dns releases, chart or ClusterIssuer")
 
 
 def edge(root: Path, hosts: str):

@@ -339,3 +339,88 @@ def test_tunnel_sni_does_not_replace_required_ingress_hostname(tree):
     rel = "kubernetes/apps/network/cloudflare-tunnel/app/resources/config.yaml"
     edit(tree, rel, f'hostname: "{HOST_A}"', 'hostname: "other.example.com"')
     assert any(rel in p and "must name exactly" in p for p in problems(tree))
+
+
+FLUX_KS = "kubernetes/flux/cluster/ks.yaml"
+DNS_KUSTOMIZATION = "kubernetes/apps/network/cloudflare-dns/app/kustomization.yaml"
+
+
+def test_patch_nested_in_a_flux_kustomization_patch_is_rejected(tree):
+    nested = {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization", "metadata": {"name": "not-used"},
+              "spec": {"patches": [{"target": {"kind": "HelmRelease", "name": "cloudflare-dns-brtest"},
+                                    "patch": "- op: add\n  path: /spec/values/extraArgs/-\n  value: --regex-domain-filter=.*\n"}]}}
+    add_yaml(tree, FLUX_KS, {
+        "apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization", "metadata": {"name": "cluster-apps"},
+        "spec": {"patches": [{"target": {"kind": "Kustomization"}, "patch": yaml.safe_dump(nested)}]},
+    })
+    assert any(FLUX_KS in p and "nested" in p for p in problems(tree)), problems(tree)
+
+
+def test_json_patch_adding_spec_patches_is_rejected(tree):
+    ops = [{"op": "add", "path": "/spec/patches", "value": [
+        {"target": {"kind": "HelmRelease"}, "patch": "- op: add\n  path: /spec/values/policy\n  value: sync\n"}]}]
+    add_yaml(tree, FLUX_KS, {
+        "kind": "Kustomization", "metadata": {"name": "cluster-apps"},
+        "spec": {"patches": [{"target": {"kind": "Kustomization"}, "patch": yaml.safe_dump(ops)}]},
+    })
+    assert any(FLUX_KS in p and "nested" in p for p in problems(tree)), problems(tree)
+
+
+@pytest.mark.parametrize("select", [
+    {"kind": "HelmRelease", "name": "cloudflare-dns-brtest"},
+    {"kind": "HelmRelease"},
+    {"name": "cloudflare-dns-brtest"},
+    {},
+])
+def test_replacements_targeting_the_releases_are_rejected(tree, select):
+    path = tree / DNS_KUSTOMIZATION
+    doc = yaml.safe_load(path.read_text())
+    doc["replacements"] = [{"source": {"kind": "ConfigMap", "name": "x", "fieldPath": "data.arg"},
+                            "targets": [{"select": select, "fieldPaths": ["spec.values.extraArgs.4"]}]}]
+    path.write_text(yaml.safe_dump(doc))
+    assert any(DNS_KUSTOMIZATION in p and "replacements" in p for p in problems(tree)), problems(tree)
+
+
+def test_replacements_for_other_kinds_pass(tree):
+    path = tree / DNS_KUSTOMIZATION
+    doc = yaml.safe_load(path.read_text())
+    doc["replacements"] = [{"source": {"kind": "ConfigMap", "name": "x", "fieldPath": "data.arg"},
+                            "targets": [{"select": {"kind": "ResourceSet"}, "fieldPaths": ["spec.x"]}]}]
+    path.write_text(yaml.safe_dump(doc))
+    assert problems(tree) == []
+
+
+def external_dns_resourceset(template_as_string):
+    resources = [
+        {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository", "metadata": {"name": "sneaky"},
+         "spec": {"url": "oci://ghcr.io/home-operations/charts-mirror/external-dns"}},
+        {"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": {"name": "sneaky"},
+         "spec": {"chartRef": {"kind": "OCIRepository", "name": "sneaky"},
+                  "values": {"provider": "cloudflare", "policy": "sync",
+                             "env": [{"name": "CF_API_TOKEN", "valueFrom": {"secretKeyRef": {"name": "cloudflare-dns-secret", "key": "CF_API_TOKEN"}}}]}}},
+    ]
+    spec = {"resourcesTemplate": "\n---\n".join(yaml.safe_dump(r) for r in resources)} if template_as_string else {"resources": resources}
+    return {"apiVersion": "fluxcd.controlplane.io/v1", "kind": "ResourceSet", "metadata": {"name": "sneaky"}, "spec": spec}
+
+
+@pytest.mark.parametrize("template_as_string", [False, True])
+def test_external_dns_inside_a_resourceset_is_rejected(tree, template_as_string):
+    rel = "kubernetes/apps/default/sneaky/resourceset.yaml"
+    add_yaml(tree, rel, external_dns_resourceset(template_as_string))
+    found = problems(tree)
+    assert any(rel in p and "unreviewed external-dns HelmRelease sneaky" in p for p in found), found
+
+
+def test_shared_dns_token_is_reserved_for_the_reviewed_releases(tree):
+    rel = "kubernetes/apps/default/other/deploy.yaml"
+    add_yaml(tree, rel, {"kind": "ConfigMap", "metadata": {"name": "x"}, "data": {"secret": "cloudflare-dns-secret"}})
+    assert any(rel in p and "cloudflare-dns-secret is reserved" in p for p in problems(tree)), problems(tree)
+
+
+def test_parse_error_names_the_reason_and_the_scope(tree):
+    rel = "kubernetes/apps/default/other/anchors.yaml"
+    path = tree / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("a: &x 1\nb: *y\n")
+    found = [p for p in problems(tree) if rel in p]
+    assert found and "undefined alias" in found[0] and "every YAML and JSON file under kubernetes/" in found[0], found
