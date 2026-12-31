@@ -83,6 +83,15 @@ get_rules() { # phase
 diff_rule() { # phase planned-rule-json phase-rules-json [cross-phase-name cross-phase-rules-json]
   local phase="$1" plan="$2" rules="$3" cross_phase="${4:-}" cross_rules="${5:-[]}"
   jq --arg phase "$phase" --argjson plan "$plan" --arg cross_phase "$cross_phase" -s '
+    # Does the current value hold what the plan asks for? Objects compare on the plan'"'"'s keys only (Cloudflare adds
+    # defaults such as requests_to_origin: false); ratelimit characteristics are a set, so their order does not count.
+    def covers($p; $key):
+      if ($p | type) == "object" then
+        type == "object" and (. as $c | all($p | to_entries[]; .key as $k | .value as $v |
+          ($c | has($k)) and ($c[$k] | covers($v; $k))))
+      elif $key == "characteristics" and ($p | type) == "array" then
+        type == "array" and sort == ($p | sort)
+      else . == $p end;
     .[1] as $cross | .[0] | . as $rules |
     ($plan.ref) as $ref |
     (map(.ref == $ref) | index(true)) as $index |
@@ -93,7 +102,7 @@ diff_rule() { # phase planned-rule-json phase-rules-json [cross-phase-name cross
         ref: $ref,
         operation: (if $index == null then "add" else "replace" end),
         matches_plan: (if $index == null then false
-          else ($plan | keys) as $k | ($rules[$index] | with_entries(select(.key | IN($k[])))) == $plan end),
+          else $rules[$index] | covers($plan; null) end),
         other_rules_kept: (map(select(.ref != $ref)) | length),
         current_position: (if $index == null then null else $index + 1 end),
         resulting_position: ($result_index + 1),
