@@ -50,12 +50,18 @@ cat >"$tmp/bin/curl" <<'STUB'
 #!/bin/sh
 # Log method and URL (never the config on stdin), answer by URL.
 cat >/dev/null
-url= method=GET data= fflag=0
+url= method=GET data= fflag=0 title=
 while [ $# -gt 0 ]; do
-  case $1 in -X) method=$2; shift ;; -d | --data-raw) data=$2; shift ;; -fsS) fflag=1 ;; http*) url=$1 ;; esac
+  case $1 in
+    -X) method=$2; shift ;;
+    -d | --data-raw) data=$2; shift ;;
+    -H) case $2 in Title:*) title=${2#Title: } ;; esac; shift ;;
+    -fsS) fflag=1 ;;
+    http*) url=$1 ;;
+  esac
   shift
 done
-echo "$method $url${data:+ $data}" >>"$STUB_CALLS"
+echo "$method $url${data:+ $data}${title:+ [title: $title]}" >>"$STUB_CALLS"
 [ -z "${STUB_DOWN:-}" ] || exit 7
 case $url in
   *ntfy*) [ -z "${STUB_NTFY_FAIL:-}" ] || [ "$fflag" = 0 ] || exit 22 ;;
@@ -67,8 +73,10 @@ case $url in
     printf '[{"implementation":"Webhook","fields":[]},{"implementation":"CustomScript","name":"","fields":[{"name":"path","value":""}]}]\n200\n' ;;
   */notification) if [ "$method" = GET ]; then cat "$STUB_NOTIF"; else printf '{}\n'; fi; printf '200\n' ;;
   */notification/*) printf '{}\n200\n' ;;
-  *history/movie*) printf '[{"id":41,"downloadId":"OLD","date":"2026-01-01"},{"id":42,"downloadId":"DL1","date":"2026-02-01"}]\n200\n' ;;
-  */api/v3/movie/*) printf '{"runtime":110}\n200\n' ;;
+  *history/movie*) src=
+    [ -z "${STUB_SOURCE:-}" ] || src=",\"data\":{\"releaseSource\":\"$STUB_SOURCE\"}"
+    printf '[{"id":41,"downloadId":"OLD","date":"2026-01-01"},{"id":42,"downloadId":"DL1","date":"2026-02-01"%s}]\n200\n' "$src" ;;
+  */api/v3/movie/*) printf '{"runtime":110,"monitored":%s}\n200\n' "${STUB_MONITORED:-true}" ;;
   *) printf '{}\n200\n' ;;
 esac
 STUB
@@ -83,6 +91,7 @@ run() { # duration dryrun [download id] -> calls file
     RADARR_GUARD_SOURCE_ONLY=0 sh "$guard" 2>"$tmp/err"
 }
 ntfy_count() { grep -c ntfy "$tmp/calls"; }
+dry_titles() { grep ntfy "$tmp/calls" | grep -c '\[title: Radarr guard (dry run): '; }
 
 if command -v jq >/dev/null 2>&1; then
   check "state dir starts absent" "no" "$([ -e "$tmp/state" ] && echo yes || echo no)"
@@ -92,12 +101,14 @@ if command -v jq >/dev/null 2>&1; then
   run 1500.5 1
   check "dry run deletes nothing" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
   check "dry run sends one ntfy" "1" "$(ntfy_count)"
+  check "dry run: title says dry run" "1" "$(dry_titles)"
   check "dry run counter untouched" "" "$(find "$tmp/state" -name '*.count')"
 
   run 1500.5 0
   check "live deletes the file" "1" "$(grep -c 'DELETE .*/api/v3/moviefile/9$' "$tmp/calls")"
   check "live marks the matching grab failed" "1" "$(grep -c 'POST .*/api/v3/history/failed/42$' "$tmp/calls")"
   check "live sends one ntfy" "1" "$(ntfy_count)"
+  check "live: title has no dry run" "0" "$(dry_titles)"
   check "counter is 1" "1" "$(cat "$tmp/state/movie-7.count")"
 
   run 6000 0
@@ -110,6 +121,11 @@ if command -v jq >/dev/null 2>&1; then
   check "4th time keeps the file" "0" "$(grep -c DELETE "$tmp/calls")"
   check "4th time alerts once" "1" "$(ntfy_count)"
   check "counter stays 3" "3" "$(cat "$tmp/state/movie-7.count")"
+  run 1500 1
+  check "dry run, retry cap: one alert" "1" "$(ntfy_count)"
+  check "dry run, retry cap: title says dry run" "1" "$(dry_titles)"
+  run 1500 1 NOMATCH
+  check "dry run, no grab record: title says dry run" "1" "$(dry_titles)"
   run 1500 0 ""
   check "empty download id: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
   check "empty download id: one alert" "1" "$(ntfy_count)"
@@ -130,6 +146,19 @@ if command -v jq >/dev/null 2>&1; then
   STUB_INTERACTIVE=false run 1500 0
   check "interactive redownload off: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
   check "interactive redownload off: one alert" "1" "$(ntfy_count)"
+  STUB_INTERACTIVE=false STUB_SOURCE=InteractiveSearch run 1500 0
+  check "interactive grab, interactive redownload off: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
+  check "interactive grab, interactive redownload off: alert names it" "1" "$(grep -c 'ntfy.*Interactive Search' "$tmp/calls")"
+  STUB_MONITORED=false STUB_SOURCE=Rss run 1500 0
+  check "unmonitored movie: nothing deleted" "0" "$(grep -c -e DELETE -e POST "$tmp/calls" | tr -d ' ')"
+  check "unmonitored movie: alert names it" "1" "$(grep -c 'ntfy.*the movie is unmonitored' "$tmp/calls")"
+  STUB_MONITORED=false run 1500 1
+  check "dry run, unmonitored movie: would refuse" "1" "$(grep -c 'would refuse: the movie is unmonitored' "$tmp/state/guard.log")"
+  check "settings refusals left the counter alone" "" "$(find "$tmp/state" -name '*.count')"
+  STUB_INTERACTIVE=false STUB_SOURCE=Rss run 1500 0
+  check "RSS grab, interactive redownload off: deleted" "1" "$(grep -c 'DELETE .*/api/v3/moviefile/9$' "$tmp/calls")"
+  check "RSS grab, interactive redownload off: blocklisted" "1" "$(grep -c 'POST .*/api/v3/history/failed/42$' "$tmp/calls")"
+  rm -rf "$tmp/state"
 
   # The counter cannot be written (its parent is a regular file): nothing may be deleted.
   : >"$tmp/notadir"

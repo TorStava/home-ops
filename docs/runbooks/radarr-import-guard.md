@@ -21,17 +21,20 @@ for x265 files, so it is not used) and compares with the movie's runtime in Rada
 - Duration under 70% of the expected runtime: a fake.
 - A fake is deleted (`DELETE /api/v3/moviefile/{id}`), its release is blocklisted and a new search starts
   (`POST /api/v3/history/failed/{id}` on the grab record, which with `autoRedownloadFailed` grabs the next
-  release). This only yields a replacement when three Radarr settings allow it, so the guard reads them
-  before every delete (`GET /api/v3/config/mediamanagement` and `/config/downloadclient`): Media
-  Management "Unmonitor Deleted Movies" must be off (otherwise Radarr unmonitors the movie when the file is
-  deleted through the API and never searches it) and Download Clients "Redownload Failed" and "Redownload
-  Failed from Interactive Search" must be on.
+  release). This only yields a replacement when Radarr would search again, so the guard checks before every
+  delete (`GET /api/v3/config/mediamanagement` and `/config/downloadclient`, plus the movie it already read):
+  Media Management "Unmonitor Deleted Movies" must be off (otherwise Radarr unmonitors the movie when the file
+  is deleted through the API and never searches it), Download Clients "Redownload Failed" must be on, and the
+  movie must be monitored. "Redownload Failed from Interactive Search" must also be on when the grab record's
+  `data.releaseSource` is `InteractiveSearch` or missing (an RSS or automatic-search grab does not need it).
   If any is wrong, or unreadable, the guard deletes nothing and sends an alert naming the setting.
 - At most 3 automatic deletes per movie (counter in `/config/radarr-guard/movie-<id>.count`). On the fourth
   fake the file is kept and only an alert is sent. The counter is written and read back before the delete:
   if it cannot be raised, or `GUARD_MAX_DELETES` is not a number, nothing is deleted and an alert is sent.
 - The hourly connection job exits 0 with "Radarr unreachable, skipping" when Radarr gives no HTTP answer
-  (scaled to 0, restarting); a real API error still fails the Job.
+  (scaled to 0, restarting); a real API error still fails the Job. A failed Job is deleted after 55 minutes
+  (`ttlSecondsAfterFinished: 3300`, under the hourly interval), so `KubeJobFailed` fires for that run and clears
+  before the next one instead of firing for a day.
 - Fail-safe: if `ffprobe` fails or times out (60 s), the file is missing, the API key is missing or no grab
   record matches the event's download id (an empty id counts as no match), nothing is changed. The script only logs (and, for a missing grab record, alerts).
 - Every action sends one ntfy message to topic `downloads` on the in-cluster ntfy. The API key and the ntfy
@@ -42,13 +45,16 @@ Logs: `kubectl -n downloads exec deploy/radarr -- tail /config/radarr-guard/guar
 ## Dry run first
 
 `RADARR_GUARD_DRYRUN` is `"1"` in the [HelmRelease](../../kubernetes/apps/downloads/radarr/app/helmrelease.yaml).
-Anything but `0` is a dry run: the script probes the file, reads the API and sends ntfy messages marked
-"(dry run)", but deletes and blocklists nothing and does not count.
+Anything but `0` is a dry run: the script probes the file, reads the API and sends ntfy messages whose
+title starts "Radarr guard (dry run)" (every message, including the retry-cap and no-grab-record alerts),
+but deletes and blocklists nothing and does not count.
 
 0. Before anything else, set Settings, Media Management, "Unmonitor Deleted Movies" to off and Settings,
-   Download Clients, "Redownload Failed" and "Redownload Failed from Interactive Search" to on. A dry-run message that says "Would NOT delete" names the
-   setting that is still wrong.
-1. After the merge, check the connection exists (Radarr, Settings, Connect, "Radarr Guard", triggers On File
+   Download Clients, "Redownload Failed" and "Redownload Failed from Interactive Search" to on, and keep the
+   movies you want guarded monitored (an unmonitored movie is never searched, so the guard leaves its file).
+   A dry-run message that says "Would NOT delete" names the setting that is still wrong.
+1. After the merge, make sure the ntfy token secret exists (see [Before the first merge](#before-the-first-merge)),
+   then check the connection exists (Radarr, Settings, Connect, "Radarr Guard", triggers On File
    Import and On File Upgrade). Run it now with
    `kubectl -n downloads create job --from=cronjob/radarr-guard-connection guard-connection-now`.
 2. Wait for a real import. `guard.log` has one line per import: file minutes, expected minutes, verdict.
@@ -67,7 +73,9 @@ Anything but `0` is a dry run: the script probes the file, reads the API and sen
 ## Before the first merge
 
 The `radarr-guard` ExternalSecret ([externalsecret-guard.yaml](../../kubernetes/apps/downloads/radarr/app/externalsecret-guard.yaml))
-reads one field from the secret store (see that manifest for the field): it must hold a token of an ntfy account with write access to topic `downloads`. Until it exists the Radarr pod still
+reads Bitwarden Secrets Manager secret `ntfy` through `dataFrom.extract`: its value is the JSON
+`{"NTFY_DOWNLOADS_TOKEN": "…"}` (if the secret already exists, add that key to its JSON). The token must belong to
+an ntfy account with write access to topic `downloads`. Until it exists the Radarr pod still
 starts (the Secret is optional) but ntfy messages fail with an `ntfy send failed` log line (a 401/403 from ntfy counts as a failure).
 
 ## Runtime sweep (CronJobs)
@@ -143,5 +151,7 @@ until you resume with the same patch and `"suspend":false`. Nothing alerts on a 
 
 `sh scripts/tests/radarr-guard-test.sh` (also run by `python3 -m pytest scripts/tests/test_radarr_guard.py`)
 covers the decision table (25 of 110 min delete, 86 of 173 delete, 172 of 173 keep, unknown runtime keep,
-expected 15 keep), the event flow with stub `ffprobe` and `curl` (needs `jq`), the settings check, the retry cap with an unwritable counter, a failing ntfy call and the
+expected 15 keep), the event flow with stub `ffprobe` and `curl` (needs `jq`: the pytest wrapper fails when `jq` is missing instead of
+passing on the decision table alone), the settings check (including an unmonitored movie and the release source),
+the "(dry run)" title on every dry-run message, the retry cap with an unwritable counter, a failing ntfy call and the
 connection job (create, up to date, repair after a path change).
