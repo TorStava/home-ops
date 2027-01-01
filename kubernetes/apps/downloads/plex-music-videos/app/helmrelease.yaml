@@ -21,7 +21,7 @@ spec:
   values:
     controllers:
       plex-music-videos:
-        # Nightly: plan the music videos, report, and (in pilot/apply mode) hardlink them for Plex.
+        # Nightly: plan, report, hardlink music videos for Plex and prune stale links.
         # See scripts/plex-music-videos and docs/plex-music-videos.md.
         type: cronjob
         cronjob:
@@ -48,9 +48,9 @@ spec:
                 python3 /app/plex_music_videos.py posters --data /mnt/data --plex http://${PLEX_IP}:32400;
                 fi
             env:
-              # dry-run: report only. Changed to `apply` after Tor approved the preview (docs/plex-music-videos.md).
+              # apply: approved preview and first manual apply on 2027-01-01. Switch back to dry-run for reports only.
               # `task kubernetes:plex-music-videos MODE=pilot|dry-run|apply` overrides it for one run.
-              MV_MODE: dry-run
+              MV_MODE: apply
               # static ffmpeg + DejaVu fonts come from the image volume below
               PATH: /opt/ffmpeg:/usr/local/bin:/usr/bin:/bin
               PLEX_COURSES_FONT: /opt/ffmpeg/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf

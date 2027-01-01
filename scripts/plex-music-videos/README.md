@@ -3,6 +3,9 @@
 Mirrors single music videos into Plex with hardlinks. The operator guide (layout, Plex clicks, report,
 override file, run-now command) is [docs/plex-music-videos.md](../../docs/plex-music-videos.md).
 
+The nightly CronJob runs in `apply` mode. Set its HelmRelease's `MV_MODE` back to `dry-run` to return the
+schedule to report-only mode. The script still defaults to `dry-run` when run directly without `--mode`.
+
 ```sh
 plex_music_videos.py run --data /mnt/data --plex http://192.0.2.10:32400 --mode dry-run|pilot|apply
 plex_music_videos.py posters --data /mnt/data --plex http://192.0.2.10:32400
