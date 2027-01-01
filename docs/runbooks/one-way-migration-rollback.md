@@ -68,6 +68,12 @@ Follow the [CNPG scratch restore](restore-cnpg.md) with `src_ns="$ns"` and `src=
 That runbook copies the R2 keys and the `ObjectStore` into a throwaway namespace and leaves `spec.plugins` off, so the
 scratch cluster only reads the bucket.
 
+Run it in a **separate terminal or a subshell** (`( … )`), not in this shell. It sets its own `work="$(mktemp -d)"`,
+its step 6 ends with `rm -rf "$work"`, and its row-count loop leaves `ns` pointing at the scratch namespace, which its
+step 7 deletes. In this shell that would leave `$work` gone and `$ns` wrong: step 2 would run
+`flux -n cnpg-restore-check suspend`, which exits 0 and suspends nothing. If you did run it here, re-run the variables
+block above before step 2.
+
 Use the same `targetTime` that steps 4 and 5 will use. A restore to a base backup (`backupID` with `targetImmediate`)
 replays no WAL past the end of that backup, so it does not prove that archived WAL reaches a later `targetTime`.
 
@@ -133,6 +139,8 @@ kubectl -n "$ns" exec "$primary" -c postgres -- psql -U postgres -Atc \
   "select datname, count(*) from pg_stat_activity where datname in ('turvis','keycloak') group by 1"
 ```
 
+It must print nothing. A row means a client still connects: find it before step 5.
+
 ## 3. PR 1: re-pin the previous image, without automatic rollback
 
 In one PR, before anything is deleted, in `kubernetes/apps/self-hosted/turvis/app/helmrelease.yaml`:
@@ -188,8 +196,9 @@ flux build kustomization "$ks_db" -n "$ns" --path "$db_path" --kustomization-fil
 kubectl apply --server-side --field-manager=kustomize-controller --dry-run=server -f "$work/cluster.yaml"
 ```
 
-`flux build` without `--dry-run` reads the live `cluster-secrets` for substitution (the Cluster holds no secret
-value). If the dry run reports a field conflict with another manager, read which fields it names before adding
+`flux build` without `--dry-run` queries the cluster API but does not read the live `cluster-secrets`: the local
+`ks.yaml` has no `substituteFrom` (`cluster-apps` patches it in only on the live object), so variables render null.
+That is harmless for the Cluster, which holds no substituted value. If the dry run reports a field conflict with another manager, read which fields it names before adding
 `--force-conflicts`.
 
 Merge. Merging does not mean Flux has applied the new `postgres-turvis` spec: `cluster-apps` applies `ks.yaml` on its
@@ -281,11 +290,15 @@ cluster. It matters for the next rebuild: leaving `cnpg/restore` in place would 
 next time the Cluster is recreated. Before merging, compare with the live objects:
 
 ```sh
-flux diff kustomization "$ks_db" -n "$ns" --path "$db_path" --kustomization-file "$ks_file"
+flux build kustomization "$ks_db" -n "$ns" --path "$db_path" --kustomization-file "$ks_file" \
+  | yq 'select(.kind == "Cluster")' \
+  | kubectl diff --server-side --field-manager=kustomize-controller -f -
 ```
 
-Expect changes only under the Cluster's `spec.bootstrap` (recovery back to `initdb`) and `spec.externalClusters`.
-Anything else (storage, image, the `ObjectStore`): stop and find out why. After the merge, check that the next
+Only the Cluster is diffed. `flux diff kustomization` renders from the local `ks.yaml`, which has no
+`substituteFrom`, so the `ObjectStore` `endpointURL` renders null and always shows as a change: that is a render
+artefact, not a finding. Expect changes only under the Cluster's `spec.bootstrap` (recovery back to `initdb`) and
+`spec.externalClusters`. Anything else (storage, image): stop and find out why. After the merge, check that the next
 `ScheduledBackup` completes. The old timeline's WAL stays in the bucket until retention removes it.
 
 ## 7. Resume the apps
@@ -353,9 +366,12 @@ scale `turvis-web` and `turvis-scheduler` back to 1.
 
 **After step 5** the old volume is gone. The way back is a second restore, to the end of the original timeline:
 
+Everything written on the restored timeline (after step 7 of the first pass) is **lost** in this second restore. Step 5
+of the second pass takes a backup of that timeline first: it is the only copy, so keep it until you are sure.
+
 1. Stop the apps again (step 2).
-2. A PR that reverts PR 1 (the one-way image goes back, with `retries: 0` and `replicas: 0` kept until it runs)
-   and, in `postgres-turvis`, puts `cnpg/restore` back with a recovery patch that **drops the earlier `targetTime`** and
+2. A PR that reverts PR 1 (the one-way image goes back, with `retries: 0` and `replicas: 0` re-added if PR 4 already
+   merged) and, in `postgres-turvis`, puts `cnpg/restore` back with a recovery patch that **drops the earlier `targetTime`** and
    instead sets the base backup and timeline recorded in step 5:
 
    ```yaml
@@ -366,11 +382,12 @@ scale `turvis-web` and `turvis-scheduler` back to 1.
 
    Without `targetTLI`, recovery follows the latest timeline, which is now the restored cluster's. With it and no
    other target, recovery replays the original timeline's archived WAL to its end. Prove it first with a scratch
-   restore (step 1, same `recoveryTarget`), but with these pass rules, because a restore to the end of the timeline
+   restore (step 1, in a separate terminal or subshell, same `recoveryTarget`), but with these pass rules, because a restore to the end of the timeline
    logs no `recovery stopping before commit` line and has no "before the bad migration" row: `restore-check` is
    `Ready`; the recovery log has `archive recovery complete` and no `recovery ended before configured recovery target
    was reached`; the newest `turvis` migrations row is the one-way migration; and the `keycloak` database exists.
 3. Steps 4 to 7 again: check the live spec, record the current timeline and take a backup, delete and recreate,
    restore `cnpg/backup` and `initdb`, then resume the apps on the migrated schema with the one-way image.
+4. Step 8 again: PR 4 puts `retries: 3` back and removes `replicas: 0`.
 
 Do this before retention (30 days) removes the old timeline's WAL and the step 5 backup.
