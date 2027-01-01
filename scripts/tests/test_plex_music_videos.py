@@ -428,10 +428,11 @@ def hy_plan(files):
 
 
 @pytest.mark.parametrize("name", ["Olivia Newton-John Physical", "Sophie Ellis-Bextor Murder On The Dancefloor",
-                                  "Jean-Michel Jarre Oxygene", "Run-DMC Walk This Way", "The Offspring Self-Esteem"])
+                                  "Jean-Michel Jarre Oxygene", "Run-DMC Walk This Way", "The Offspring Self-Esteem",
+                                  "Some Song -Live", "Some Song- Remix"])
 def test_bare_hyphen_unknown_artist_is_unparsed(name):
     p = hy_plan([name + ".mp4"])
-    assert p["entries"] == [] and p["unparsed"] == [("music-videos/C1/" + name + ".mp4", "bare hyphen, artist not in Plex")]
+    assert p["entries"] == [] and p["unparsed"] == [("music-videos/C1/" + name + ".mp4", "hyphen split is a guess, artist not in Plex")]
 
 
 def test_bare_hyphen_kept_when_plex_knows_the_artist():
@@ -442,6 +443,23 @@ def test_bare_hyphen_kept_when_plex_knows_the_artist():
 def test_duet_on_another_artists_album_links_under_the_album_artist():
     p = hy_plan(["Rob Thomas - Smooth.mp4"])
     assert p["entries"][0]["global"] == ("Santana", "Smooth", "7")
+
+
+OST_XML = b"""<MediaContainer>
+<Track title="Footloose" grandparentTitle="Original Motion Picture Soundtrack" grandparentRatingKey="95" originalTitle="Kenny Loggins">
+ <Media><Part file="/m/OST/01 Footloose.mp3"/></Media></Track>
+<Track title="Song B" grandparentTitle="Original Motion Picture Soundtrack" grandparentRatingKey="95" originalTitle="Deniece Williams">
+ <Media><Part file="/m/OST/02 B.mp3"/></Media></Track>
+<Track title="Song C" grandparentTitle="Original Motion Picture Soundtrack" grandparentRatingKey="95" originalTitle="Bonnie Tyler">
+ <Media><Part file="/m/OST/03 C.mp3"/></Media></Track>
+</MediaContainer>"""
+
+
+def test_soundtrack_album_artist_never_names_the_link():
+    p = mv.build_plan(["music-videos/C1/Kenny Loggins - Footloose.mp4"], SRCS, [], mv.State(), mv.parse_tracks(OST_XML), {})
+    e = p["entries"][0]
+    assert e["tracks"] and e["global"] is None
+    assert "compilation" in e["global_reason"]
 
 
 def test_no_link_reason_names_the_real_cause(tmp_path):

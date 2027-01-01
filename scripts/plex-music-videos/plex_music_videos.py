@@ -113,15 +113,15 @@ def _paren_groups(s):
 def _hyphen_split(s):
     """(artist, title, guessed) around a single hyphen without spaces on both sides, or None when it is ambiguous.
 
-    `guessed` is True for a bare hyphen ("50 Cent-Title"): the caller must confirm the artist in Plex, because
-    "Olivia Newton-John Physical" has the same shape. "Enigma- Title" (a space on one side) is not a guess.
+    `guessed` is True for every split here ("50 Cent-Title", "Enigma- Title", "Song -Live"): the caller must
+    confirm the artist in Plex, because "Olivia Newton-John Physical" and "Take On Me -Remix" have the same shape.
 
     "Enigma- Title" and "50 Cent-Title" split; "Abba-Waterloo", "Jay-Z Empire State" and "N-Trance Set You Free"
     do not (a one-word name, or a short or numeric word next to the hyphen, may be part of the artist's name).
     """
     parts = ASYM_SEP.split(s)
     if len(parts) == 2 and s.count("-") == 1:
-        return (parts[0], parts[1], False) if all(p.strip() for p in parts) else None
+        return (parts[0], parts[1], True) if all(p.strip() for p in parts) else None
     if s.count("-") != 1 or " " not in s:
         return None
     left, right = s.split("-")
@@ -152,8 +152,7 @@ def _balance(s):
 def parse_name(stem, parent="", known=None):
     """Raises ValueError with the reason when no artist and title can be read.
 
-    `known`: set of norm()ed artist names Plex has. With a set, a bare-hyphen split ("Artist-Title", no spaces
-    around the hyphen) is kept only when the left side is in it; without one (None) the split is trusted.
+    `known`: set of norm()ed artist names Plex has. With a set, a hyphen split ("Artist-Title", "Artist- Title") is kept only when the left side is in it; without one (None) the split is trusted.
     """
     s = stem
     if " " not in s.strip():
@@ -188,7 +187,7 @@ def parse_name(stem, parent="", known=None):
                 raise ValueError("no 'Artist - Title' in the name and no artist folder")
             artist, title, guessed = parts
             if guessed and known is not None and norm(_balance(FEAT.sub("", artist))) not in known:
-                raise ValueError("bare hyphen, artist not in Plex")
+                raise ValueError("hyphen split is a guess, artist not in Plex")
     artist, title = _balance(artist), _balance(title)
     artist = FEAT.sub("", artist).strip(" -_.~")
     title = re.sub(r"\s+", " ", title).strip(" -_.~")
@@ -405,13 +404,14 @@ def build_plan(files, sources, rules, state, tracks=None, artists=None):
                     e["artist_dir"] = fsname(f"{e['artist_dir']} ({e['akey']})")
                     e["target"] = ep_rel(e["artist_dir"], e["season"], e["ep"], os.path.splitext(e["src"])[1].lower())
     if tracks is not None:
+        compilations = compilation_album_artists(tracks)
         index = collections.defaultdict(list)
         for t in tracks:
             for a in {t["artist"], t["orig_artist"]} - {""}:
                 index[(norm(a), norm(t["title"], True))].append(t)
         for e in entries:
             e["tracks"] = index.get((norm(e["artist"]), norm(e["title"], True)), [])
-            e["global"], e["global_reason"] = global_why(e, artists)
+            e["global"], e["global_reason"] = global_why(e, artists, compilations)
     return {"entries": entries, "unparsed": unparsed, "skipped": skipped, "state": state}
 
 
@@ -423,7 +423,20 @@ def global_name(e, artists):
     return global_why(e, artists)[0]
 
 
-def global_why(e, artists):
+def compilation_album_artists(tracks, minimum=3):
+    """norm()ed album artists whose tracks carry at least `minimum` distinct other performers.
+
+    "Original Motion Picture Soundtrack" or "Now 12" are album artists of compilations, not real artists.
+    """
+    per = collections.defaultdict(set)
+    for t in tracks:
+        a, o = norm(t["artist"]), norm(t["orig_artist"])
+        if a and o and o != a:
+            per[a].add(o)
+    return {a for a, performers in per.items() if len(performers) >= minimum}
+
+
+def global_why(e, artists, compilations=frozenset()):
     """(link, reason): the link as global_name describes, and why there is none (None when there is one).
 
     Named after the real performer, never the compilation: a track whose album artist is that performer
@@ -444,7 +457,7 @@ def global_why(e, artists):
     page = (artists or {}).get(me)
     if page:
         return (page[0], best(e["tracks"])["title"], page[1]), None
-    other = [t for t in e["tracks"] if norm(t["artist"]) not in VARIOUS]
+    other = [t for t in e["tracks"] if norm(t["artist"]) not in VARIOUS and norm(t["artist"]) not in compilations]
     if other:
         t = best(other)
         return (t["artist"], t["title"], t["artist_key"]), None

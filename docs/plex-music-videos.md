@@ -14,12 +14,12 @@ A video gets a global link only when its artist and title match a track in Plex'
 then exactly one link, even if several albums carry the track.
 The name uses the performer, never "Various Artists": a matching track whose album artist is the performer wins.
 If no track has the performer as album artist, the link is named after the performer's own artist page in the music
-library (Plex attaches it there); failing that, after the album artist of a matching non-compilation track (a duet on
-another artist's album). With neither, or when the video's own artist is a compilation name, there is no global link. Such videos stay in
+library (Plex attaches it there); failing that, after the album artist of a matching track on a real artist's album (a duet). An album artist with three or more
+distinct other performers on its tracks (a soundtrack or a "Now" compilation) counts as a compilation and never names a link. With neither, or when the video's own artist is a compilation name, there is no global link. Such videos stay in
 `matched.tsv` (column `global_link`: `none: <reason>`) and are counted as `no global link` in `summary.txt`.
-Name parsing also reads `Artist-Title` (one bare hyphen, or a hyphen with a space on one side) when it is not
-ambiguous. A bare hyphen is only a guess, so it is kept only when the left side is an artist Plex knows (a track or
-artist page); otherwise the file goes to `unparsed.tsv` ("bare hyphen, artist not in Plex"), e.g. `Olivia Newton-John Physical`
+Name parsing also reads `Artist-Title` (one hyphen without spaces, or with a space on one side only) when it is not
+ambiguous. Both shapes are only a guess, so they are kept only when the left side is an artist Plex knows (a track or
+artist page); otherwise the file goes to `unparsed.tsv` ("hyphen split is a guess, artist not in Plex"), e.g. `Olivia Newton-John Physical`
 (add an override). `Jay-Z Song`, `A-Ha Song` and `Abba-Waterloo` stay unparsed (use an override). Release junk
 (`DD5.1`, `1440x1080i`, `~iLL~`, unclosed brackets) is cut from titles. If two videos want the same name the first wins
 and the other is listed in the report as a clash.
