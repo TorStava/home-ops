@@ -24,8 +24,8 @@ rehearsal at the end of this page.
   `-n`, a typo). `flux reconcile` exits non-zero when the object is missing or the reconcile fails. So every suspend is
   followed by a check of `.spec.suspend`, and a failed `flux reconcile` is a stop. `flux resume` waits for the
   reconcile it starts (health checks included) and fails on its timeout.
-- **Save the recovery log while the Job exists.** CNPG deletes a completed recovery Job during reconciliation. Step 6
-  streams its log to a file before waiting for the cluster.
+- **Save the recovery log while the Job exists.** CNPG deletes a completed recovery Job during reconciliation, and the
+  Job retries a failed pod. Step 6 streams every pod's log to a file, starting before the resume.
 
 The commands need `kubectl` with admin access, `flux`, `helm`, `jq`, `yq` and bash (or zsh). Set these once, in every
 shell you use (a new terminal: run this block again; it reloads what earlier steps recorded):
@@ -89,15 +89,16 @@ Both are needed, neither is proof: they do not show that archived WAL reaches th
 
 ```sh
 ( src_ns="$ns" src="$cluster" scratch=cnpg-restore-check target="$target" work="$(mktemp -d)"
-  # run restore-cnpg.md steps 2 to 5 here, then the two checks below, then its step 7
+  # run restore-cnpg.md steps 2 to 5 here, then the prove block below, then its step 7
 )
 ```
 
 Its step 5 puts `target` into `recoveryTarget.targetTime` and saves the recovery log. The target is proven when:
 
-- the scratch cluster is `Ready` and the log of the pod that finished has `recovery stopping before commit of transaction …, time …` with a
-  time after the target. `recovery ended before configured recovery target was reached` means WAL ran out; no
-  `recovery stopping` line means the target was not used. Either one fails the proof.
+- the scratch cluster is `Ready` and the log of the pod that finished has `recovery stopping before commit of
+  transaction …, time …` with a time after the target. `recovery ended before configured recovery target was reached`
+  in every pod means WAL ran out; no `recovery stopping` line means the target was not used. Either one fails the
+  proof.
 - the newest `turvis` migration on the scratch cluster sorts before `$first_bad`, and the `keycloak` database is
   there:
 
@@ -115,7 +116,8 @@ fi
 
 If the proof fails, pick another target or stop: nothing live has changed. A migration less than five minutes old may
 not be in the archive yet (CNPG closes a WAL segment at least every five minutes): `recovery ended before configured
-recovery target was reached` then means "too early", so wait and run the proof again. Delete the scratch namespace either way.
+recovery target was reached` then means "too early", so wait and run the proof again. Delete the scratch namespace
+either way.
 
 ## 3. Stop the apps and the database Kustomization
 
