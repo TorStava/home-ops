@@ -28,6 +28,7 @@ env:
   KIND_VERSION: v0.31.0
   # The Flux CLI the runbook is written for (.mise.toml); `flux install` installs the same controllers.
   FLUX_VERSION: 2.10.2
+  YQ_VERSION: v4.55.1
 
 jobs:
   rehearse:
@@ -38,7 +39,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install kind and flux
+      - name: Install kind, flux and yq
         run: |
           set -euo pipefail
           mkdir -p "$HOME/bin"
@@ -49,6 +50,8 @@ jobs:
           curl -fsSL "https://github.com/fluxcd/flux2/releases/download/v$FLUX_VERSION/flux_${FLUX_VERSION}_checksums.txt" \
             | awk -v f="flux_${FLUX_VERSION}_linux_amd64.tar.gz" '$2 == f { print $1 "  /tmp/flux.tgz" }' | sha256sum -c -
           tar -xzf /tmp/flux.tgz -C "$HOME/bin" flux
+          curl -fsSLo "$HOME/bin/yq" "https://github.com/mikefarah/yq/releases/download/$YQ_VERSION/yq_linux_amd64"
+          chmod +x "$HOME/bin/yq"
           chmod +x "$HOME/bin/kind"
           echo "$HOME/bin" >> "$GITHUB_PATH"
 

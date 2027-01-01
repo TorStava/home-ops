@@ -227,7 +227,7 @@ yq '
       "target": {"kind": "Cluster"},
       "patch": "- op: replace\n  path: /spec/storage/storageClass\n  value: standard\n- op: remove\n  path: /spec/resources/limits/hugepages-2Mi\n- op: replace\n  path: /spec/monitoring/enablePodMonitor\n  value: false\n"}])
 ' "$repo/kubernetes/apps/self-hosted/turvis/ks.yaml" > "$src/kubernetes/apps/self-hosted/turvis/ks.yaml"
-[ "$(yq 'select(.kind == "Kustomization") | .metadata.name' "$src/kubernetes/apps/self-hosted/turvis/ks.yaml" | wc -l)" = 3 ] \
+[ "$(yq ea '[select(.kind == "Kustomization")] | length' "$src/kubernetes/apps/self-hosted/turvis/ks.yaml")" = 3 ] \
   || die "expected three Kustomizations from turvis/ks.yaml"
 command cp -f "$src/kubernetes/apps/self-hosted/turvis/ks.yaml" "$tmp/ks.main.yaml"
 command cp -f "$src/kubernetes/flux/cluster/ks.yaml" "$tmp/cluster-ks.main.yaml"
