@@ -15,6 +15,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Runner image cache](runbooks/runner-cache.md) covers NFS setup, prefixed public pulls, isolation, the MCR mirror and the [manual daemon probe](runbooks/runner-cache-probe.sh).
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
 - [Container memory limits](memory-limits.md): the rule for `limits.memory`, every limit, the post-merge checklist and the OOM check.
+- [Music videos for Plex](plex-music-videos.md): the mirror, the Plex clicks, the run-now command, the report and the override file.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
 - [Talos and Kubernetes upgrade](runbooks/upgrade-talos-kubernetes.md): pause, preflight, Talos then Kubernetes, checks after each step, resume and rollback.

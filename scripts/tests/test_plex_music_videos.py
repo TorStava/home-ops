@@ -1,0 +1,328 @@
+import argparse
+import importlib.util
+import os
+import pathlib
+
+import pytest
+
+spec = importlib.util.spec_from_file_location(
+    "plex_music_videos", pathlib.Path(__file__).parents[1] / "plex-music-videos" / "plex_music_videos.py")
+mv = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mv)
+
+TRACKS_XML = b"""<MediaContainer size="2" totalSize="2">
+<Track title="Thriller" grandparentTitle="Michael Jackson" grandparentRatingKey="7" originalTitle="">
+ <Media><Part file="/mnt/data/music/Michael Jackson/Thriller/02 - Thriller.flac"/></Media></Track>
+<Track title="Vogue" grandparentTitle="Madonna" grandparentRatingKey="8" originalTitle="">
+ <Media><Part file="/mnt/data/music/Madonna/I'm Breathless/05 Vogue.mp3"/></Media></Track>
+</MediaContainer>"""
+
+
+def test_parse_name():
+    assert mv.parse_name("Queen - Bohemian Rhapsody (1975)") == ("Queen", "Bohemian Rhapsody", 1975)
+    assert mv.parse_name("Michael Jackson - Thriller (Official Video) [HD]") == ("Michael Jackson", "Thriller", None)
+    assert mv.parse_name("a-ha - Take On Me.1985.1080p.x264-GRP") == ("a-ha", "Take On Me", 1985)
+    assert mv.parse_name("01 - Madonna - Vogue") == ("Madonna", "Vogue", None)
+    assert mv.parse_name("Prince - 1999") == ("Prince", "1999", None)
+    assert mv.parse_name("Artist feat. X - Title (Live)") == ("Artist", "Title (Live)", None)
+    assert mv.parse_name("Song Name", "Some Artist") == ("Some Artist", "Song Name", None)
+
+
+@pytest.mark.parametrize("name", ["Abba-Waterloo-720p", "Weird name", " - "])
+def test_unparsable(name):
+    with pytest.raises(ValueError):
+        mv.parse_name(name, "")
+
+
+def test_norm_matches_across_spelling():
+    assert mv.norm("The Beatles") == mv.norm("Beatles")
+    assert mv.norm("Beyoncé feat. Jay-Z") == mv.norm("Beyonce")
+    assert mv.norm("Song (Remastered 2011)", True) == mv.norm("Song", True)
+    assert mv.norm("Song (Live)", True) != mv.norm("Song", True)
+
+
+def test_parse_tracks_uses_file_stem():
+    t = mv.parse_tracks(TRACKS_XML)
+    assert [x["stem"] for x in t] == ["02 - Thriller", "05 Vogue"]
+    assert t[0]["artist_key"] == "7"
+
+
+def test_overrides(tmp_path):
+    f = tmp_path / "o.tsv"
+    f.write_text("# c\nmusic-videos/A/x.mp4\tartist=X\ttitle=Y\tyear=1999\nmusic-videos/A/k*\tskip\n"
+                 "bad line\nmusic-videos/A/y.mp4\tyear=abc\n")
+    rules, problems = mv.load_overrides(str(f))
+    assert len(rules) == 2 and len(problems) == 2
+    assert mv.match_override(rules, "music-videos/A/x.mp4") == {"artist": "X", "title": "Y", "year": 1999}
+    assert mv.match_override(rules, "music-videos/A/karaoke/z.mp4") == {"skip": True}
+
+
+SRCS = [mv.Source("music-videos/C1")]
+FILES = ["music-videos/C1/Michael Jackson - Thriller (1983).mp4", "music-videos/C1/Madonna - Vogue.mkv",
+         "music-videos/C1/Madonna - Frozen (1998).mp4", "music-videos/C1/junk.mp4"]
+
+
+def plan(files, rules=(), state=None):
+    return mv.build_plan(files, SRCS, list(rules), state or mv.State(), mv.parse_tracks(TRACKS_XML))
+
+
+def test_plan_layout_and_match():
+    p = plan(FILES)
+    by = {e["src"]: e for e in p["entries"]}
+    assert by[FILES[0]]["target"] == "Michael Jackson/Season 1983/s1983e001.mp4"
+    assert by[FILES[1]]["target"] == "Madonna/Season 9999/s9999e001.mkv"
+    assert [s for s, _ in p["unparsed"]] == [FILES[3]]
+    assert [len(e["tracks"]) for e in p["entries"] if e["title"] == "Frozen"] == [0]
+    links, clashes = mv.global_links(p["entries"])
+    assert links == {"Michael Jackson - Thriller.mp4": (FILES[0], "7"), "Madonna - Vogue.mkv": (FILES[1], "8")}
+    assert not clashes
+
+
+def test_episode_numbers_stay_when_files_are_added():
+    first = plan(FILES[:1] + ["music-videos/C1/Madonna - Zebra (1998).mp4"])
+    again = plan(FILES[:1] + ["music-videos/C1/Madonna - Zebra (1998).mp4", "music-videos/C1/Madonna - Alpha (1998).mp4"],
+                 state=first["state"])
+    by = {e["title"]: e["ep"] for e in again["entries"]}
+    assert by["Zebra"] == 1 and by["Alpha"] == 2  # sorts first, but the number is taken
+
+
+def test_artist_folder_name_is_fixed_once_seen():
+    a = plan(["music-videos/C1/the madonna - A (1990).mp4"])
+    b = plan(["music-videos/C1/Madonna - A (1990).mp4", "music-videos/C1/Madonna - B (1990).mp4",
+              "music-videos/C1/the madonna - A (1990).mp4"], state=a["state"])
+    assert {e["artist_dir"] for e in b["entries"]} == {"the madonna"}
+
+
+def test_override_fixes_and_skips():
+    rules = [(FILES[3], {"artist": "Queen", "title": "Radio Ga Ga", "year": 1984}), (FILES[2], {"skip": True})]
+    p = plan(FILES, rules)
+    assert not p["unparsed"] and p["skipped"] == [FILES[2]]
+    assert any(e["artist"] == "Queen" and e["season"] == 1984 and e["origin"] == "override" for e in p["entries"])
+
+
+def test_pilot_is_distinct_artists_with_an_unknown_year():
+    p = plan(FILES)
+    pilot = mv.pick_pilot(p["entries"])
+    assert {e["artist"] for e in pilot} == {"Madonna", "Michael Jackson"}
+    assert pilot[0]["season"] == mv.UNKNOWN_SEASON
+
+
+class FakePlex:
+    def __init__(self, url, token):
+        self.refreshed = []
+
+    def tracks(self):
+        return mv.parse_tracks(TRACKS_XML)
+
+    def call(self, path, method="GET", params=None):
+        self.refreshed.append(path)
+
+
+def make_data(tmp_path):
+    data = tmp_path / "data"
+    c1 = data / "music-videos" / "Music Video Collection"
+    c1.mkdir(parents=True)
+    (data / "music-videos" / "Music Video Collection 2").mkdir()
+    (data / "music-videos" / "Music Video Collection 2" / "Prince - Kiss (1986).mp4").write_bytes(b"k")
+    (data / "music-videos" / "Concerts").mkdir()
+    (data / "music-videos" / "Concerts" / "Queen - Live.mkv").write_bytes(b"x")
+    for n in ["Michael Jackson - Thriller (1983).mp4", "Madonna - Vogue.mkv", "Madonna - Frozen (1998).mp4", "junk.mp4"]:
+        (c1 / n).write_bytes(b"video " + n.encode())
+    return data
+
+
+def run(data, mode, monkeypatch, **kw):
+    monkeypatch.setenv("PLEX_TOKEN", "t")
+    monkeypatch.setattr(mv, "Plex", FakePlex)
+    mv.cmd_run(argparse.Namespace(data=str(data), plex="http://x", mode=mode, source=None,
+                                  max_prune_share=kw.get("max_prune_share", mv.MAX_PRUNE_SHARE)))
+
+
+def test_dry_run_writes_only_report_and_overrides(tmp_path, monkeypatch, capsys):
+    data = make_data(tmp_path)
+    run(data, "dry-run", monkeypatch)
+    assert not (data / mv.MIRROR).exists() and not (data / mv.GLOBAL).exists()
+    assert (data / mv.OVERRIDES).exists()
+    summary = (data / mv.REPORT / "summary.txt").read_text()
+    assert "matched a Plex track:   2" in summary and "unparsed:           1" in summary
+    assert "Queen" not in (data / mv.REPORT / "proposed.tsv").read_text()  # Concerts is out of scope
+
+
+def test_apply_links_prunes_and_never_touches_originals(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    orig = data / "music-videos" / "Music Video Collection" / "Madonna - Vogue.mkv"
+    run(data, "apply", monkeypatch)
+    m = data / mv.MIRROR / "Madonna" / "Season 9999" / "s9999e001.mkv"
+    g = data / mv.GLOBAL / "Madonna - Vogue.mkv"
+    assert os.path.samefile(m, orig) and os.path.samefile(g, orig) and orig.stat().st_nlink == 3
+    assert "<title>Vogue</title>" in m.with_suffix(".nfo").read_text()
+    assert (data / mv.MIRROR / "Madonna" / "tvshow.nfo").exists()
+    # a generated poster survives, a stale file inside the mirror goes, the original stays
+    (data / mv.MIRROR / "Madonna" / "poster.jpg").write_bytes(b"p")
+    (data / mv.MIRROR / "Madonna" / "stale.mkv").write_bytes(b"s")
+    # subgen drops .srt files next to new videos: prune removes them from both folders
+    (data / mv.GLOBAL / "Madonna - Vogue.srt").write_text("1")
+    (data / mv.MIRROR / "Madonna" / "Season 9999" / "s9999e001.srt").write_text("1")
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.GLOBAL / "Madonna - Vogue.srt").exists()
+    assert not (data / mv.MIRROR / "Madonna" / "Season 9999" / "s9999e001.srt").exists()
+    assert g.exists() and m.exists()
+    assert (data / mv.MIRROR / "Madonna" / "poster.jpg").exists() and not (data / mv.MIRROR / "Madonna" / "stale.mkv").exists()
+    # skipping a video removes its links but never the original
+    (data / mv.OVERRIDES).write_text("music-videos/Music Video Collection/Madonna - Vogue.mkv\tskip\n")
+    run(data, "apply", monkeypatch)
+    assert orig.exists() and not m.exists() and not g.exists()
+
+
+def test_pilot_links_few_and_keeps_preview_numbers(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    run(data, "pilot", monkeypatch)
+    assert (data / mv.MIRROR / "Madonna" / "Season 9999" / "s9999e001.mkv").exists()
+    assert not list((data / mv.MIRROR / "Madonna").glob("Season 1998/*"))  # Frozen is not matched: not in the pilot
+    run(data, "apply", monkeypatch)
+    assert (data / mv.MIRROR / "Madonna" / "Season 1998" / "s1998e001.mp4").exists()
+
+
+def test_refuses_a_folder_that_is_not_a_mirror(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    (data / mv.MIRROR).mkdir(parents=True)
+    (data / mv.MIRROR / "precious.txt").write_text("x")
+    with pytest.raises(SystemExit):
+        run(data, "apply", monkeypatch)
+    assert (data / mv.MIRROR / "precious.txt").exists()
+
+
+C1 = "Music Video Collection"
+
+
+def test_unreadable_folder_refuses_before_any_prune(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    run(data, "apply", monkeypatch)
+    real = os.walk
+
+    def failing(top, topdown=True, onerror=None, followlinks=False):
+        if onerror and os.path.basename(top) == C1:
+            onerror(OSError(5, "Input/output error", top))
+        return real(top, topdown, onerror, followlinks)
+
+    monkeypatch.setattr(mv.os, "walk", failing)
+    with pytest.raises(SystemExit, match="cannot read"):
+        run(data, "apply", monkeypatch)
+    monkeypatch.undo()
+    assert (data / mv.GLOBAL / "Madonna - Vogue.mkv").exists()
+
+
+def test_empty_source_refuses(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    run(data, "apply", monkeypatch)
+    (data / "music-videos" / "Music Video Collection 2" / "Prince - Kiss (1986).mp4").unlink()
+    with pytest.raises(SystemExit, match="has no videos"):
+        run(data, "apply", monkeypatch)
+    assert (data / mv.MIRROR / "Prince").exists()
+
+
+def test_large_prune_is_refused_unless_allowed(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    c1 = data / "music-videos" / C1
+    for i in range(30):
+        (c1 / f"Artist{i} - Song{i} (1990).mp4").write_bytes(b"v%d" % i)
+    run(data, "apply", monkeypatch)
+    links = list((data / mv.MIRROR).glob("*/Season */*.mp4"))
+    assert len(links) >= 30
+    for f in list(c1.glob("Artist*"))[:20]:
+        f.unlink()
+    with pytest.raises(SystemExit, match="would prune"):
+        run(data, "apply", monkeypatch)
+    assert len(list((data / mv.MIRROR).glob("*/Season */*.mp4"))) == len(links)
+    run(data, "apply", monkeypatch, max_prune_share=1)
+    assert len(list((data / mv.MIRROR).glob("*/Season */*.mp4"))) == len(links) - 20
+
+
+def test_override_artist_renames_folder_and_show_title():
+    a = plan(["music-videos/C1/Beyonce - Halo (2009).mp4"])
+    assert a["entries"][0]["artist_dir"] == "Beyonce"
+    b = plan(["music-videos/C1/Beyonce - Halo (2009).mp4"],
+             rules=[("music-videos/C1/*", {"artist": "Beyoncé"})], state=a["state"])
+    e = b["entries"][0]
+    assert e["artist_dir"] == "Beyoncé" and b["state"].names["beyonce"] == "Beyoncé"
+    _w, texts = mv.mirror_files(b["entries"])
+    assert "<title>Beyoncé</title>" in texts["Beyoncé/tvshow.nfo"]
+    assert mv.rename_artist_dirs  # used by cmd_run
+
+
+def test_show_title_is_the_artist_name_not_the_folder_name():
+    p = plan(["music-videos/C1/x.mp4"], rules=[("music-videos/C1/x.mp4", {"artist": "AC/DC", "title": "Thunderstruck"})])
+    _w, texts = mv.mirror_files(p["entries"])
+    assert "<title>AC/DC</title>" in texts["AC-DC/tvshow.nfo"] and "title: AC/DC" in texts["AC-DC/.plexmatch"]
+
+
+def test_override_after_pilot_renames_the_folder(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    run(data, "pilot", monkeypatch)
+    assert (data / mv.MIRROR / "Madonna").is_dir()
+    (data / mv.OVERRIDES).write_text("music-videos/Music Video Collection/Madonna - Vogue.mkv\tartist=Madonna!\n")
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.MIRROR / "Madonna").exists() and (data / mv.MIRROR / "Madonna!").is_dir()
+    assert "<title>Madonna!</title>" in (data / mv.MIRROR / "Madonna!" / "tvshow.nfo").read_text()
+
+
+def test_second_run_is_refused_while_the_first_holds_the_lock(tmp_path, monkeypatch):
+    import fcntl
+    data = make_data(tmp_path)
+    run(data, "dry-run", monkeypatch)
+    with open(data / mv.LOCK, "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        with pytest.raises(SystemExit, match="lock"):
+            run(data, "apply", monkeypatch)
+    assert not (data / mv.MIRROR).exists()
+
+
+def test_a_source_on_another_filesystem_is_refused(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    real = os.stat
+
+    class R:
+        def __init__(self, r):
+            self.__dict__["r"] = r
+            self.st_dev = 999
+
+        def __getattr__(self, k):
+            return getattr(self.r, k)
+
+    def fake(path, *a, **k):
+        r = real(path, *a, **k)
+        return R(r) if "Collection 2" in str(path) and "_plex" not in str(path) else r
+
+    monkeypatch.setattr(mv.os, "stat", fake)
+    with pytest.raises(SystemExit, match="another filesystem"):
+        run(data, "apply", monkeypatch)
+    monkeypatch.undo()
+    assert not (data / mv.MIRROR / mv.MARKER).exists()
+
+
+def test_srt_files_do_not_trip_the_prune_guard(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    c1 = data / "music-videos" / C1
+    for i in range(30):
+        (c1 / f"Artist{i} - Song{i} (1990).mp4").write_bytes(b"v%d" % i)
+    run(data, "apply", monkeypatch)
+    links = list((data / mv.MIRROR).glob("*/Season */*.mp4"))
+    for n in list((data / mv.MIRROR).glob("*/Season */*.mp4")):
+        n.with_suffix(".en.srt").write_text("1")
+        n.with_suffix(".no.srt").write_text("1")
+    for g in (data / mv.GLOBAL).glob("*.mp4"):
+        g.with_suffix(".en.srt").write_text("1")
+    run(data, "apply", monkeypatch)
+    assert len(list((data / mv.MIRROR).glob("*/Season */*.mp4"))) == len(links)
+
+
+def test_state_round_trips_backslash_and_tab(tmp_path):
+    st = mv.State()
+    st.names["acdc"] = "AC\\DC"
+    st.episode("acdc", 1990, "dir\\a\tb\nc.mp4")
+    f = str(tmp_path / "state")
+    st.save(f)
+    back = mv.State.load(f)
+    assert back.names == st.names and back.eps == st.eps
+    back.save(f)
+    assert mv.State.load(f).names == st.names

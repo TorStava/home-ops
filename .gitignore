@@ -57,6 +57,7 @@ secret.yaml
 !/docs/README.md
 !/docs/tools-hosting.md
 !/docs/design.md
+!/docs/plex-music-videos.md
 !/docs/actions-runners.md
 !/docs/workload-probes.md
 !/docs/memory-limits.md
