@@ -421,48 +421,25 @@ def build_plan(files, sources, rules, state, tracks=None, artists=None):
                     e["artist_dir"] = fsname(f"{e['artist_dir']} ({e['akey']})")
                     e["target"] = ep_rel(e["artist_dir"], e["season"], e["ep"], os.path.splitext(e["src"])[1].lower())
     if tracks is not None:
-        compilations = compilation_album_artists(tracks)
         index = collections.defaultdict(list)
         for t in tracks:
             for a in {t["artist"], t["orig_artist"]} - {""}:
                 index[(norm(a), norm(t["title"], True))].append(t)
         for e in entries:
             e["tracks"] = index.get((norm(e["artist"]), norm(e["title"], True)), [])
-            e["global"], e["global_reason"] = global_why(e, artists, compilations)
+            e["global"], e["global_reason"] = global_why(e, artists)
     return {"entries": entries, "unparsed": unparsed, "skipped": skipped, "state": state}
 
 
-COMPILATION_NAME = re.compile(r"\b(soundtrack|ost|original cast|motion picture)\b")
 VARIOUS = {"various artists", "various", "va", "compilation"}
 
 
-def compilation_album_artists(tracks, minimum=3):
-    """norm()ed album artists whose tracks carry at least `minimum` distinct other performers.
-
-    "Original Motion Picture Soundtrack" or "Now 12" are album artists of compilations, not real artists.
-    """
-    per = collections.defaultdict(set)
-    for t in tracks:
-        a, o = norm(t["artist"]), norm(t["orig_artist"])
-        if a and o and o != a:
-            per[a].add(o)
-    own = collections.Counter(norm(t["artist"]) for t in tracks if norm(t["orig_artist"]) in ("", norm(t["artist"])))
-    other = collections.Counter(norm(t["artist"]) for t in tracks
-                                if norm(t["orig_artist"]) not in ("", norm(t["artist"])))
-    found = {a for a, performers in per.items() if len(performers) >= minimum}
-    # partly in the library: at least two tracks credit someone else and they outnumber its own, or the name says soundtrack
-    found |= {a for a, n in other.items() if n >= 2 and n > own[a]}
-    found |= {a for a in per if COMPILATION_NAME.search(a)}
-    return found
-
-
-def global_why(e, artists, compilations=frozenset()):
+def global_why(e, artists):
     """(link, reason): the link (artist name, title, artist key to refresh), and why there is none (None when there is one).
 
-    Named after the real performer, never the compilation: a track whose album artist is that performer
-    wins. Otherwise a compilation track can be linked only through an artist page of that performer in the
-    music library (`artists`: norm name -> (name, key)). Without one, a matched track whose album artist is
-    not a compilation (a duet on another artist's album) names the link after that album artist.
+    Named after the performer only: a track whose album artist is the performer wins, else the performer's
+    own artist page in the music library (`artists`: norm name -> (name, key)). Never after another album
+    artist (a duet, a compilation): without either there is no link.
     """
     if not e["tracks"]:
         return None, "no track in Plex"
@@ -477,11 +454,7 @@ def global_why(e, artists, compilations=frozenset()):
     page = (artists or {}).get(me)
     if page:
         return (page[0], best(e["tracks"])["title"], page[1]), None
-    other = [t for t in e["tracks"] if norm(t["artist"]) not in VARIOUS and norm(t["artist"]) not in compilations]
-    if other:
-        t = best(other)
-        return (t["artist"], t["title"], t["artist_key"]), None
-    return None, "only compilation tracks, and no artist page for the performer"
+    return None, "no track with the performer as album artist, and no artist page for the performer"
 
 
 def global_links(entries):

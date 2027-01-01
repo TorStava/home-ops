@@ -12,16 +12,16 @@ Sources are the two folders `music-videos/Music Video Collection` and `music-vid
 dataset (other folders under `music-videos`, such as concerts, films and disc rips, are out of scope).
 A video gets a global link only when its artist and title match a track in Plex's music library, and
 then exactly one link, even if several albums carry the track.
-The name uses the performer, never "Various Artists": a matching track whose album artist is the performer wins.
+The name uses the performer, never another album artist: a matching track whose album artist is the performer wins.
 If no track has the performer as album artist, the link is named after the performer's own artist page in the music
-library (Plex attaches it there); failing that, after the album artist of a matching track on a real artist's album (a duet). An album artist with three or more
-distinct other performers on its tracks, or with at least two tracks credited to others that outnumber its own, or whose name says soundtrack, OST, original cast or motion picture, counts as a compilation and never names a link. With neither, or when the video's own artist is a compilation name, there is no global link. Such videos stay in
+library (Plex attaches it there). With neither (a duet or a compilation track with no artist page for the performer),
+or when the video's own artist is a compilation name such as "Various Artists", there is no global link. Such videos stay in
 `matched.tsv` (column `global_link`: `none: <reason>`) and are counted as `no global link` in `summary.txt`.
 Name parsing also reads `Artist-Title` (one hyphen without spaces, or with a space on one side only) when it is not
 ambiguous. Both shapes are only a guess, so they are kept only when the left side is an artist Plex knows (a track or
 artist page); otherwise the file goes to `unparsed.tsv` ("hyphen split is a guess, artist not in Plex"), e.g. `Olivia Newton-John Physical`
 (add an override). `Jay-Z Song`, `A-Ha Song` and `Abba-Waterloo` stay unparsed (use an override). Release junk
-(`DD5.1`, `1440x1080i`, `~iLL~`, unclosed brackets) is cut from titles. If two videos want the same name the first wins
+(`DD5.1`, `1440x1080i`, `~iLL~`, unclosed brackets) is cut from titles. A square-bracket tag such as `[Live]` is dropped too, so a live version needs an override. If two videos want the same name the first wins
 and the other is listed in the report as a clash.
 
 **Limit:** no video button appears on the song itself. Videos show under the artist's Extras only.

@@ -440,9 +440,10 @@ def test_bare_hyphen_kept_when_plex_knows_the_artist():
     assert [(e["artist"], e["title"]) for e in p["entries"]] == [("50 Cent", "In Da Club")]
 
 
-def test_duet_on_another_artists_album_links_under_the_album_artist():
+def test_duet_without_an_artist_page_has_no_link():
     p = hy_plan(["Rob Thomas - Smooth.mp4"])
-    assert p["entries"][0]["global"] == ("Santana", "Smooth", "7")
+    e = p["entries"][0]
+    assert e["tracks"] and e["global"] is None and "no artist page" in e["global_reason"]
 
 
 OST_XML = b"""<MediaContainer>
@@ -459,16 +460,16 @@ def test_soundtrack_album_artist_never_names_the_link():
     p = mv.build_plan(["music-videos/C1/Kenny Loggins - Footloose.mp4"], SRCS, [], mv.State(), mv.parse_tracks(OST_XML), {})
     e = p["entries"][0]
     assert e["tracks"] and e["global"] is None
-    assert "compilation" in e["global_reason"]
+    assert "no artist page" in e["global_reason"]
 
 
 def test_no_link_reason_names_the_real_cause(tmp_path):
     p = comp_plan(["music-videos/C1/Adam Ant - Goody Two Shoes.mp4"])
-    assert "compilation tracks" in p["entries"][0]["global_reason"]
+    assert "no artist page" in p["entries"][0]["global_reason"]
     e = {"artist": "Various Artists", "tracks": [{"artist": "X"}]}
     assert mv.global_why(e, {}) == (None, "the video's artist is a compilation name")
     mv.write_report(str(tmp_path), p, "dry-run", [], [])
-    assert "none: only compilation tracks" in (tmp_path / "matched.tsv").read_text()
+    assert "none: no track with the performer as album artist" in (tmp_path / "matched.tsv").read_text()
 
 
 @pytest.mark.parametrize("name,title", [
@@ -503,6 +504,10 @@ PARTIAL_XML = b"""<MediaContainer>
 <Track title="Danger Zone" grandparentTitle="Top Gun (Original Motion Picture Soundtrack)" grandparentRatingKey="9" originalTitle="Kenny Loggins"><Media><Part file="/m/T/2.mp3"/></Media></Track>
 </MediaContainer>"""
 
+ONE_XML = b"""<MediaContainer>
+<Track title="Take My Breath Away" grandparentTitle="Greatest Hits Of The 80s" grandparentRatingKey="8" originalTitle="Berlin"><Media><Part file="/m/H/1.mp3"/></Media></Track>
+</MediaContainer>"""
+
 HITS_XML = b"""<MediaContainer>
 <Track title="Song A" grandparentTitle="Greatest Hits Of The 80s" grandparentRatingKey="8" originalTitle="Berlin"><Media><Part file="/m/H/1.mp3"/></Media></Track>
 <Track title="Song B" grandparentTitle="Greatest Hits Of The 80s" grandparentRatingKey="8" originalTitle="Kenny Loggins"><Media><Part file="/m/H/2.mp3"/></Media></Track>
@@ -511,8 +516,9 @@ HITS_XML = b"""<MediaContainer>
 
 @pytest.mark.parametrize("xml,video", [(PARTIAL_XML, "Berlin - Take My Breath Away"),
                                        (PARTIAL_XML, "Kenny Loggins - Danger Zone"),
+                                       (ONE_XML, "Berlin - Take My Breath Away"),
                                        (HITS_XML, "Berlin - Song A")])
 def test_partly_present_compilation_never_names_a_link(xml, video):
     p = mv.build_plan(["music-videos/C1/" + video + ".mp4"], SRCS, [], mv.State(), mv.parse_tracks(xml), {})
     e = p["entries"][0]
-    assert e["tracks"] and e["global"] is None and "compilation" in e["global_reason"]
+    assert e["tracks"] and e["global"] is None and "no artist page" in e["global_reason"]
