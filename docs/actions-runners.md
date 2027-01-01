@@ -283,8 +283,9 @@ adopted them with unchanged UIDs before retiring the old owner.
   requests 10m CPU and 32Mi memory, with limits of 100m and 64Mi. Docker listeners count against
   this quota. The LimitRange adds a 256Mi ephemeral request and 1Gi limit to each listener
   and the controller. Docker job pods have a separate quota.
-- At the earlier caps of 4 and 6 (now an upper bound), plain jobs request 120Gi of ephemeral storage, Docker jobs 240Gi
-  and the controller and listeners 8.75Gi. Compare the 368.75Gi total plus other
+- At the earlier caps of 4 and 6 (now an upper bound), plain jobs request 120Gi of ephemeral storage, Docker runners and daemons 240Gi,
+  the 40 `disk-heartbeat` sidecars 640Mi (16Mi each), and the controller and listeners 8.75Gi.
+  Compare the 369.375Gi total plus other
   workloads' requests with node allocatable storage. Check actual free space
   separately. A burst of image pulls and builds can trigger disk pressure even
   when the scheduler accepts the requests.
@@ -300,9 +301,11 @@ adopted them with unchanged UIDs before retiring the old owner.
 ### Docker scale set
 
 > The quota and the job counts in this section were sized for the earlier caps of 4 and 6 runners per set.
-> At the current caps (20 Docker pods at most) they are an upper bound, not the current load.
+> At the current caps (23 Docker pods at most) they are an upper bound, not the current load.
 
-All twelve Docker sets (slots 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slots 4 and 5 run up to 4 Docker pods and slot 8 up to 3, the rest 1, so at most 20 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare. The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
+All twelve Docker sets (slots 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`.
+Slots 4, 5 and 9 run up to 4 Docker pods and slot 8 up to 3, the rest 1, so at most 23 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare.
+The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
 and two organization pods fit the [44-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
 with 10% headroom rounded up. Each pair below gives requests / limits for the runner and daemon combined.
 
