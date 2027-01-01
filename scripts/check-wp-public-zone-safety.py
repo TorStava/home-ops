@@ -43,9 +43,7 @@ TOKEN_KEYS = re.compile(
 # it today. Neither stops a new Secret that copies the token by another route on its own, so check_store_item also
 # limits how an ExternalSecret may read the store item that holds it.
 SHARED_DNS_SECRET = "cloudflare-dns-secret"
-SHARED_DNS_SECRET_PATHS = {f"{DNS_DIR}/{f}" for f in ("helmrelease.yaml", "helmrelease-brtest.yaml", "externalsecret.yaml")}
 DNS_STORE_FIELD = "CLOUDFLARE_DNS_TOKEN"
-DNS_STORE_FIELD_PATHS = {f"{DNS_DIR}/externalsecret.yaml", "kubernetes/apps/cert-manager/cert-manager/app/externalsecret.yaml"}
 DNS_STORE_ITEM = "cloudflare"
 # A Flux ResourceSet template can compute a chart source or reference, which no static check can follow. These are
 # the reviewed templated values (path, kind, field, value); any other templated chart source or reference fails.
@@ -92,6 +90,35 @@ ALLOWED_ARGS = sorted([
 ALLOWED_ENV = {"CF_API_TOKEN"}
 ZONE_ID_ARG = "--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST:-invalid}"
 EDGE_EXAMPLE = "wptest-a.example.com wptest-b.example.com"
+KUSTOMIZATION_FILES = {"kustomization.yaml", "kustomization.yml", "Kustomization"}
+
+# Credential exceptions are scoped to the reviewed resource and scalar field, including its expected value.
+# None in a field path matches any list element (the release and solver checks pin their contents).
+RELEASE_CREDENTIAL_FIELDS = {
+    ("spec", "values", "env", None, "valueFrom", "secretKeyRef", "name"): SHARED_DNS_SECRET,
+    ("spec", "values", "podAnnotations", "secret.reloader.stakater.com/reload"): SHARED_DNS_SECRET,
+}
+REVIEWED_CREDENTIALS = {
+    (f"{DNS_DIR}/helmrelease.yaml", "HelmRelease", MAIN_RELEASE, "network"): RELEASE_CREDENTIAL_FIELDS,
+    (f"{DNS_DIR}/helmrelease-brtest.yaml", "HelmRelease", BRTEST_RELEASE, "network"): {
+        **RELEASE_CREDENTIAL_FIELDS,
+        ("spec", "values", "extraArgs", None): ZONE_ID_ARG,
+    },
+    (f"{DNS_DIR}/externalsecret.yaml", "ExternalSecret", MAIN_RELEASE, "network"): {
+        ("spec", "target", "name"): SHARED_DNS_SECRET,
+        ("spec", "target", "template", "data", "CF_API_TOKEN"): "{{ ." + DNS_STORE_FIELD + " }}",
+    },
+    (ISSUER_SECRET_PATH, "ExternalSecret", "cert-manager", "cert-manager"): {
+        ("spec", "target", "template", "data", "API_TOKEN"): "{{ ." + DNS_STORE_FIELD + " }}",
+    },
+    (ISSUER_SECRET_PATH, "ExternalSecret", "cert-manager-brtest", "cert-manager"): {
+        ("spec", "target", "name"): ACME_SECRET,
+        ("spec", "target", "template", "data", "API_TOKEN"): "{{ ." + ACME_TOKEN + " }}",
+    },
+    (ISSUER_PATH, "ClusterIssuer", "letsencrypt-production", None): {
+        ("spec", "acme", "solvers", None, "dns01", "cloudflare", "apiTokenSecretRef", "name"): ACME_SECRET,
+    },
+}
 
 
 class Loader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):
@@ -117,7 +144,7 @@ def load_manifests(root: Path, problems: list[str]):
             continue
         rel = path.relative_to(root).as_posix()
         text = path.read_text(errors="replace")
-        if path.suffix in {".yaml", ".yml", ".json"}:
+        if path.suffix in {".yaml", ".yml", ".json"} or path.name in KUSTOMIZATION_FILES:
             try:
                 manifests.extend((rel, doc) for doc in yaml.load_all(text, Loader=Loader) if doc is not None)
             except yaml.YAMLError as err:
@@ -138,17 +165,43 @@ def chart_is_external_dns(chart: str) -> bool:
 TEMPLATE_LINE = re.compile(r"\s*(?:<<.*?>>\s*)+")
 
 
+def ambiguous_chart_selection(node):
+    """Reject duplicate keys in a resource's chart selection after dropping template actions."""
+    if isinstance(node, yaml.SequenceNode):
+        return any(ambiguous_chart_selection(item) for item in node.value)
+    if not isinstance(node, yaml.MappingNode):
+        return False
+    pairs = [(key.value, value) for key, value in node.value if isinstance(key, yaml.ScalarNode)]
+    fields = dict(pairs)
+    if "kind" in fields and "metadata" in fields:
+        kinds = [value.value for key, value in pairs if key == "kind" and isinstance(value, yaml.ScalarNode)]
+        if len(kinds) > 1:
+            return True
+        if any(kind in {"HelmRelease", "OCIRepository", "HelmChart"} for kind in kinds):
+            # The runner template has mutually exclusive workload values. Only its resource header and chart
+            # selection mappings must have unique keys; values may legitimately differ between branches.
+            def duplicates_at(mapping_node, children):
+                if not isinstance(mapping_node, yaml.MappingNode):
+                    return False
+                keys = [key.value for key, _ in mapping_node.value if isinstance(key, yaml.ScalarNode)]
+                return len(keys) != len(set(keys)) or any(
+                    duplicates_at(value, children[key.value])
+                    for key, value in mapping_node.value
+                    if isinstance(key, yaml.ScalarNode) and key.value in children
+                )
+
+            if duplicates_at(node, {"spec": {"chartRef": {}, "chart": {"spec": {"sourceRef": {}}}, "sourceRef": {}}}):
+                return True
+    return any(ambiguous_chart_selection(value) for _, value in pairs)
+
+
 def template_documents(text):
-    """The documents in a string, or None. A ResourceSet template is read with its `<< >>` action-only lines
-    dropped (both branches of an if are kept), so its resources are checked like plain ones."""
+    """Read template documents with action-only lines dropped, rejecting ambiguous chart selections."""
+    cleaned = "\n".join(line for line in text.splitlines() if not TEMPLATE_LINE.fullmatch(line)) if "<<" in text else text
     try:
-        return list(yaml.load_all(text, Loader=Loader))
-    except yaml.YAMLError:
-        pass
-    if "<<" not in text:
-        return None
-    try:
-        return list(yaml.load_all("\n".join(l for l in text.splitlines() if not TEMPLATE_LINE.fullmatch(l)), Loader=Loader))
+        if any(ambiguous_chart_selection(node) for node in yaml.compose_all(cleaned, Loader=Loader)):
+            return None
+        return list(yaml.load_all(cleaned, Loader=Loader))
     except yaml.YAMLError:
         return None
 
@@ -159,8 +212,12 @@ def nested_documents(value, depth=0):
         return
     if isinstance(value, dict):
         yield value
-        for item in value.values():
-            yield from nested_documents(item, depth + 1)
+        for key, item in value.items():
+            if key == "resourcesTemplate" and isinstance(item, str):
+                for resource in template_documents(item) or []:
+                    yield from nested_documents(resource, depth + 1)
+            else:
+                yield from nested_documents(item, depth + 1)
     elif isinstance(value, list):
         for item in value:
             yield from nested_documents(item, depth + 1)
@@ -177,21 +234,27 @@ def mapping(value):
 def chart_fields(doc):
     """(field, value) for every field of a chart source or HelmRelease that picks the chart."""
     kind, spec = str(doc.get("kind")), doc.get("spec")
-    if kind in {"OCIRepository", "HelmChart"} and not isinstance(spec, dict):
+    if kind in {"OCIRepository", "HelmChart", "HelmRelease"} and not isinstance(spec, dict):
         yield "spec", spec
     spec = mapping(spec)
     if kind == "OCIRepository":
         yield "url", spec.get("url", "")
     elif kind == "HelmChart":
         yield "chart", spec.get("chart", "")
+        yield "sourceRef", spec.get("sourceRef") if not isinstance(spec.get("sourceRef"), dict) else ""
         yield "sourceRef.name", mapping(spec.get("sourceRef")).get("name", "")
     elif kind == "HelmRelease":
         ref = spec.get("chartRef")
         yield "chartRef", ref if not isinstance(ref, dict) else ""
         yield "chartRef.kind", mapping(ref).get("kind", "")
         yield "chartRef.name", mapping(ref).get("name", "")
-        chart = mapping(mapping(spec.get("chart")).get("spec"))
+        chart = spec.get("chart")
+        yield "chart", chart if not isinstance(chart, dict) else ""
+        chart = mapping(chart).get("spec")
+        yield "chart.spec", chart if not isinstance(chart, dict) else ""
+        chart = mapping(chart)
         yield "chart.spec.chart", chart.get("chart", "")
+        yield "chart.spec.sourceRef", chart.get("sourceRef") if not isinstance(chart.get("sourceRef"), dict) else ""
         yield "chart.spec.sourceRef.name", mapping(chart.get("sourceRef")).get("name", "")
 
 
@@ -230,7 +293,7 @@ def check_templates(manifests, problems: list[str]) -> None:
         for item in nested_documents(doc):
             text = item.get("resourcesTemplate")
             if isinstance(text, str) and template_documents(text) is None:
-                problems.append(f"{path}: a resourcesTemplate this check cannot read (it must be YAML once its `<< >>` action-only lines are dropped)")
+                problems.append(f"{path}: a resourcesTemplate this check cannot read (it must be YAML with unambiguous chart selections once its `<< >>` action-only lines are dropped)")
     for path, doc in flat(manifests):
         for field, value in chart_fields(doc):
             if (value and not isinstance(value, str)) or "<<" in str(value):
@@ -332,55 +395,65 @@ def check_external_dns(manifests, problems: list[str]) -> None:
         problems.append(f"{DNS_DIR}: external-dns chartRef source must be the reviewed OCIRepository URL")
 
 
-def scalars(value):
+def scalar_fields(value, field=()):
     if isinstance(value, dict):
         for key, item in value.items():
-            yield from scalars(key)
-            yield from scalars(item)
+            yield from scalar_fields(key, field + ("<key>",))
+            yield from scalar_fields(item, field + (key,))
     elif isinstance(value, list):
         for item in value:
-            yield from scalars(item)
+            yield from scalar_fields(item, field + (None,))
     elif isinstance(value, str):
-        yield value
+        yield field, value
+
+
+def scalars(value):
+    return (scalar for _, scalar in scalar_fields(value))
 
 
 def check_zone_names(manifests, problems: list[str]) -> None:
     for path, doc in manifests:
-        is_brtest = (path == f"{DNS_DIR}/helmrelease-brtest.yaml" and isinstance(doc, dict)
-                     and doc.get("kind") == "HelmRelease" and doc.get("metadata", {}).get("name") == BRTEST_RELEASE)
-        for value in scalars(doc):
+        metadata = mapping(mapping(doc).get("metadata"))
+        reviewed = {}
+        for (rel, kind, name, namespace), fields in REVIEWED_CREDENTIALS.items():
+            if (path == rel and mapping(doc).get("kind") == kind and metadata.get("name") == name
+                    and metadata.get("namespace") in (None, namespace)):
+                reviewed = fields
+                break
+        for field, value in scalar_fields(doc):
             if VAR in value and not HOST_PATTERN.fullmatch(value):
                 problems.append(f"{path}: the zone is named without an exact wptest-a./wptest-b. hostname")
-            if not is_brtest and ZONE_KEY in value:
+            if reviewed.get(field) == value:
+                continue
+            if ZONE_KEY in value:
                 problems.append(f"{path}: {ZONE_KEY} is reserved for {BRTEST_RELEASE}")
-            if not is_brtest and (token := TOKEN_KEYS.search(value)):
+            if token := TOKEN_KEYS.search(value):
                 problems.append(f"{path}: {token.group()} is reserved for {BRTEST_RELEASE}")
-            if DNS_STORE_FIELD in value and path not in DNS_STORE_FIELD_PATHS:
+            if DNS_STORE_FIELD in value:
                 problems.append(f"{path}: {DNS_STORE_FIELD} is reserved for the two reviewed ExternalSecrets that read it")
-            if SHARED_DNS_SECRET in value and path not in SHARED_DNS_SECRET_PATHS:
+            if SHARED_DNS_SECRET in value:
                 problems.append(f"{path}: {SHARED_DNS_SECRET} is reserved for the two reviewed external-dns releases")
             if ACME_TOKEN in value or ACME_SECRET in value:
-                if path not in {ISSUER_PATH, ISSUER_SECRET_PATH}:
-                    problems.append(f"{path}: test ACME credentials are reserved for the reviewed ClusterIssuer")
+                problems.append(f"{path}: test ACME credentials are reserved for the reviewed ClusterIssuer")
 
     # Count only the resource fields that actually select hostnames, never comments, annotations or SNI alone.
     required = {
-        "kubernetes/apps/network/cloudflare-tunnel/app/dnsendpoint.yaml": ("spec", "endpoints", "dnsName"),
-        "kubernetes/apps/network/cloudflare-tunnel/app/resources/config.yaml": ("", "ingress", "hostname"),
-        "kubernetes/apps/kube-system/cilium/gateway/external.yaml": ("spec", "listeners", "hostname"),
-        "kubernetes/apps/kube-system/cilium/gateway/certificate.yaml": ("spec", "dnsNames", ""),
+        "kubernetes/apps/network/cloudflare-tunnel/app/dnsendpoint.yaml": ("DNSEndpoint", "wp-public", "spec", "endpoints", "dnsName"),
+        "kubernetes/apps/network/cloudflare-tunnel/app/resources/config.yaml": (None, None, "", "ingress", "hostname"),
+        "kubernetes/apps/kube-system/cilium/gateway/external.yaml": ("Gateway", "external", "spec", "listeners", "hostname"),
+        "kubernetes/apps/kube-system/cilium/gateway/certificate.yaml": ("Certificate", "wptest-production", "spec", "dnsNames", ""),
     }
-    for rel, (parent, field, item_key) in required.items():
+    for rel, (kind, resource_name, parent, field, item_key) in required.items():
+        docs = [doc for path, doc in manifests if path == rel and isinstance(doc, dict)
+                and doc.get("kind") == kind and mapping(doc.get("metadata")).get("name") == resource_name]
         names = []
-        for path, doc in manifests:
-            if path != rel or not isinstance(doc, dict):
-                continue
+        for doc in docs:
             section = doc.get(parent, {}) if parent else doc
             for item in section.get(field) or []:
                 name = item.get(item_key) if item_key else item
                 if name in HOSTS:
                     names.append(name)
-        if sorted(names) != sorted(HOSTS):
+        if len(docs) != 1 or sorted(names) != sorted(HOSTS):
             problems.append(f"{rel}: must name exactly {sorted(HOSTS)} for the test zone in {field}")
 
 
@@ -458,12 +531,13 @@ def check_issuer(manifests, problems: list[str]) -> None:
                and doc.get("metadata", {}).get("name") == "cert-manager-brtest"]
     if len(secrets) != 1 or secrets[0].get("target") != {
         "name": ACME_SECRET, "template": {"data": {"API_TOKEN": "{{ ." + ACME_TOKEN + " }}"}},
-    }:
-        problems.append(f"{ISSUER_SECRET_PATH}: dedicated test solver must use its own token key")
-    for path, doc in manifests:
-        if isinstance(doc, dict) and doc.get("kind") in {"ClusterIssuer", "Issuer"}:
-            if (path != ISSUER_PATH or doc.get("kind") != "ClusterIssuer"
-                    or doc.get("metadata", {}).get("name") != "letsencrypt-production") and any(
+    } or secrets[0].get("secretStoreRef") != {
+        "kind": "ClusterSecretStore", "name": "bitwarden",
+    } or secrets[0].get("dataFrom") != [{"extract": {"key": DNS_STORE_ITEM}}] or secrets[0].get("data"):
+        problems.append(f"{ISSUER_SECRET_PATH}: dedicated test solver must use its own token key and reviewed store extraction")
+    for path, doc in flat(manifests):
+        if str(doc.get("kind")) in {"ClusterIssuer", "Issuer"}:
+            if doc is not issuers[0] and any(
                 VAR in value for value in scalars(doc)
             ):
                 problems.append(f"{path}: only the reviewed ClusterIssuer may select the test hosts")
@@ -511,19 +585,27 @@ def check_patches(root: Path, manifests, problems: list[str]) -> None:
                     yield field, [value], None
 
     def check_list(path, base, field, patches, namespace, depth=0):
+        if depth > 5:
+            problems.append(message.format(path=path, field=field))
+            return
         for patch in patches or []:
+            if isinstance(patch, dict):
+                text = patch.get("patch")
+                if text is None:
+                    text = read(base, patch.get("path", ""))
+            else:
+                text = patch if "\n" in patch else read(base, patch)
+            try:
+                body = list(yaml.load_all(text, Loader=Loader))
+            except (yaml.YAMLError, TypeError, AttributeError):
+                problems.append(message.format(path=path, field=field))
+                continue
             if isinstance(patch, dict) and "target" in patch:
                 targets = [patch["target"] or {}]
             else:
                 # Strategic merge patches without a target use the patch object's identity.
-                if isinstance(patch, dict):
-                    text = patch.get("patch")
-                    if text is None:
-                        text = read(base, patch["path"])
-                else:
-                    text = patch if "\n" in patch else read(base, patch)
                 targets = [{"kind": item.get("kind"), "name": item.get("metadata", {}).get("name")}
-                           for item in yaml.load_all(text, Loader=Loader) if isinstance(item, dict)]
+                           for item in body if isinstance(item, dict)]
             if (path == "kubernetes/apps/actions-runners/scale-sets/app/kustomization.yaml"
                     and field == "patches" and isinstance(patch, dict) and set(patch) == {"target", "patch"}
                     and patch.get("target") == {"kind": "OCIRepository|HelmRelease"}
@@ -532,16 +614,11 @@ def check_patches(root: Path, manifests, problems: list[str]) -> None:
                          "value": {"config.kubernetes.io/local-config": "true"}}
                     ]):
                 continue  # Reviewed values-only runner sources; this patch changes only an annotation.
-            if not targets or any(could_target(target, namespace) for target in targets):
+            if not body or not targets or any(could_target(target, namespace) for target in targets):
                 problems.append(message.format(path=path, field=field))
             # A patch body can itself carry patches (a Flux Kustomization patch that adds spec.patches to its children).
-            if isinstance(patch, dict) and isinstance(patch.get("patch"), str) and depth < 5:
-                try:
-                    body = list(yaml.load_all(patch["patch"], Loader=Loader))
-                except yaml.YAMLError:
-                    continue
-                for inner_field, inner, inner_ns in body_lists(body):
-                    check_list(path, base, f"{field} (nested {inner_field})", inner, inner_ns, depth + 1)
+            for inner_field, inner, inner_ns in body_lists(body):
+                check_list(path, base, f"{field} (nested {inner_field})", inner, inner_ns, depth + 1)
 
     def replacements(base, entries):
         """Inline replacements, and the ones in a replacements file (Kustomize takes a list or a single object)."""
@@ -558,8 +635,9 @@ def check_patches(root: Path, manifests, problems: list[str]) -> None:
     base_of = lambda path: root / path
     # Every Kustomization or Component at any depth: a ResourceSet's resources or resourcesTemplate can hold a
     # Flux Kustomization with its own patches.
-    for path, doc in ((path, item) for path, top in manifests for item in nested_documents(top)):
-        if str(doc.get("kind")) not in {"Kustomization", "Component"}:
+    for path, top, doc in ((path, top, item) for path, top in manifests for item in nested_documents(top)):
+        if (str(doc.get("kind")) not in {"Kustomization", "Component"}
+                and not (doc is top and Path(path).name in KUSTOMIZATION_FILES)):
             continue
         spec = doc.get("spec", doc)
         if not isinstance(spec, dict):
@@ -576,6 +654,21 @@ def check_patches(root: Path, manifests, problems: list[str]) -> None:
 def edge(root: Path, hosts: str):
     env = {"PATH": os.environ["PATH"], "WP_PUBLIC_HOSTS": hosts}
     return subprocess.run([str(root / "scripts/wp-public-edge"), "plan"], capture_output=True, text=True, env=env)
+
+
+def has_unguarded_disjunction(conditions: str) -> bool:
+    # Ignore quoted path literals and track grouping, including function calls.
+    depth = 0
+    for token in re.findall(r'"(?:\\.|[^"\\])*"|[()]|\b(?:or|xor)\b|\|\||\^\^', conditions):
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+        elif depth == 0 and token in {"or", "xor", "||", "^^"}:
+            return True
+        if depth < 0:
+            return True
+    return depth != 0
 
 
 def check_edge(root: Path, problems: list[str]) -> None:
@@ -598,7 +691,7 @@ def check_edge(root: Path, problems: list[str]) -> None:
         hosts_in_expr = set(re.findall(r'"([^"]+\.[^"]+)"', guard))
         if hosts_in_expr != {"wptest-a.example.com", "wptest-b.example.com"}:
             problems.append(f"edge rule {rule['ref']}: host set is {sorted(hosts_in_expr)}")
-        if re.search(r"\bor\b", guard) or "http.host" in conditions:
+        if re.search(r"\bor\b", guard) or "http.host" in conditions or has_unguarded_disjunction(conditions):
             problems.append(f"edge rule {rule['ref']}: the host condition must be a single guard that every path rule is ANDed with")
         if "ne " in expr or " not (http.host" in expr or "contains" in expr or "matches" in expr:
             problems.append(f"edge rule {rule['ref']}: no host negation, contains or matches")

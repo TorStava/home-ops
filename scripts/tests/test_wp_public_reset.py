@@ -26,7 +26,7 @@ def unexpected():
 
 if a[:2] == ["-n", "wp-public"]:
     a = a[2:]
-    if not a or a[0] == "proxy" or any(arg in {"-n", "--namespace"} or arg.startswith("--namespace=") for arg in a):
+    if not a or a[0] == "proxy" or any(arg == "--namespace" or arg.startswith(("-n", "--namespace=")) for arg in a):
         unexpected()
 elif a != ["proxy", "--port=0"]:
     unexpected()
@@ -213,6 +213,8 @@ def verbs(calls):
     ["-n", "default", "get", "deployment", "wptest-a-wordpress"],
     ["-n", "wp-public", "unsupported"],
     ["-n", "wp-public", "get", "deployment", "wptest-a-wordpress", "--namespace=default", "-o", "json"],
+    ["-n", "wp-public", "get", "deployment", "wptest-a-wordpress", "-n=default", "-o", "json"],
+    ["-n", "wp-public", "get", "deployment", "wptest-a-wordpress", "-ndefault", "-o", "json"],
 ])
 def test_fake_kubectl_rejects_unexpected_calls(tmp_path, args):
     fake = tmp_path / "kubectl"

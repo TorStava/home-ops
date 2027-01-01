@@ -1,6 +1,7 @@
 """The zone-safety check must pass on the repo and fail when any fence is loosened."""
 
 import importlib.util
+import json
 import shutil
 from pathlib import Path
 
@@ -569,3 +570,138 @@ def test_parse_error_names_the_reason_and_the_scope(tree):
     path.write_text("a: &x 1\nb: *y\n")
     found = [p for p in problems(tree) if rel in p]
     assert found and "undefined alias" in found[0] and "every YAML and JSON file under kubernetes/" in found[0], found
+
+
+@pytest.mark.parametrize("filename", ["kustomization.yaml", "kustomization.yml", "Kustomization"])
+def test_kindless_kustomization_patch_is_rejected(tree, filename):
+    path = tree / DNS_KUSTOMIZATION
+    doc = yaml.safe_load(path.read_text())
+    del doc["kind"]
+    doc["patches"] = [INNER_PATCH]
+    path.unlink()
+    rel = f"{DNS}/{filename}"
+    add_yaml(tree, rel, doc)
+    assert any(rel in p and "patches" in p for p in problems(tree))
+
+
+def test_file_backed_json_patch_adding_spec_patches_is_rejected(tree):
+    rel = "kubernetes/apps/network/kustomization.yaml"
+    path = tree / rel
+    doc = yaml.safe_load(path.read_text())
+    doc["patches"] = [{"target": {"kind": "Kustomization", "name": "cloudflare-dns"}, "path": "patch.json"}]
+    path.write_text(yaml.safe_dump(doc))
+    path.with_name("patch.json").write_text(json.dumps([
+        {"op": "add", "path": "/spec/patches", "value": [INNER_PATCH]},
+    ]))
+    assert any(rel in p and "nested" in p for p in problems(tree))
+
+
+def test_rate_limit_path_alternatives_must_be_grouped(tree):
+    # The host guard must apply to every alternative (issue #1922).
+    edit(tree, "scripts/wp-public-edge", "and (lower(http.request.uri.path) eq", "and lower(http.request.uri.path) eq")
+    edit(tree, "scripts/wp-public-edge", r'/wp-admin/\")) and not', r'/wp-admin/\") and not')
+    assert any("single guard" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("rel", [f"{DNS}/externalsecret.yaml", zs.ISSUER_SECRET_PATH])
+def test_shared_store_field_is_reserved_to_reviewed_resources_in_the_same_file(tree, rel):
+    secret = store_secret({"data": {"T": "{{ .CLOUDFLARE_DNS_TOKEN }}"}})
+    with (tree / rel).open("a") as f:
+        f.write(yaml.safe_dump(secret, explicit_start=True))
+    assert any(rel in p and "CLOUDFLARE_DNS_TOKEN is reserved" in p for p in problems(tree))
+
+
+def test_shared_store_field_is_reserved_to_reviewed_fields(tree):
+    rel = zs.ISSUER_SECRET_PATH
+    docs = list(yaml.safe_load_all((tree / rel).read_text()))
+    docs[0]["spec"]["target"]["template"]["data"]["OTHER"] = "{{ .CLOUDFLARE_DNS_TOKEN }}"
+    (tree / rel).write_text(yaml.safe_dump_all(docs))
+    assert any(rel in p and "CLOUDFLARE_DNS_TOKEN is reserved" in p for p in problems(tree))
+
+
+def test_single_line_resources_template_is_inspected(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    release = {
+        "kind": "HelmRelease", "metadata": {"name": "other-dns"},
+        "spec": {"chartRef": {"kind": "OCIRepository", "name": "cloudflare-dns"}},
+    }
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": json.dumps(release)}))
+    assert any(rel in p and "unreviewed external-dns HelmRelease" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("field,spec", [
+    ("spec", "<< inputs.spec | toJson >>"),
+    ("chart", {"chart": "<< inputs.chart | toJson >>"}),
+    ("chart.spec", {"chart": {"spec": "<< inputs.chartSpec | toJson >>"}}),
+    ("chart.spec.sourceRef", {"chart": {"spec": {"sourceRef": "<< inputs.source | toJson >>"}}}),
+])
+def test_templated_chart_parent_is_rejected(tree, field, spec):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resources": [
+        {"kind": "HelmRelease", "metadata": {"name": "other"}, "spec": spec},
+    ]}))
+    assert any(rel in p and f"HelmRelease {field} is templated" in p for p in problems(tree))
+
+
+def test_conditional_template_chart_selections_cannot_hide_a_branch(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": """
+kind: HelmRelease
+metadata:
+  name: other
+spec:
+<<- if inputs.useDNS >>
+  chartRef:
+    kind: OCIRepository
+    name: cloudflare-dns
+<<- else >>
+  chartRef:
+    kind: OCIRepository
+    name: other-chart
+<<- end >>
+"""}))
+    assert any(rel in p and "unambiguous chart selections" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("as_template", [False, True])
+def test_nested_issuer_cannot_select_test_hosts(tree, as_template):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    issuer = {"kind": "ClusterIssuer", "metadata": {"name": "other"},
+              "spec": {"acme": {"solvers": [{"selector": {"dnsNames": [HOST_A, HOST_B]}}]}}}
+    spec = {"resourcesTemplate": yaml.safe_dump(issuer)} if as_template else {"resources": [issuer]}
+    add_yaml(tree, rel, resourceset(spec))
+    assert any(rel in p and "only the reviewed ClusterIssuer" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("dataFrom", None),
+    ("dataFrom", [{"extract": {"key": "other"}}]),
+    ("secretStoreRef", {"kind": "ClusterSecretStore", "name": "other"}),
+])
+def test_test_solver_secret_source_is_pinned(tree, field, value):
+    rel = zs.ISSUER_SECRET_PATH
+    docs = list(yaml.safe_load_all((tree / rel).read_text()))
+    spec = docs[1]["spec"]
+    if value is None:
+        del spec[field]
+    else:
+        spec[field] = value
+    (tree / rel).write_text(yaml.safe_dump_all(docs))
+    assert any(rel in p and "dedicated test solver" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("rel,kind,name,field", [
+    ("kubernetes/apps/kube-system/cilium/gateway/certificate.yaml", "Certificate", "wptest-production", "dnsNames"),
+    ("kubernetes/apps/kube-system/cilium/gateway/external.yaml", "Gateway", "external", "listeners"),
+    ("kubernetes/apps/network/cloudflare-tunnel/app/dnsendpoint.yaml", "DNSEndpoint", "wp-public", "endpoints"),
+])
+def test_required_hosts_cannot_move_to_unrelated_resource(tree, rel, kind, name, field):
+    docs = list(yaml.safe_load_all((tree / rel).read_text()))
+    doc = next(d for d in docs if d["kind"] == kind and d["metadata"]["name"] == name)
+    items = doc["spec"][field]
+    host = next(item for item in items if item == HOST_B or isinstance(item, dict)
+                and HOST_B in item.values())
+    items.remove(host)
+    docs.append({"kind": kind, "metadata": {"name": "unrelated"}, "spec": {field: [host]}})
+    (tree / rel).write_text(yaml.safe_dump_all(docs))
+    assert any(rel in p and "must name exactly" in p for p in problems(tree))
