@@ -435,7 +435,7 @@ for _ in $(seq 1 60); do kubectl -n "$ns" get job "$job" >/dev/null 2>&1 && brea
   done
   wait ) &
 result='!! not Ready after 60 minutes'
-for _ in $(seq 1 240); do
+for i in $(seq 1 240); do
   if [ "$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" \
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; then result=ready; break; fi
   jobstate="$(kubectl -n "$ns" get job "$job" 2>/dev/null \
@@ -443,6 +443,8 @@ for _ in $(seq 1 240); do
   case "$jobstate" in
     True*|*' '[3-9]|*' '[1-9][0-9]*) result='!! the recovery Job failed: go to section 7'; break ;;
   esac
+  case "$i" in *0) echo "$(date -u +%H:%M:%S) phase: $(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" \
+    -o jsonpath='{.status.phase}'), job failed pods: ${jobstate#* }" ;; esac
   sleep 15
 done
 touch "$logs/stop"

@@ -51,16 +51,8 @@ annotate() {
   text="$(sed 's/\x1b\[[0-9;]*m//g' "$3" | tail -c 3900 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')"
   printf '::%s title=%s::%s\n' "$1" "$2" "$text"
 }
-# The proof: every block's output in one file, which the workflow reports as annotations.
-write_proof() {
-  for f in "$logs"/[0-9][0-9]-*.log; do
-    [ -f "$f" ] || continue
-    printf '\n### %s\n' "$(basename "$f" .log)"; cat "$f"
-  done > "$logs/proof.txt"
-}
 die() {
   trap - ERR
-  write_proof
   printf '\nREHEARSAL FAILED: %s\n' "$*" >&2
   kubectl get clusters.postgresql.cnpg.io,backups.postgresql.cnpg.io,jobs,pods -A 2>/dev/null | grep -v kube-system || true
   kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -A 2>/dev/null || true
@@ -106,7 +98,8 @@ run_script() {
   steps=$((steps + 1))
   out="$logs/$(printf '%02d' "$steps")-$name.log"
   log "runbook block: $name"
-  (cd "$src" && HOME="$home" bash -c "$script") 2>&1 | tee "$out" || true
+  (cd "$src" && HOME="$home" timeout "${BLOCK_TIMEOUT:-1500}" bash -c "$script") 2>&1 | tee "$out" || true
+  { printf '\n### %s\n' "$(basename "$out" .log)"; cat "$out"; } >> "$logs/proof.txt"
   if [ -n "$expect" ]; then
     grep -qE "$expect" "$out" || die "block $name: expected a line matching '$expect'"
     if grep '^!!' "$out" | grep -vqE "$expect"; then die "block $name stopped"; fi
@@ -364,7 +357,7 @@ flux -n flux-system resume kustomization turvis; rc_resume=$?
 flux -n flux-system reconcile kustomization turvis; rc_reconcile=$?
 set -e
 trap 'die "line $LINENO: $BASH_COMMAND"' ERR
-echo "wrong -n: suspend exit $rc_suspend, resume exit $rc_resume, reconcile exit $rc_reconcile" | tee "$logs/00-flux-exit-codes.log"
+echo "wrong -n: suspend exit $rc_suspend, resume exit $rc_resume, reconcile exit $rc_reconcile" | tee -a "$logs/proof.txt"
 [ "$rc_suspend" = 0 ] && [ "$rc_resume" = 0 ] && [ "$rc_reconcile" != 0 ] \
   || die "flux exit codes differ from the runbook (suspend/resume 0, reconcile non-zero)"
 
@@ -566,4 +559,3 @@ echo "keycloak users: $(sql -d keycloak -c "SELECT string_agg(id, ' ' ORDER BY i
 [ "$(sql -d turvis -c 'SELECT count(*) FROM notes')" = 100 ] || die "notes after the rollback are not the 100 from before the target"
 [ "$(sql -d keycloak -c 'SELECT count(*) FROM user_entity')" = 3 ] || die "keycloak users are not the three from before the target"
 echo "REHEARSAL PASSED"
-write_proof
