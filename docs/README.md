@@ -19,6 +19,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
 - [Talos and Kubernetes upgrade](runbooks/upgrade-talos-kubernetes.md): pause, preflight, Talos then Kubernetes, checks after each step, resume and rollback.
 - [Radarr import guard](runbooks/radarr-import-guard.md): delete and blocklist fake releases on import, how to flip dry run and undo, plus the daily and weekly runtime sweep CronJobs.
+- [Sonarr queue guard](runbooks/sonarr-queue-guard.md): the hourly Jobs (Sonarr and Sonarr 4K) that remove and blocklist fake releases Sonarr blocked at import and sweep seeded blocked torrents; dry run, going live, undo.
 - [CNPG scratch restore](runbooks/restore-cnpg.md): restore one Postgres cluster from its Barman Cloud backup into a throwaway namespace, compare row counts, delete it.
 - [VolSync app restore](runbooks/restore-volsync.md): restore one app's volume from its local or remote restic backup, with `task volsync:restore` or by hand.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
@@ -84,3 +85,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0011](adr/0011-downloads-host-allow-lists.md) records how the downloads apps receive their host allow-lists.
 - [ADR 0012](adr/0012-back-up-existing-app-claims.md) covers attaching VolSync backups to bound application claims.
 - [ADR 0013](adr/0013-runner-dockerhub-mirror.md): Docker runners pull unprefixed Hub images through a mirror without the runner cache's per-read check.
+- [ADR 0014](adr/0014-sonarr-queue-guard.md): a queue-polling Job, not an import hook, clears downloads Sonarr blocked at import.
