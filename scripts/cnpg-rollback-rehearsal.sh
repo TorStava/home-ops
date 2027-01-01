@@ -392,6 +392,10 @@ COMMIT;
 DELETE FROM sessions;
 SQL
 sql -d keycloak -c "INSERT INTO user_entity VALUES ('signed-up-after-target')"
+# Close the segment with the migration and wait until it is archived, as five minutes of normal traffic would.
+sql -c "SELECT pg_switch_wal()" >/dev/null
+wait_for 300 "the migration's WAL in the archive" sh -c "! kubectl -n self-hosted exec $(primary) -c postgres -- \
+  ls /var/lib/postgresql/data/pgdata/pg_wal/archive_status/ | grep -q '[.]ready$'"
 wait_for 600 "a recovery window on the ObjectStore" sh -c "kubectl -n self-hosted get objectstores.barmancloud.cnpg.io postgres-turvis \
   -o json | jq -e '.status.serverRecoveryWindow[\"postgres-turvis\"].firstRecoverabilityPoint'"
 

@@ -190,20 +190,34 @@ before running the block: it becomes `"recoveryTarget": {"targetTime": "…"}`, 
 `"recoveryTarget": {"backupID": "<BACKUP_ID from step 1>", "targetImmediate": true}` in `bootstrap.recovery` of
 `$work/cluster.json`, and apply it again.
 
-Follow the restore. The recovery job is `restore-check-1-full-recovery`. CNPG deletes it once the cluster is up, so
-the block saves the Postgres log of its `full-recovery` container to `$work/recovery.log` while it runs (the plugin
-sidecar there is `plugin-barman-cloud`):
+Follow the restore. The recovery job is `restore-check-1-full-recovery`. It retries a failed pod, and CNPG deletes it
+once the cluster is up, so the block streams the `full-recovery` container of every pod to its own file while it runs,
+and joins them into `$work/recovery.log` (the plugin sidecar there is `plugin-barman-cloud`):
 
 ```sh rehearse=follow
 job=restore-check-1-full-recovery
+mkdir -p "$work/recovery"
 for _ in $(seq 1 60); do kubectl -n "$scratch" get job "$job" >/dev/null 2>&1 && break; sleep 5; done
-kubectl -n "$scratch" logs -f "job/$job" -c full-recovery --pod-running-timeout=30m > "$work/recovery.log" 2>&1 &
+( seen=''
+  while [ ! -f "$work/recovery/stop" ] && kubectl -n "$scratch" get job "$job" >/dev/null 2>&1; do
+    for p in $(kubectl -n "$scratch" get pods -l job-name="$job" -o name); do
+      case " $seen " in *" $p "*) continue ;; esac
+      seen="$seen $p"
+      kubectl -n "$scratch" logs -f "$p" -c full-recovery --pod-running-timeout=30m > "$work/recovery/${p#pod/}.log" 2>&1 &
+    done
+    sleep 3
+  done
+  wait ) &
 kubectl -n "$scratch" wait clusters.postgresql.cnpg.io/restore-check --for=condition=Ready --timeout=60m
+touch "$work/recovery/stop"
 wait
-grep -oE '(recovery stopping|recovery ended before|archive recovery complete|FATAL)[^"]*' "$work/recovery.log"
+grep -oE '(recovery stopping|recovery ended before|archive recovery complete|FATAL)[^"]*' "$work"/recovery/*.log
+cat "$work"/recovery/*.log > "$work/recovery.log"
 ```
 
-With a `target`, the log has `recovery stopping before commit of transaction …, time …` just after it.
+With a `target`, the log of the last pod has `recovery stopping before commit of transaction …, time …` just after
+it. A failed pod before it (`recovery ended before configured recovery target was reached`) means WAL past the target
+was not archived yet when that pod ran.
 
 If the job fails, read `$work/recovery.log` (and `kubectl -n "$scratch" logs job/$job -c plugin-barman-cloud` while
 the job is there) and `kubectl -n "$scratch" describe clusters.postgresql.cnpg.io restore-check`.

@@ -94,7 +94,7 @@ Both are needed, neither is proof: they do not show that archived WAL reaches th
 
 Its step 5 puts `target` into `recoveryTarget.targetTime` and saves the recovery log. The target is proven when:
 
-- the scratch cluster is `Ready` and the log has `recovery stopping before commit of transaction …, time …` with a
+- the scratch cluster is `Ready` and the log of the pod that finished has `recovery stopping before commit of transaction …, time …` with a
   time after the target. `recovery ended before configured recovery target was reached` means WAL ran out; no
   `recovery stopping` line means the target was not used. Either one fails the proof.
 - the newest `turvis` migration on the scratch cluster sorts before `$first_bad`, and the `keycloak` database is
@@ -112,7 +112,9 @@ if [ "$kc" != 1 ] || [ -z "$newest" ] || [ "$(printf '%s\n%s\n' "$newest" "$firs
 fi
 ```
 
-If the proof fails, pick another target or stop: nothing live has changed. Delete the scratch namespace either way.
+If the proof fails, pick another target or stop: nothing live has changed. A migration less than five minutes old may
+not be in the archive yet (CNPG closes a WAL segment at least every five minutes): `recovery ended before configured
+recovery target was reached` then means "too early", so wait and run the proof again. Delete the scratch namespace either way.
 
 ## 3. Stop the apps and the database Kustomization
 
@@ -406,26 +408,41 @@ else
 fi
 ```
 
-Resume the database Kustomization and follow the recovery. The log is saved while the Job exists:
+Resume the database Kustomization and follow the recovery. The Job retries a failed pod, and CNPG deletes the Job
+once the cluster is up, so the block streams every pod's log to its own file while it runs. The Job counts as failed
+at its `Failed` condition or at the third failed pod (the same error each time). One failed pod followed by a good
+one is not a failure: read both logs.
 
 ```sh rehearse=recover
 flux -n "$ns" resume kustomization "$cluster"
 job="${cluster}-1-full-recovery"
-log="$work/recovery-$(date -u +%Y%m%dT%H%M%S).log"
+logs="$work/recovery-$(date -u +%Y%m%dT%H%M%S)"; mkdir -p "$logs"
 for _ in $(seq 1 60); do kubectl -n "$ns" get job "$job" >/dev/null 2>&1 && break; sleep 5; done
-kubectl -n "$ns" logs -f "job/$job" -c full-recovery --pod-running-timeout=30m > "$log" 2>&1 &
+( seen=''   # every pod of the Job, each streamed to its own file while it runs
+  while [ ! -f "$logs/stop" ] && kubectl -n "$ns" get job "$job" >/dev/null 2>&1; do
+    for p in $(kubectl -n "$ns" get pods -l job-name="$job" -o name); do
+      case " $seen " in *" $p "*) continue ;; esac
+      seen="$seen $p"
+      kubectl -n "$ns" logs -f "$p" -c full-recovery --pod-running-timeout=30m > "$logs/${p#pod/}.log" 2>&1 &
+    done
+    sleep 3
+  done
+  wait ) &
 result='!! not Ready after 60 minutes'
 for _ in $(seq 1 240); do
   if [ "$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" \
     -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]; then result=ready; break; fi
-  case "$(kubectl -n "$ns" get job "$job" -o jsonpath='{.status.failed}' 2>/dev/null)" in
-    [1-9]*) result='!! the recovery Job failed: go to section 7'; break ;;
+  jobstate="$(kubectl -n "$ns" get job "$job" 2>/dev/null \
+    -o jsonpath='{.status.conditions[?(@.type=="Failed")].status} {.status.failed}')"
+  case "$jobstate" in
+    True*|*' '[3-9]|*' '[1-9][0-9]*) result='!! the recovery Job failed: go to section 7'; break ;;
   esac
   sleep 15
 done
+touch "$logs/stop"
 wait
-echo "$result; log in $log"
-grep -oE '(recovery stopping|recovery ended before|archive recovery complete|FATAL)[^"]*' "$log"
+echo "$result; $(find "$logs" -name '*.log' | wc -l) recovery pod log(s) in $logs"
+grep -oE '(recovery stopping|recovery ended before|archive recovery complete|FATAL)[^"]*' "$logs"/*.log
 ```
 
 The cluster is good when it is `Ready`, the log has `recovery stopping before commit …` at a time after the target,
