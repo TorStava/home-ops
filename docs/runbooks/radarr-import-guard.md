@@ -39,32 +39,33 @@ for x265 files, so it is not used) and compares with the movie's runtime in Rada
 
 Logs: `kubectl -n downloads exec deploy/radarr -- tail /config/radarr-guard/guard.log` (Radarr's own log shows a script's output only at Debug level, so `guard.log` is the record).
 
-## Dry run first
+## Status: live
 
-`RADARR_GUARD_DRYRUN` is `"1"` in the [HelmRelease](../../kubernetes/apps/downloads/radarr/app/helmrelease.yaml).
+`RADARR_GUARD_DRYRUN` is `"0"` in the [HelmRelease](../../kubernetes/apps/downloads/radarr/app/helmrelease.yaml):
+the guard deletes and blocklists fakes. It has run live since 1 Jan 2027, after a dry run on 26 to 31 Dec 2026
+(23 imports, 2 fakes flagged, 21 kept, no false positives). Only Radarr has the guard, Radarr 4K does not.
 Anything but `0` is a dry run: the script probes the file, reads the API and sends ntfy messages marked
 "(dry run)", but deletes and blocklists nothing and does not count.
 
-0. Before anything else, set Settings, Media Management, "Unmonitor Deleted Movies" to off and Settings,
-   Download Clients, "Redownload Failed" and "Redownload Failed from Interactive Search" to on. A dry-run message that says "Would NOT delete" names the
-   setting that is still wrong.
-1. After the merge, check the connection exists (Radarr, Settings, Connect, "Radarr Guard", triggers On File
-   Import and On File Upgrade). Run it now with
-   `kubectl -n downloads create job --from=cronjob/radarr-guard-connection guard-connection-now`.
-2. Wait for a real import. `guard.log` has one line per import: file minutes, expected minutes, verdict.
-3. Optional: the pinned image is known to have `ffprobe`, `curl`, `jq` and `timeout`; to recheck after an image bump:
-   `kubectl -n downloads exec deploy/radarr -- sh -c 'command -v curl jq timeout; ls /app/bin/ffprobe'`.
-4. To go live, change `RADARR_GUARD_DRYRUN` to `"0"` in the HelmRelease and merge. Reloader restarts Radarr.
+- Radarr settings the guard needs (checked before every delete): Settings, Media Management, "Unmonitor Deleted
+  Movies" off; Settings, Download Clients, "Redownload Failed" and "Redownload Failed from Interactive Search" on.
+  A message that says "Would NOT delete" (or a refused delete alert) names the setting that is wrong.
+- Check the connection exists (Radarr, Settings, Connect, "Radarr Guard", triggers On File Import and On File
+  Upgrade). Run it now with
+  `kubectl -n downloads create job --from=cronjob/radarr-guard-connection guard-connection-now`.
+- `guard.log` has one line per import: file minutes, expected minutes, verdict.
+- The pinned image is known to have `ffprobe`, `curl`, `jq` and `timeout`; to recheck after an image bump:
+  `kubectl -n downloads exec deploy/radarr -- sh -c 'command -v curl jq timeout; ls /app/bin/ffprobe'`.
 
 ## Undo
 
-- Stop deleting: set `RADARR_GUARD_DRYRUN` back to `"1"` (or remove the variable; the default is dry run).
+- Back to dry run (stop deleting): set `RADARR_GUARD_DRYRUN` to `"1"` in the HelmRelease and merge (removing the variable has the same effect; the default is dry run). Reloader restarts Radarr.
 - Remove the guard: delete the connection in Radarr (Settings, Connect) and remove `cronjob-guard-connection.yaml`
   from the kustomization in the same PR, or the Job recreates it within the hour.
 - A wrongly deleted release: Radarr, Activity, Blocklist, remove the entry, then search the movie again.
 - Reset the retry counter for a movie: `kubectl -n downloads exec deploy/radarr -- rm /config/radarr-guard/movie-<id>.count`.
 
-## Before the first merge
+## ntfy token
 
 The `radarr-guard` ExternalSecret ([externalsecret-guard.yaml](../../kubernetes/apps/downloads/radarr/app/externalsecret-guard.yaml))
 reads one field from the secret store (see that manifest for the field): it must hold a token of an ntfy account with write access to topic `downloads`. Until it exists the Radarr pod still
