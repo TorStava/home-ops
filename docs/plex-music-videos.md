@@ -8,7 +8,8 @@ videos into two folders on the data dataset. Originals are never touched, links 
 | `_plex/music-videos` | A TV Shows library: artist = show, release year = season (unknown year = season 9999), video = episode. Titles and season names come from `.nfo` files (Plex NFO Series agent, PMS 1.43.1+). |
 | `_plex/music-videos-global` | Flat files `Artist - Title.ext`, named from the matching music-library track (its artist and title). Plex shows them under the artist's **Extras**. |
 
-Sources are `music-videos/*` on the data dataset (concerts, films and disc rips are out of scope).
+Sources are the two folders `music-videos/Music Video Collection` and `music-videos/Music Video Collection 2` on the data
+dataset (other folders under `music-videos`, such as concerts, films and disc rips, are out of scope).
 A video gets a global link only when its artist and title match a track in Plex's music library, and
 then exactly one link, even if several albums carry the track. If two videos want the same name the first wins
 and the other is listed in the report as a clash.
@@ -22,6 +23,13 @@ and the other is listed in the report as a clash.
 - `dry-run`: writes the report only.
 - `pilot`: links five videos by different artists (one with an unknown year).
 - `apply`: links everything and prunes what is no longer planned.
+
+Safety checks (nothing is changed when one fails): an unreadable source folder, a source with no videos (for
+example an unmounted child dataset), a source on another filesystem than the mirror, or a second run at the same
+time (lock file `_plex/.music-videos.lock`, which also covers a manual Job overlapping the nightly run) stops the run.
+`apply` also refuses a prune that would remove more than 25 % of a mirror's files (`--max-prune-share`); after you
+have checked why so much is going, run once with `--max-prune-share 1`. These checks catch a whole source or a big
+part of it going missing; a few videos missing from a partly failing source are pruned like any deleted video.
 
 Run now: `task kubernetes:plex-music-videos MODE=dry-run|pilot|apply`.
 
@@ -44,6 +52,18 @@ Artist posters are made by the job's `posters` step once the library exists.
 `_plex/music-videos-report/` holds `summary.txt`, `proposed.tsv`, `matched.tsv`, `unmatched.tsv` and
 `unparsed.tsv`. The override file (created as a template on the first run) has one rule per line:
 `<source path glob>` then `artist=`, `title=`, `year=` or `skip`, separated by tabs. No commit is needed.
+
+Artist names: the folder and the show title come from the artist's name, fixed the first time the artist is seen
+(`AC/DC` is the show title, the folder is `AC-DC`). An `artist=` override replaces that name for the artist,
+even after a pilot: the next `pilot` or `apply` renames the folder and rewrites `tvshow.nfo`.
+
+## Before the first `apply`: subgen load (decision for the operator)
+
+The live subgen config has `PROCESS_ADDED_MEDIA`, `PLEX_QUEUE_SERIES`/`PLEX_QUEUE_SEASON` and `PROCESS_MEDIA_ON_PLAY`
+set, and runs Whisper on CPU. The first `apply` adds every video to Plex at once, so subgen may queue a
+transcription of the whole mirror, and the nightly prune deletes the `.srt` files so a later play transcribes again.
+Choose before `apply`: set `PROCESS_ADDED_MEDIA` to false in the bazarr/subgen config for the first apply (and
+restore it after), or accept the load knowingly. This repo does not change the subgen config.
 
 ## Subtitles (`.srt`) in the mirror
 

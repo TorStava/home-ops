@@ -17,6 +17,7 @@ Stdlib only; `posters` reuses plex_courses.py (ffmpeg needed).
 import argparse
 import collections
 import fnmatch
+import fcntl
 import importlib.util
 import os
 import re
@@ -55,6 +56,9 @@ STATE = ".plex-music-videos-state.tsv"
 UNKNOWN_SEASON = 9999
 UNKNOWN_TITLE = "Unknown year"
 SAMPLES = 15
+LOCK = "_plex/.music-videos.lock"
+MIN_FILES_FOR_PRUNE_GUARD = 20
+MAX_PRUNE_SHARE = 0.25
 
 
 # --- sources: add a new one (e.g. Tube Archivist) as another Source -------------------------------
@@ -162,7 +166,7 @@ def norm(s, title=False):
 # --- overrides ---------------------------------------------------------------------------------------
 
 OVERRIDE_TEMPLATE = """# Overrides for the music video mirror. Edit this file on the NAS; the next run (nightly, or
-# `task plexmv:run`) applies it. One rule per line, fields separated by TABs:
+# `task kubernetes:plex-music-videos MODE=...`) applies it. One rule per line, fields separated by TABs:
 #
 #   <source path, or a glob>  <TAB>  skip
 #   <source path, or a glob>  <TAB>  artist=...  <TAB>  title=...  <TAB>  year=1999   (any of the three)
@@ -309,17 +313,26 @@ def build_plan(files, sources, rules, state, tracks=None):
             unparsed.append((src, "override needs both artist and title here"))
             continue
         entries.append({"src": src, "artist": artist, "title": title, "year": year,
-                        "season": season_of(year), "origin": origin, "tracks": []})
-    # one folder name per artist, fixed the first time it is seen
+                        "season": season_of(year), "origin": origin, "tracks": [],
+                        "artist_override": "artist" in ov})
+    # one name per artist, fixed the first time it is seen; an `artist=` override replaces it
     spell = collections.defaultdict(collections.Counter)
+    forced = collections.defaultdict(collections.Counter)
     for e in entries:
-        spell[norm(e["artist"]) or e["artist"].lower()][e["artist"]] += 1
+        k = norm(e["artist"]) or e["artist"].lower()
+        spell[k][e["artist"]] += 1
+        if e["artist_override"]:
+            forced[k][e["artist"]] += 1
     for akey, c in spell.items():
-        if akey not in state.names:
-            state.names[akey] = sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+        pick = lambda c: sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+        if akey in forced:
+            state.names[akey] = pick(forced[akey])
+        elif akey not in state.names:
+            state.names[akey] = pick(c)
     for e in entries:
         e["akey"] = norm(e["artist"]) or e["artist"].lower()
-        e["artist_dir"] = fsname(state.names[e["akey"]])
+        e["artist_name"] = state.names[e["akey"]]
+        e["artist_dir"] = fsname(e["artist_name"])
     for e in sorted(entries, key=lambda e: (e["akey"], e["season"], pc.natkey(e["title"]), e["src"])):
         e["ep"] = state.episode(e["akey"], e["season"], e["src"])
         e["target"] = ep_rel(e["artist_dir"], e["season"], e["ep"], os.path.splitext(e["src"])[1].lower())
@@ -478,7 +491,7 @@ def write_texts(dest, texts):
     return n
 
 
-def prune(dest, keep_files):
+def prune(dest, keep_files, dry=False):
     """Remove files inside dest that are not wanted, then empty folders. Only ever touches dest."""
     n = 0
     for root, _dirs, files in os.walk(dest, topdown=False):
@@ -486,10 +499,36 @@ def prune(dest, keep_files):
             rel = os.path.relpath(os.path.join(root, f), dest).replace(os.sep, "/")
             if rel in keep_files:
                 continue
-            os.unlink(os.path.join(root, f))
+            if not dry:
+                os.unlink(os.path.join(root, f))
             n += 1
-        if root != dest and not os.listdir(root):
+        if root != dest and not dry and not os.listdir(root):
             os.rmdir(root)
+    return n
+
+
+def count_files(dest):
+    return sum(len(fs) for _r, _d, fs in os.walk(dest))
+
+
+def check_prune_share(name, dest, would_prune, limit):
+    """Refuse a prune that removes more than `limit` of what the mirror holds (a partly empty source looks like this)."""
+    total = count_files(dest) if os.path.isdir(dest) else 0
+    if total >= MIN_FILES_FOR_PRUNE_GUARD and would_prune > limit * total:
+        sys.exit(f"refusing: apply would prune {would_prune} of {total} files in {name} (more than {limit:.0%}). "
+                 f"A source may be partly unreadable or empty. Check it, or run with --max-prune-share 1 to allow it.")
+
+
+def rename_artist_dirs(mirror, old_names, new_names):
+    """An artist whose name changed (an `artist=` override) gets its folder renamed, so Plex keeps the show."""
+    n = 0
+    for k, new in new_names.items():
+        if k not in old_names:
+            continue
+        a, b = os.path.join(mirror, fsname(old_names[k])), os.path.join(mirror, fsname(new))
+        if a != b and os.path.isdir(a) and not os.path.exists(b):
+            os.rename(a, b)
+            n += 1
     return n
 
 
@@ -515,8 +554,9 @@ def mirror_files(entries):
         texts[os.path.splitext(e["target"])[0] + ".nfo"] = episode_nfo(e)
         by_artist[e["artist_dir"]].append(e)
     for d, es in by_artist.items():
-        texts[f"{d}/tvshow.nfo"] = tvshow_nfo(d, any(x["season"] == UNKNOWN_SEASON for x in es))
-        texts[f"{d}/.plexmatch"] = f"title: {d}\npattern: Season */s{{s}}e{{e}}.*\n"
+        name = es[0].get("artist_name", d)  # the show title is the artist's name, not the folder name ("AC/DC")
+        texts[f"{d}/tvshow.nfo"] = tvshow_nfo(name, any(x["season"] == UNKNOWN_SEASON for x in es))
+        texts[f"{d}/.plexmatch"] = f"title: {name}\npattern: Season */s{{s}}e{{e}}.*\n"
     return wanted, texts
 
 
@@ -572,12 +612,19 @@ def walk_sources(data, sources):
         root = os.path.join(data, s.rel)
         if not os.path.isdir(root):
             sys.exit(f"source folder missing: {root}")
-        for r, dirs, fs in os.walk(root):
+        def fail(err):
+            raise SystemExit(f"cannot read {err.filename}: {err.strerror}; refusing to continue (nothing is changed)")
+
+        found = 0
+        for r, dirs, fs in os.walk(root, onerror=fail):
             dirs[:] = sorted(d for d in dirs if not d.startswith("."))
             for f in fs:
                 p = os.path.join(r, f)
                 if pc.is_video(f, p):
                     files.append(os.path.relpath(p, data).replace(os.sep, "/"))
+                    found += 1
+        if not found:
+            sys.exit(f"source {s.rel} has no videos (unmounted dataset?); refusing to continue (nothing is changed)")
     return files
 
 
@@ -592,6 +639,18 @@ def cmd_run(a):
     data = os.path.abspath(a.data)
     mirror, glob_, report = (os.path.join(data, p) for p in (MIRROR, GLOBAL, REPORT))
     ov_path = os.path.join(data, OVERRIDES)
+    if not (0 <= a.max_prune_share <= 1):
+        sys.exit("--max-prune-share must be between 0 and 1")
+    os.makedirs(os.path.dirname(ov_path), exist_ok=True)
+    with open(os.path.join(data, LOCK), "w") as lock:  # a manual Job is not covered by the CronJob's concurrencyPolicy
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            sys.exit("another music video run holds the lock; refusing to run at the same time")
+        run_locked(a, data, mirror, glob_, report, ov_path)
+
+
+def run_locked(a, data, mirror, glob_, report, ov_path):
     if not os.path.exists(ov_path):
         os.makedirs(os.path.dirname(ov_path), exist_ok=True)
         with open(ov_path, "w", encoding="utf-8") as fh:
@@ -619,19 +678,28 @@ def cmd_run(a):
         return
     # same dataset check, for every folder written
     src_dev = os.stat(data).st_dev
-    for d in (mirror, glob_):
+    for d in (mirror, glob_, *(os.path.join(data, s.rel) for s in srcs)):
         anc = d
         while not os.path.exists(anc):
             anc = os.path.dirname(anc)
         if os.stat(anc).st_dev != src_dev:
             sys.exit(f"{d} is on another filesystem than the sources; hardlinks need one dataset")
+    wanted, texts = mirror_files(linked)
+    gwanted = {t: s for t, (s, _k) in glinks.items()}
     prepare(mirror, MARKER)
     prepare(glob_, MARKER)
-    wanted, texts = mirror_files(linked)
+    renamed = rename_artist_dirs(mirror, state.names, plan["state"].names)
+    if renamed:
+        print(f"mirror: renamed {renamed} artist folders (artist= override)")
+    if a.mode == "apply":  # before any link is made
+        if os.path.exists(os.path.join(mirror, MARKER)):
+            check_prune_share("the TV Shows mirror", mirror,
+                              prune_mirror(mirror, set(wanted) | set(texts) | {MARKER, STATE}, dry=True), a.max_prune_share)
+        if os.path.exists(os.path.join(glob_, MARKER)):
+            check_prune_share("the global folder", glob_, prune(glob_, set(gwanted) | {MARKER}, dry=True), a.max_prune_share)
     made, kept, _ = link_all(mirror, wanted, data)
     nfo = write_texts(mirror, texts)
     plan["state"].save(os.path.join(mirror, STATE))  # every planned number, so a pilot keeps the preview's numbers
-    gwanted = {t: s for t, (s, _k) in glinks.items()}
     gmade, gkept, gnew = link_all(glob_, gwanted, data)
     pruned = gpruned = 0
     if a.mode == "apply":
@@ -648,7 +716,7 @@ def cmd_run(a):
         print(f"plex: artist refresh failed: {err}", file=sys.stderr)
 
 
-def prune_mirror(mirror, keep):
+def prune_mirror(mirror, keep, dry=False):
     """Prune the TV Shows mirror; generated posters and fanart stay (the posters command makes them)."""
     n = 0
     for root, _d, files in os.walk(mirror, topdown=False):
@@ -656,10 +724,13 @@ def prune_mirror(mirror, keep):
             rel = os.path.relpath(os.path.join(root, f), mirror).replace(os.sep, "/")
             if rel in keep or (rel.count("/") == 1 and f.lower().startswith(("poster.", "fanart."))):
                 continue
-            os.unlink(os.path.join(root, f))
+            if not dry:
+                os.unlink(os.path.join(root, f))
             n += 1
-        if root != mirror and not os.listdir(root):
+        if root != mirror and not dry and not os.listdir(root):
             os.rmdir(root)
+    if dry:
+        return n
     # art of an artist that no longer has any episode goes with its folder
     for d in os.listdir(mirror):
         p = os.path.join(mirror, d)
@@ -700,6 +771,8 @@ def main():
     r.add_argument("--data", required=True, help="the tank/data dataset")
     r.add_argument("--plex", required=True)
     r.add_argument("--mode", choices=["dry-run", "pilot", "apply"], default="dry-run")
+    r.add_argument("--max-prune-share", type=float, default=MAX_PRUNE_SHARE,
+                   help="apply refuses to prune more than this share of a mirror's files (default 0.25)")
     r.add_argument("--source", action="append", help="source folder under --data (default: the two collections)")
     po = sp.add_parser("posters")
     po.add_argument("--data", required=True)

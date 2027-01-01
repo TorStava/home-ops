@@ -14,5 +14,5 @@ come from `../plex-courses/plex_courses.py`, which the CronJob's ConfigMap mount
 - `SOURCES` lists the source folders and the function that reads artist, title and year from a file.
   A new source (Tube Archivist, step 3) is one more `Source(...)` with its own parse function.
 - `run` always writes the report and creates the override file template; only `pilot` and `apply` link;
-  only `apply` prunes. It refuses to run with no videos or no Plex tracks, so an outage cannot prune.
+  only `apply` prunes. It refuses to run with an unreadable or empty source, no Plex tracks, a second run at the same time, or (for `apply`) a prune of more than 25 % of a mirror. A partial outage that drops only a few videos still prunes their links; originals are never touched.
 - Tests: `scripts/tests/test_plex_music_videos.py`.

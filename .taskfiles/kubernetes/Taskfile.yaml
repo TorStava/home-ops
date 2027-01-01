@@ -79,8 +79,11 @@ tasks:
         kubectl --namespace downloads create job {{.JOB}} --from=cronjob/plex-music-videos --dry-run=client --output=json \
           | jq --arg m {{.MODE}} '.spec.template.spec.containers[0].env = ((.spec.template.spec.containers[0].env // []) | map(select(.name != "MV_MODE")) + [{name: "MV_MODE", value: $m}])' \
           | kubectl --namespace downloads create -f -
-      - kubectl --namespace downloads wait --for=condition=complete job/{{.JOB}} --timeout=30m || true
-      - kubectl --namespace downloads logs job/{{.JOB}}
+      - |
+        rc=0
+        sh {{.ROOT_DIR}}/scripts/wait-job.sh downloads {{.JOB}} 1800 10 || rc=$?
+        kubectl --namespace downloads logs job/{{.JOB}} || true
+        exit $rc
     vars:
       MODE: '{{.MODE | default "dry-run"}}'
       JOB:

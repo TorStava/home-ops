@@ -123,6 +123,7 @@ def make_data(tmp_path):
     c1 = data / "music-videos" / "Music Video Collection"
     c1.mkdir(parents=True)
     (data / "music-videos" / "Music Video Collection 2").mkdir()
+    (data / "music-videos" / "Music Video Collection 2" / "Prince - Kiss (1986).mp4").write_bytes(b"k")
     (data / "music-videos" / "Concerts").mkdir()
     (data / "music-videos" / "Concerts" / "Queen - Live.mkv").write_bytes(b"x")
     for n in ["Michael Jackson - Thriller (1983).mp4", "Madonna - Vogue.mkv", "Madonna - Frozen (1998).mp4", "junk.mp4"]:
@@ -130,10 +131,11 @@ def make_data(tmp_path):
     return data
 
 
-def run(data, mode, monkeypatch):
+def run(data, mode, monkeypatch, **kw):
     monkeypatch.setenv("PLEX_TOKEN", "t")
     monkeypatch.setattr(mv, "Plex", FakePlex)
-    mv.cmd_run(argparse.Namespace(data=str(data), plex="http://x", mode=mode, source=None))
+    mv.cmd_run(argparse.Namespace(data=str(data), plex="http://x", mode=mode, source=None,
+                                  max_prune_share=kw.get("max_prune_share", mv.MAX_PRUNE_SHARE)))
 
 
 def test_dry_run_writes_only_report_and_overrides(tmp_path, monkeypatch, capsys):
@@ -188,3 +190,111 @@ def test_refuses_a_folder_that_is_not_a_mirror(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         run(data, "apply", monkeypatch)
     assert (data / mv.MIRROR / "precious.txt").exists()
+
+
+C1 = "Music Video Collection"
+
+
+def test_unreadable_folder_refuses_before_any_prune(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    run(data, "apply", monkeypatch)
+    real = os.walk
+
+    def failing(top, topdown=True, onerror=None, followlinks=False):
+        if onerror and os.path.basename(top) == C1:
+            onerror(OSError(5, "Input/output error", top))
+        return real(top, topdown, onerror, followlinks)
+
+    monkeypatch.setattr(mv.os, "walk", failing)
+    with pytest.raises(SystemExit, match="cannot read"):
+        run(data, "apply", monkeypatch)
+    monkeypatch.undo()
+    assert (data / mv.GLOBAL / "Madonna - Vogue.mkv").exists()
+
+
+def test_empty_source_refuses(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    run(data, "apply", monkeypatch)
+    (data / "music-videos" / "Music Video Collection 2" / "Prince - Kiss (1986).mp4").unlink()
+    with pytest.raises(SystemExit, match="has no videos"):
+        run(data, "apply", monkeypatch)
+    assert (data / mv.MIRROR / "Prince").exists()
+
+
+def test_large_prune_is_refused_unless_allowed(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    c1 = data / "music-videos" / C1
+    for i in range(30):
+        (c1 / f"Artist{i} - Song{i} (1990).mp4").write_bytes(b"v%d" % i)
+    run(data, "apply", monkeypatch)
+    links = list((data / mv.MIRROR).glob("*/Season */*.mp4"))
+    assert len(links) >= 30
+    for f in list(c1.glob("Artist*"))[:20]:
+        f.unlink()
+    with pytest.raises(SystemExit, match="would prune"):
+        run(data, "apply", monkeypatch)
+    assert len(list((data / mv.MIRROR).glob("*/Season */*.mp4"))) == len(links)
+    run(data, "apply", monkeypatch, max_prune_share=1)
+    assert len(list((data / mv.MIRROR).glob("*/Season */*.mp4"))) == len(links) - 20
+
+
+def test_override_artist_renames_folder_and_show_title():
+    a = plan(["music-videos/C1/Beyonce - Halo (2009).mp4"])
+    assert a["entries"][0]["artist_dir"] == "Beyonce"
+    b = plan(["music-videos/C1/Beyonce - Halo (2009).mp4"],
+             rules=[("music-videos/C1/*", {"artist": "Beyoncé"})], state=a["state"])
+    e = b["entries"][0]
+    assert e["artist_dir"] == "Beyoncé" and b["state"].names["beyonce"] == "Beyoncé"
+    _w, texts = mv.mirror_files(b["entries"])
+    assert "<title>Beyoncé</title>" in texts["Beyoncé/tvshow.nfo"]
+    assert mv.rename_artist_dirs  # used by cmd_run
+
+
+def test_show_title_is_the_artist_name_not_the_folder_name():
+    p = plan(["music-videos/C1/x.mp4"], rules=[("music-videos/C1/x.mp4", {"artist": "AC/DC", "title": "Thunderstruck"})])
+    _w, texts = mv.mirror_files(p["entries"])
+    assert "<title>AC/DC</title>" in texts["AC-DC/tvshow.nfo"] and "title: AC/DC" in texts["AC-DC/.plexmatch"]
+
+
+def test_override_after_pilot_renames_the_folder(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    run(data, "pilot", monkeypatch)
+    assert (data / mv.MIRROR / "Madonna").is_dir()
+    (data / mv.OVERRIDES).write_text("music-videos/Music Video Collection/Madonna - Vogue.mkv\tartist=Madonna!\n")
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.MIRROR / "Madonna").exists() and (data / mv.MIRROR / "Madonna!").is_dir()
+    assert "<title>Madonna!</title>" in (data / mv.MIRROR / "Madonna!" / "tvshow.nfo").read_text()
+
+
+def test_second_run_is_refused_while_the_first_holds_the_lock(tmp_path, monkeypatch):
+    import fcntl
+    data = make_data(tmp_path)
+    run(data, "dry-run", monkeypatch)
+    with open(data / mv.LOCK, "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        with pytest.raises(SystemExit, match="lock"):
+            run(data, "apply", monkeypatch)
+    assert not (data / mv.MIRROR).exists()
+
+
+def test_a_source_on_another_filesystem_is_refused(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    real = os.stat
+
+    class R:
+        def __init__(self, r):
+            self.__dict__["r"] = r
+            self.st_dev = 999
+
+        def __getattr__(self, k):
+            return getattr(self.r, k)
+
+    def fake(path, *a, **k):
+        r = real(path, *a, **k)
+        return R(r) if "Collection 2" in str(path) and "_plex" not in str(path) else r
+
+    monkeypatch.setattr(mv.os, "stat", fake)
+    with pytest.raises(SystemExit, match="another filesystem"):
+        run(data, "apply", monkeypatch)
+    monkeypatch.undo()
+    assert not (data / mv.MIRROR / mv.MARKER).exists()
