@@ -260,8 +260,8 @@ Then one PR with two changes:
    ```
 
 Run the repo checks (`flux-local test`, see [CLAUDE.md](../../CLAUDE.md)) and merge. Merging does not mean Flux has
-applied it. Apply it now, then check the live Kustomization and render it the way Flux will (the live spec, with the
-ConfigMap), and validate the Cluster as a new object, which it will be:
+applied it. Apply it now and check the live Kustomization. Then render the Cluster from `main` with the ConfigMap's
+values and validate it as a new object, which it will be:
 
 ```sh rehearse=verify-pr2
 flux -n flux-system reconcile kustomization flux-system --with-source || echo "!! flux-system did not reconcile"
@@ -278,7 +278,11 @@ jq -e '(.spec.components | any(test("components/cnpg/restore$")))
   and ([.spec.postBuild.substituteFrom[]? | select(.kind == "ConfigMap" and .name == "postgres-turvis-recovery")] | length == 1)
   and .spec.suspend == true' "$work/ks-live.json" >/dev/null \
   || echo "!! the live $cluster Kustomization is not the PR 2 spec (or not suspended): do not go on"
-flux build kustomization "$cluster" -n "$ns" --path "$db_path" | yq 'select(.kind == "Cluster")' > "$work/cluster.yaml"
+kubectl -n "$ns" get configmap postgres-turvis-recovery -o json | jq '.data' > "$work/recovery-vars.json"
+yq "select(.metadata.name == \"$cluster\") | .spec.postBuild.substitute *= load(\"$work/recovery-vars.json\")" "$ks_file" \
+  > "$work/ks-render.yaml"
+flux build kustomization "$cluster" -n "$ns" --path "$db_path" --kustomization-file "$work/ks-render.yaml" --dry-run \
+  | yq 'select(.kind == "Cluster")' > "$work/cluster.yaml"
 yq '.spec.bootstrap' "$work/cluster.yaml"
 rt="$(yq -o json '.spec.bootstrap.recovery.recoveryTarget // {}' "$work/cluster.yaml")"
 case "$(jq -r 'keys | join(",")' <<< "$rt")" in
@@ -292,8 +296,10 @@ yq '.metadata.name += "-dry-run" | del(.metadata.namespace)' "$work/cluster.yaml
   | kubectl -n "$ns" create --dry-run=server -f - || echo "!! CNPG refuses the rendered Cluster"
 ```
 
-`flux build` without `--dry-run` reads the live Kustomization (with the `cluster-apps` patches) and the Secrets and
-ConfigMaps it substitutes from, so this is the spec the controller will apply. The running Cluster is not changed.
+`flux build` does not read a ConfigMap named in `substituteFrom` (it renders the default `missing`), so the block
+puts the ConfigMap's values inline in a copy of the Kustomization; Flux substitutes inline values and `substituteFrom`
+values the same way. The server dry run checks the types, including the quoted strings. The running Cluster is not
+changed.
 
 ## 6. Back up, delete and recover
 
