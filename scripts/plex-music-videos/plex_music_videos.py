@@ -244,9 +244,9 @@ class State:
             for line in open(path, encoding="utf-8"):
                 f = line.rstrip("\n").split("\t")
                 if f[0] == "A" and len(f) == 3:
-                    st.names[f[1]] = f[2]
+                    st.names[f[1]] = _unesc(f[2])
                 elif f[0] == "E" and len(f) == 5:
-                    st.eps[(f[1], int(f[2]), f[3])] = int(f[4])
+                    st.eps[(f[1], int(f[2]), _unesc(f[3]))] = int(f[4])
         except FileNotFoundError:
             pass
         return st
@@ -272,7 +272,8 @@ class State:
 
 
 def _unesc(s):
-    return s.replace("\\t", "\t").replace("\\n", "\n").replace("\\\\", "\\")
+    """Undo pc.esc in one pass (a chain of replaces gets `\\\\t` wrong)."""
+    return re.sub(r"\\(.)", lambda m: {"t": "\t", "n": "\n"}.get(m.group(1), m.group(1)), s)
 
 
 def season_of(year):
@@ -491,7 +492,7 @@ def write_texts(dest, texts):
     return n
 
 
-def prune(dest, keep_files, dry=False):
+def prune(dest, keep_files, dry=False, videos_only=False):
     """Remove files inside dest that are not wanted, then empty folders. Only ever touches dest."""
     n = 0
     for root, _dirs, files in os.walk(dest, topdown=False):
@@ -501,14 +502,16 @@ def prune(dest, keep_files, dry=False):
                 continue
             if not dry:
                 os.unlink(os.path.join(root, f))
-            n += 1
+            if not videos_only or pc.is_video(f):
+                n += 1
         if root != dest and not dry and not os.listdir(root):
             os.rmdir(root)
     return n
 
 
 def count_files(dest):
-    return sum(len(fs) for _r, _d, fs in os.walk(dest))
+    """Videos only: subgen's .srt files come and go, so they must not move the prune-share guard."""
+    return sum(1 for _r, _d, fs in os.walk(dest) for f in fs if pc.is_video(f))
 
 
 def check_prune_share(name, dest, would_prune, limit):
@@ -694,9 +697,9 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
     if a.mode == "apply":  # before any link is made
         if os.path.exists(os.path.join(mirror, MARKER)):
             check_prune_share("the TV Shows mirror", mirror,
-                              prune_mirror(mirror, set(wanted) | set(texts) | {MARKER, STATE}, dry=True), a.max_prune_share)
+                              prune_mirror(mirror, set(wanted) | set(texts) | {MARKER, STATE}, dry=True, videos_only=True), a.max_prune_share)
         if os.path.exists(os.path.join(glob_, MARKER)):
-            check_prune_share("the global folder", glob_, prune(glob_, set(gwanted) | {MARKER}, dry=True), a.max_prune_share)
+            check_prune_share("the global folder", glob_, prune(glob_, set(gwanted) | {MARKER}, dry=True, videos_only=True), a.max_prune_share)
     made, kept, _ = link_all(mirror, wanted, data)
     nfo = write_texts(mirror, texts)
     plan["state"].save(os.path.join(mirror, STATE))  # every planned number, so a pilot keeps the preview's numbers
@@ -716,7 +719,7 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
         print(f"plex: artist refresh failed: {err}", file=sys.stderr)
 
 
-def prune_mirror(mirror, keep, dry=False):
+def prune_mirror(mirror, keep, dry=False, videos_only=False):
     """Prune the TV Shows mirror; generated posters and fanart stay (the posters command makes them)."""
     n = 0
     for root, _d, files in os.walk(mirror, topdown=False):
@@ -726,7 +729,8 @@ def prune_mirror(mirror, keep, dry=False):
                 continue
             if not dry:
                 os.unlink(os.path.join(root, f))
-            n += 1
+            if not videos_only or pc.is_video(f):
+                n += 1
         if root != mirror and not dry and not os.listdir(root):
             os.rmdir(root)
     if dry:
@@ -771,8 +775,8 @@ def main():
     r.add_argument("--data", required=True, help="the tank/data dataset")
     r.add_argument("--plex", required=True)
     r.add_argument("--mode", choices=["dry-run", "pilot", "apply"], default="dry-run")
-    r.add_argument("--max-prune-share", type=float, default=MAX_PRUNE_SHARE,
-                   help="apply refuses to prune more than this share of a mirror's files (default 0.25)")
+    r.add_argument("--max-prune-share", type=float, default=float(os.environ.get("MV_MAX_PRUNE_SHARE") or MAX_PRUNE_SHARE),
+                   help="apply refuses to prune more than this share of a mirror's files (default 0.25, or $MV_MAX_PRUNE_SHARE)")
     r.add_argument("--source", action="append", help="source folder under --data (default: the two collections)")
     po = sp.add_parser("posters")
     po.add_argument("--data", required=True)

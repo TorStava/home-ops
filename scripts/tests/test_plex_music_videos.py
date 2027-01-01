@@ -298,3 +298,31 @@ def test_a_source_on_another_filesystem_is_refused(tmp_path, monkeypatch):
         run(data, "apply", monkeypatch)
     monkeypatch.undo()
     assert not (data / mv.MIRROR / mv.MARKER).exists()
+
+
+def test_srt_files_do_not_trip_the_prune_guard(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    c1 = data / "music-videos" / C1
+    for i in range(30):
+        (c1 / f"Artist{i} - Song{i} (1990).mp4").write_bytes(b"v%d" % i)
+    run(data, "apply", monkeypatch)
+    links = list((data / mv.MIRROR).glob("*/Season */*.mp4"))
+    for n in list((data / mv.MIRROR).glob("*/Season */*.mp4")):
+        n.with_suffix(".en.srt").write_text("1")
+        n.with_suffix(".no.srt").write_text("1")
+    for g in (data / mv.GLOBAL).glob("*.mp4"):
+        g.with_suffix(".en.srt").write_text("1")
+    run(data, "apply", monkeypatch)
+    assert len(list((data / mv.MIRROR).glob("*/Season */*.mp4"))) == len(links)
+
+
+def test_state_round_trips_backslash_and_tab(tmp_path):
+    st = mv.State()
+    st.names["acdc"] = "AC\\DC"
+    st.episode("acdc", 1990, "dir\\a\tb\nc.mp4")
+    f = str(tmp_path / "state")
+    st.save(f)
+    back = mv.State.load(f)
+    assert back.names == st.names and back.eps == st.eps
+    back.save(f)
+    assert mv.State.load(f).names == st.names

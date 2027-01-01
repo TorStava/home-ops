@@ -28,7 +28,8 @@ Safety checks (nothing is changed when one fails): an unreadable source folder, 
 example an unmounted child dataset), a source on another filesystem than the mirror, or a second run at the same
 time (lock file `_plex/.music-videos.lock`, which also covers a manual Job overlapping the nightly run) stops the run.
 `apply` also refuses a prune that would remove more than 25 % of a mirror's files (`--max-prune-share`); after you
-have checked why so much is going, run once with `--max-prune-share 1`. These checks catch a whole source or a big
+have checked why so much is going, run once with `task kubernetes:plex-music-videos MODE=apply PRUNE_SHARE=1`
+(the task sets `MV_MAX_PRUNE_SHARE` on that one Job; the script flag is `--max-prune-share`). Only video files count, so subgen's `.srt` files never trip it. These checks catch a whole source or a big
 part of it going missing; a few videos missing from a partly failing source are pruned like any deleted video.
 
 Run now: `task kubernetes:plex-music-videos MODE=dry-run|pilot|apply`.
