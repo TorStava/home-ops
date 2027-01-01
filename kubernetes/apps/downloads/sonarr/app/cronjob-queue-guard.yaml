@@ -42,7 +42,7 @@ spec:
                   value: ${TIMEZONE}
                 # "0" turns removing on; anything else is a dry run (log only).
                 - name: SONARR_GUARD_DRYRUN
-                  value: "1"
+                  value: "0"
                 - name: GUARD_NAME
                   value: Sonarr
                 - name: SONARR_URL

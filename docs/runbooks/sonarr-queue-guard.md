@@ -105,6 +105,7 @@ For Sonarr 4K use `--from=cronjob/sonarr-4k-queue-guard` (and another job name).
    indexer again to confirm it.
 5. To go live, set `SONARR_GUARD_DRYRUN` to `"0"` in [cronjob-queue-guard.yaml](../../kubernetes/apps/downloads/sonarr/app/cronjob-queue-guard.yaml) and merge
    (each CronJob has its own setting, so one instance can go live first).
+   Plain Sonarr went live on Fri 1 Jan 2027; Sonarr 4K stays in dry run until a dry run lists a real candidate correctly.
 
 ## Undo
 
