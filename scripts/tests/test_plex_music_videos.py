@@ -114,6 +114,9 @@ class FakePlex:
     def tracks(self):
         return mv.parse_tracks(TRACKS_XML)
 
+    def artists(self):
+        return {}
+
     def call(self, path, method="GET", params=None):
         self.refreshed.append(path)
 
@@ -326,3 +329,196 @@ def test_state_round_trips_backslash_and_tab(tmp_path):
     assert back.names == st.names and back.eps == st.eps
     back.save(f)
     assert mv.State.load(f).names == st.names
+
+
+# --- real names from the pilot and the dry run ---------------------------------------------------------
+
+@pytest.mark.parametrize("name,want", [
+    ("50 Cent-In Da Club 1080i-iLL", ("50 Cent", "In Da Club", None)),
+    ("Britney Spears-Toxic (MV) 1080i-CtrlHD", ("Britney Spears", "Toxic", None)),
+    ("Beyonce Feat. Sean Paul-Baby Boy (MV) 1080i-CtrlHD", ("Beyonce", "Baby Boy", None)),
+    ("Angels_And_Airwaves-The_Adventure-HDTV.0000", ("Angels And Airwaves", "The Adventure", None)),
+    ("Sean.Paul-Temperature.(MV).1080i-CtrlHD", ("Sean Paul", "Temperature", None)),
+    ("R. Kelly-Ignition (MV) 1080i - AdHD", ("R. Kelly", "Ignition", None)),
+    ("Enigma- Principles Of Lust (1991)", ("Enigma", "Principles Of Lust", 1991)),
+    ("Fleetwood Mac - Little Lies (DD5.1-MHD-1440x1080i", ("Fleetwood Mac", "Little Lies", None)),
+    ("Rihanna - Umbrella [Orange Vers] (2007) [720p]", ("Rihanna", "Umbrella", 2007)),
+    ("Phil Collins - Traffic (Live ...) 2003{1920x1088 Hd", ("Phil Collins", "Traffic (Live ...)", 2003)),
+    ("Someone - Save Me (DD5.1-MHD", ("Someone", "Save Me", None)),
+    ("Someone - Song 1080i ~iLL~", ("Someone", "Song", None)),
+    ("Someone - Song ~iLL~ 1080i", ("Someone", "Song", None)),
+    ("A-Ha - Take On Me", ("A-Ha", "Take On Me", None)),
+    ("N-Trance - Set You Free", ("N-Trance", "Set You Free", None)),
+    ("Jay-Z - Empire State Of Mind", ("Jay-Z", "Empire State Of Mind", None)),
+])
+def test_real_scene_names(name, want):
+    assert mv.parse_name(name, "") == want
+
+
+@pytest.mark.parametrize("name", ["Jay-Z Empire State Of Mind", "N-Trance Set You Free", "A-Ha Take On Me", "Abba-Waterloo"])
+def test_ambiguous_hyphen_stays_unparsed(name):
+    with pytest.raises(ValueError):
+        mv.parse_name(name, "")
+
+
+@pytest.mark.parametrize("stem", ["X - Y (a (b", "X - Y) z", "X - Umbrella [", "X - T [a] (b"])
+def test_no_unbalanced_brackets(stem):
+    a, t, _ = mv.parse_name(stem, "")
+    for s in (a, t):
+        assert all(s.count(o) == s.count(c) for o, c in ("()", "[]", "{}"))
+
+
+COMP_XML = b"""<MediaContainer>
+<Track title="Take On Me" grandparentTitle="Various Artists" grandparentRatingKey="90" originalTitle="a-ha">
+ <Media><Part file="/m/VA/Hits/01 Take On Me.mp3"/></Media></Track>
+<Track title="Don't Lie" grandparentTitle="Various Artists" grandparentRatingKey="90" originalTitle="Black Eyed Peas">
+ <Media><Part file="/m/VA/Hits/02 Don't Lie.mp3"/></Media></Track>
+<Track title="Goody Two Shoes" grandparentTitle="Various Artists" grandparentRatingKey="90" originalTitle="Adam Ant">
+ <Media><Part file="/m/VA/Hits/03 Goody Two Shoes.mp3"/></Media></Track>
+<Track title="Take On Me" grandparentTitle="a-ha" grandparentRatingKey="5" originalTitle="">
+ <Media><Part file="/m/aha/Hunting High/04 Take On Me.mp3"/></Media></Track>
+</MediaContainer>"""
+ARTISTS_XML = b"""<MediaContainer>
+<Directory ratingKey="90" title="Various Artists"/><Directory ratingKey="5" title="a-ha"/>
+<Directory ratingKey="6" title="Black Eyed Peas"/></MediaContainer>"""
+
+
+def comp_plan(files):
+    return mv.build_plan(files, SRCS, [], mv.State(), mv.parse_tracks(COMP_XML), mv.parse_artists(ARTISTS_XML))
+
+
+def test_global_link_uses_the_performer_never_various_artists():
+    base = "music-videos/C1/"
+    p = comp_plan([base + "a-ha - Take On Me.mp4", base + "Black Eyed Peas - Don't Lie.ts",
+                   base + "Adam Ant - Goody Two Shoes.mp4"])
+    links, _ = mv.global_links(p["entries"])
+    assert {t: k for t, (_s, k) in links.items()} == {"a-ha - Take On Me.mp4": "5", "Black Eyed Peas - Don't Lie.ts": "6"}
+    # Adam Ant has no artist page: matched, but no global link
+    adam = next(e for e in p["entries"] if e["artist"] == "Adam Ant")
+    assert adam["tracks"] and adam["global"] is None
+    assert not any("Various" in t for t in links)
+
+
+def test_pilot_only_picks_videos_that_get_a_link():
+    base = "music-videos/C1/"
+    p = comp_plan([base + "Adam Ant - Goody Two Shoes.mp4", base + "a-ha - Take On Me.mp4"])
+    assert [e["artist"] for e in mv.pick_pilot(p["entries"])] == ["a-ha"]
+
+
+def test_report_counts_matched_videos_without_a_global_link(tmp_path):
+    base = "music-videos/C1/"
+    p = comp_plan([base + "Adam Ant - Goody Two Shoes.mp4"])
+    mv.write_report(str(tmp_path), p, "dry-run", [], [])
+    assert "no global link:         1" in (tmp_path / "summary.txt").read_text()
+
+
+HY_XML = b"""<MediaContainer>
+<Track title="Smooth" grandparentTitle="Santana" grandparentRatingKey="7" originalTitle="Rob Thomas">
+ <Media><Part file="/m/Santana/Supernatural/09 Smooth.mp3"/></Media></Track>
+<Track title="In Da Club" grandparentTitle="50 Cent" grandparentRatingKey="8" originalTitle="">
+ <Media><Part file="/m/50/In Da Club.mp3"/></Media></Track>
+<Track title="Oxygene" grandparentTitle="Various Artists" grandparentRatingKey="90" originalTitle="Jean-Michel Jarre">
+ <Media><Part file="/m/VA/Oxygene.mp3"/></Media></Track>
+</MediaContainer>"""
+
+
+def hy_plan(files):
+    return mv.build_plan([("music-videos/C1/" + f) for f in files], SRCS, [], mv.State(), mv.parse_tracks(HY_XML),
+                         mv.parse_artists(ARTISTS_XML))
+
+
+@pytest.mark.parametrize("name", ["Olivia Newton-John Physical", "Sophie Ellis-Bextor Murder On The Dancefloor",
+                                  "Jean-Michel Jarre Oxygene", "Run-DMC Walk This Way", "The Offspring Self-Esteem",
+                                  "Some Song -Live", "Some Song- Remix"])
+def test_bare_hyphen_unknown_artist_is_unparsed(name):
+    p = hy_plan([name + ".mp4"])
+    assert p["entries"] == [] and p["unparsed"] == [("music-videos/C1/" + name + ".mp4", "hyphen split is a guess, artist not in Plex")]
+
+
+def test_bare_hyphen_kept_when_plex_knows_the_artist():
+    p = hy_plan(["50 Cent-In Da Club.mp4"])
+    assert [(e["artist"], e["title"]) for e in p["entries"]] == [("50 Cent", "In Da Club")]
+
+
+def test_duet_without_an_artist_page_has_no_link():
+    p = hy_plan(["Rob Thomas - Smooth.mp4"])
+    e = p["entries"][0]
+    assert e["tracks"] and e["global"] is None and "no artist page" in e["global_reason"]
+
+
+OST_XML = b"""<MediaContainer>
+<Track title="Footloose" grandparentTitle="Original Motion Picture Soundtrack" grandparentRatingKey="95" originalTitle="Kenny Loggins">
+ <Media><Part file="/m/OST/01 Footloose.mp3"/></Media></Track>
+<Track title="Song B" grandparentTitle="Original Motion Picture Soundtrack" grandparentRatingKey="95" originalTitle="Deniece Williams">
+ <Media><Part file="/m/OST/02 B.mp3"/></Media></Track>
+<Track title="Song C" grandparentTitle="Original Motion Picture Soundtrack" grandparentRatingKey="95" originalTitle="Bonnie Tyler">
+ <Media><Part file="/m/OST/03 C.mp3"/></Media></Track>
+</MediaContainer>"""
+
+
+def test_soundtrack_album_artist_never_names_the_link():
+    p = mv.build_plan(["music-videos/C1/Kenny Loggins - Footloose.mp4"], SRCS, [], mv.State(), mv.parse_tracks(OST_XML), {})
+    e = p["entries"][0]
+    assert e["tracks"] and e["global"] is None
+    assert "no artist page" in e["global_reason"]
+
+
+def test_no_link_reason_names_the_real_cause(tmp_path):
+    p = comp_plan(["music-videos/C1/Adam Ant - Goody Two Shoes.mp4"])
+    assert "no artist page" in p["entries"][0]["global_reason"]
+    e = {"artist": "Various Artists", "tracks": [{"artist": "X"}]}
+    assert mv.global_why(e, {}) == (None, "the video's artist is a compilation name")
+    mv.write_report(str(tmp_path), p, "dry-run", [], [])
+    assert "none: no track with the performer as album artist" in (tmp_path / "matched.tsv").read_text()
+
+
+@pytest.mark.parametrize("name,title", [
+    ("Queen - Bohemian Rhapsody (Live Aid 720p)", "Bohemian Rhapsody (Live Aid)"),
+    ("U2 - One (Live, 1080i)", "One (Live)"),
+    ("Queen - Bohemian Rhapsody [Live Aid 720p]", "Bohemian Rhapsody"),  # [..] is always dropped as tags
+    ("Queen - Bohemian Rhapsody (Live Aid) 720p x264", "Bohemian Rhapsody (Live Aid)"),
+    ("Queen - Bohemian Rhapsody (Official Video 720p)", "Bohemian Rhapsody"),
+    ("Queen - Bohemian Rhapsody 720p", "Bohemian Rhapsody"),
+])
+def test_tag_inside_a_live_group_keeps_the_group(name, title):
+    assert mv.parse_name(name)[:2] == (name.split(" - ")[0], title)
+
+
+LIVE_XML = b"""<MediaContainer>
+<Track title="Bohemian Rhapsody" grandparentTitle="Queen" grandparentRatingKey="1"><Media><Part file="/m/Q/a.mp3"/></Media></Track>
+<Track title="Bohemian Rhapsody (Live Aid)" grandparentTitle="Queen" grandparentRatingKey="1"><Media><Part file="/m/Q/b.mp3"/></Media></Track>
+</MediaContainer>"""
+
+
+def test_live_video_with_tag_matches_the_live_track():
+    p = mv.build_plan(["music-videos/C1/Queen - Bohemian Rhapsody (Live Aid 720p).mp4"], SRCS, [], mv.State(),
+                      mv.parse_tracks(LIVE_XML), {})
+    e = p["entries"][0]
+    assert e["title"] == "Bohemian Rhapsody (Live Aid)"
+    assert [t["title"] for t in e["tracks"]] == ["Bohemian Rhapsody (Live Aid)"]
+    assert e["global"][1] == "Bohemian Rhapsody (Live Aid)"
+
+
+PARTIAL_XML = b"""<MediaContainer>
+<Track title="Take My Breath Away" grandparentTitle="Top Gun (Original Motion Picture Soundtrack)" grandparentRatingKey="9" originalTitle="Berlin"><Media><Part file="/m/T/1.mp3"/></Media></Track>
+<Track title="Danger Zone" grandparentTitle="Top Gun (Original Motion Picture Soundtrack)" grandparentRatingKey="9" originalTitle="Kenny Loggins"><Media><Part file="/m/T/2.mp3"/></Media></Track>
+</MediaContainer>"""
+
+ONE_XML = b"""<MediaContainer>
+<Track title="Take My Breath Away" grandparentTitle="Greatest Hits Of The 80s" grandparentRatingKey="8" originalTitle="Berlin"><Media><Part file="/m/H/1.mp3"/></Media></Track>
+</MediaContainer>"""
+
+HITS_XML = b"""<MediaContainer>
+<Track title="Song A" grandparentTitle="Greatest Hits Of The 80s" grandparentRatingKey="8" originalTitle="Berlin"><Media><Part file="/m/H/1.mp3"/></Media></Track>
+<Track title="Song B" grandparentTitle="Greatest Hits Of The 80s" grandparentRatingKey="8" originalTitle="Kenny Loggins"><Media><Part file="/m/H/2.mp3"/></Media></Track>
+</MediaContainer>"""
+
+
+@pytest.mark.parametrize("xml,video", [(PARTIAL_XML, "Berlin - Take My Breath Away"),
+                                       (PARTIAL_XML, "Kenny Loggins - Danger Zone"),
+                                       (ONE_XML, "Berlin - Take My Breath Away"),
+                                       (HITS_XML, "Berlin - Song A")])
+def test_partly_present_compilation_never_names_a_link(xml, video):
+    p = mv.build_plan(["music-videos/C1/" + video + ".mp4"], SRCS, [], mv.State(), mv.parse_tracks(xml), {})
+    e = p["entries"][0]
+    assert e["tracks"] and e["global"] is None and "no artist page" in e["global_reason"]

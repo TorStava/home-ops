@@ -63,9 +63,9 @@ MAX_PRUNE_SHARE = 0.25
 
 # --- sources: add a new one (e.g. Tube Archivist) as another Source -------------------------------
 
-def parse_filename(rel, stem):
+def parse_filename(rel, stem, known=None):
     """Artist/title/year from a file name (and its folder). Returns (artist, title, year) or raises ValueError(reason)."""
-    return parse_name(stem, os.path.basename(os.path.dirname(rel)))
+    return parse_name(stem, os.path.basename(os.path.dirname(rel)), known)
 
 
 class Source:
@@ -86,12 +86,14 @@ SOURCES = [
 JUNKWORDS = {"official", "video", "music", "hd", "hq", "4k", "uhd", "1080p", "720p", "480p", "remaster", "remastered",
              "lyric", "lyrics", "audio", "mv", "clip", "explicit", "clean", "upscaled", "ai", "version", "dvd", "vevo",
              "full", "original", "high", "quality", "promo", "the", "and", "new", "stereo", "hd remaster"}
-TAGS = re.compile(r"\b(2160p|1080[pi]|720[pi]|576[pi]|480[pi]|4k|hdtv|dvdrip|bdrip|brrip|webrip|web-dl|xvid|divx|x264|x265|"
+TAGS = re.compile(r"[({\[]?\s*\b(\d{3,4}x\d{3,4}[pi]?|dd\+?p?\d(?:\.\d)?|2160p|1080[pi]|720[pi]|576[pi]|480[pi]|4k|hdtv|dvdrip|bdrip|brrip|webrip|web-dl|xvid|divx|x264|x265|"
                   r"h\.?264|h\.?265|hevc|aac|ac3|dts|bluray|blu-ray|uhd|pal|ntsc|vhsrip|720|1080)\b.*$", re.I)
 YEAR_PAREN = re.compile(r"[(\[]\s*((?:19[4-9]|20[0-3])\d)\s*[)\]]")
 YEAR_END = re.compile(r"(?:^|[\s.])((?:19[4-9]|20[0-3])\d)\s*$")
 FEAT = re.compile(r"\s*[(\[]?\s*\b(?:feat|ft|featuring)\b\.?\s.*$", re.I)
 SEP = re.compile(r"\s+[-–—]\s+")
+ASYM_SEP = re.compile(r"(?<=\S)-\s+|\s+-(?=\S)")  # "Enigma- Title": one hyphen with a space on one side only
+SQUIGGLE = re.compile(r"\s*~[^~]*~\s*")  # "~iLL~" release-group marks
 GENERIC_DIR = re.compile(r"^(music videos?|videos?|unsorted|various.*|misc.*|new|mv|clips?)$", re.I)
 KEEP_PAREN = re.compile(r"\b(live|acoustic|remix|mix|demo|unplugged|version|edit|instrumental|cover|reprise)\b", re.I)
 
@@ -108,8 +110,67 @@ def _paren_groups(s):
     return re.sub(r"[(\[]([^()\[\]]*)[)\]]", drop, s)
 
 
-def parse_name(stem, parent=""):
-    """Raises ValueError with the reason when no artist and title can be read."""
+def _hyphen_split(s):
+    """(artist, title, guessed) around a single hyphen without spaces on both sides, or None when it is ambiguous.
+
+    `guessed` is True for every split here ("50 Cent-Title", "Enigma- Title", "Song -Live"): the caller must
+    confirm the artist in Plex, because "Olivia Newton-John Physical" and "Take On Me -Remix" have the same shape.
+
+    "Enigma- Title" and "50 Cent-Title" split; "Abba-Waterloo", "Jay-Z Empire State" and "N-Trance Set You Free"
+    do not (a one-word name, or a short or numeric word next to the hyphen, may be part of the artist's name).
+    """
+    parts = ASYM_SEP.split(s)
+    if len(parts) == 2 and s.count("-") == 1:
+        return (parts[0], parts[1], True) if all(p.strip() for p in parts) else None
+    if s.count("-") != 1 or " " not in s:
+        return None
+    left, right = s.split("-")
+    lw, rw = left.split(), right.split()
+    if not lw or not rw or len(lw[-1]) < 3 or len(rw[0]) < 2 or lw[-1].isdigit() or rw[0].isdigit():
+        return None
+    return left, right, True
+
+
+def _cut_tags(s):
+    """Cut at the first release tag (720p, x264 ...), but close a "(Live Aid 720p)" group first so its title survives."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+
+    def repl(m):
+        stack = []
+        for i, c in enumerate(m.string[:m.start()]):
+            if c in pairs:
+                stack.append((c, i))
+            elif stack and pairs[stack[-1][0]] == c:
+                stack.pop()
+        if stack and KEEP_PAREN.search(m.string[stack[0][1]:m.start()]):
+            return "".join(pairs[c] for c, _ in reversed(stack))
+        return ""
+    return re.sub(r"[\s,;:-]+([)\]}])", r"\1", TAGS.sub(repl, s, count=1))
+
+
+def _balance(s):
+    """Cut at the first bracket that never closes and drop closers that never opened."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack, drop, cut = [], set(), None
+    for i, c in enumerate(s):
+        if c in pairs:
+            stack.append((c, i))
+        elif c in pairs.values():
+            if stack and pairs[stack[-1][0]] == c:
+                stack.pop()
+            else:
+                drop.add(i)
+    if stack:
+        cut = stack[0][1]
+    s = "".join(c for i, c in enumerate(s[:cut]) if i not in drop)
+    return re.sub(r"\s+", " ", s).strip(" -_.~")
+
+
+def parse_name(stem, parent="", known=None):
+    """Raises ValueError with the reason when no artist and title can be read.
+
+    `known`: set of norm()ed artist names Plex has. With a set, a hyphen split ("Artist-Title", "Artist- Title") is kept only when the left side is in it; without one (None) the split is trusted.
+    """
     s = stem
     if " " not in s.strip():
         s = s.replace(".", " ")  # scene style: Artist.Name.-.Title
@@ -120,7 +181,8 @@ def parse_name(stem, parent=""):
     if m:
         year = int(m.group(1))
         s = (s[:m.start()] + " " + s[m.end():]).strip()
-    s = TAGS.sub("", s)
+    s = SQUIGGLE.sub(" ", s)
+    s = _cut_tags(s)
     s = _paren_groups(s)
     s = re.sub(r"\s+", " ", s).strip(" -_.~")
     s = re.sub(r"^\d{1,3}\s*[-.)]\s+", "", s)  # track number
@@ -134,9 +196,16 @@ def parse_name(stem, parent=""):
         artist, title = parts
     else:
         p = re.sub(r"\s+", " ", parent.replace("_", " ")).strip()
-        if not p or GENERIC_DIR.match(p):
-            raise ValueError("no 'Artist - Title' in the name and no artist folder")
-        artist, title = p, s
+        if p and not GENERIC_DIR.match(p):
+            artist, title = p, s
+        else:
+            parts = _hyphen_split(s)
+            if not parts:
+                raise ValueError("no 'Artist - Title' in the name and no artist folder")
+            artist, title, guessed = parts
+            if guessed and known is not None and norm(_balance(FEAT.sub("", artist))) not in known:
+                raise ValueError("hyphen split is a guess, artist not in Plex")
+    artist, title = _balance(artist), _balance(title)
     artist = FEAT.sub("", artist).strip(" -_.~")
     title = re.sub(r"\s+", " ", title).strip(" -_.~")
     if not artist or not title:
@@ -284,13 +353,17 @@ def ep_rel(artist_dir, season, ep, ext):
     return f"{artist_dir}/Season {season:04d}/s{season:04d}e{ep:03d}{ext}"
 
 
-def build_plan(files, sources, rules, state, tracks=None):
+def build_plan(files, sources, rules, state, tracks=None, artists=None):
     """files: data-relative video paths. Returns a dict with entries, unparsed, skipped and the updated state.
 
     An entry: src, artist, title, year, season, ep, target, origin (parsed|override), tracks (matched Plex tracks).
     """
     state = state.copy()
     entries, unparsed, skipped = [], [], []
+    # artists Plex has: a bare-hyphen name split is a guess that only these confirm
+    known = {norm(a) for t in tracks or [] for a in (t["artist"], t["orig_artist"]) if a}
+    known |= set(artists or {})
+    known.discard("")
     for src in sorted(files):
         source = next(s for s in sources if src.startswith(s.rel + "/"))
         ov = match_override(rules, src)
@@ -299,7 +372,7 @@ def build_plan(files, sources, rules, state, tracks=None):
             continue
         stem = os.path.splitext(os.path.basename(src))[0]
         try:
-            artist, title, year = source.parse(src[len(source.rel) + 1:], stem)
+            artist, title, year = source.parse(src[len(source.rel) + 1:], stem, known)
             origin = "parsed"
         except ValueError as err:
             if not ("artist" in ov and "title" in ov):
@@ -354,32 +427,59 @@ def build_plan(files, sources, rules, state, tracks=None):
                 index[(norm(a), norm(t["title"], True))].append(t)
         for e in entries:
             e["tracks"] = index.get((norm(e["artist"]), norm(e["title"], True)), [])
+            e["global"], e["global_reason"] = global_why(e, artists)
     return {"entries": entries, "unparsed": unparsed, "skipped": skipped, "state": state}
+
+
+VARIOUS = {"various artists", "various", "va", "compilation"}
+
+
+def global_why(e, artists):
+    """(link, reason): the link (artist name, title, artist key to refresh), and why there is none (None when there is one).
+
+    Named after the performer only: a track whose album artist is the performer wins, else the performer's
+    own artist page in the music library (`artists`: norm name -> (name, key)). Never after another album
+    artist (a duet, a compilation): without either there is no link.
+    """
+    if not e["tracks"]:
+        return None, "no track in Plex"
+    me = norm(e["artist"])
+    if me in VARIOUS:
+        return None, "the video's artist is a compilation name"
+    best = lambda ts: min(ts, key=lambda t: (t["artist_key"], t["title"], t["stem"]))
+    own = [t for t in e["tracks"] if norm(t["artist"]) == me]
+    if own:
+        t = best(own)
+        return (t["artist"], t["title"], t["artist_key"]), None
+    page = (artists or {}).get(me)
+    if page:
+        return (page[0], best(e["tracks"])["title"], page[1]), None
+    return None, "no track with the performer as album artist, and no artist page for the performer"
 
 
 def global_links(entries):
     """target (relative to GLOBAL) -> (source, artist key to refresh). The first video wins a name.
 
-    Flat `Artist - Title.ext`, taken from the matched track (Plex shows it under the artist's Extras).
+    Flat `Artist - Title.ext` (see global_why; Plex shows it under the artist's Extras).
     One link per video, even when several tracks (albums) match it: the first track by artist key decides.
     """
     out, clashes = {}, []
     for e in entries:
-        if not e["tracks"]:
+        if not e.get("global"):
             continue
-        t = min(e["tracks"], key=lambda t: (t["artist_key"], t["title"], t["stem"]))
+        name, title, key = e["global"]
         ext = os.path.splitext(e["src"])[1].lower()
-        tgt = f"{fsname(t['artist'])} - {fsname(t['title'])}{ext}"
+        tgt = f"{fsname(name)} - {fsname(title)}{ext}"
         if tgt in out and out[tgt][0] != e["src"]:
             clashes.append((e["src"], tgt))
         else:
-            out[tgt] = (e["src"], t["artist_key"])
+            out[tgt] = (e["src"], key)
     return out, clashes
 
 
 def pick_pilot(entries, n=5):
     """n matched videos by different artists; one with an unknown year if there is one."""
-    cand = sorted((e for e in entries if e["tracks"]), key=lambda e: (e["akey"], e["src"]))
+    cand = sorted((e for e in entries if e.get("global")), key=lambda e: (e["akey"], e["src"]))
     chosen, seen = [], set()
     unknown = next((e for e in cand if e["season"] == UNKNOWN_SEASON), None)
     if unknown:
@@ -411,7 +511,7 @@ class Plex:
         root = ET.fromstring(self.call("/library/sections"))
         return [(d.get("key"), d.get("title"), d.get("type")) for d in root.iter("Directory")]
 
-    def tracks(self):
+    def _pages(self, typ_id, parse):
         out = []
         for key, _title, typ in self.sections():
             if typ != "artist":
@@ -419,14 +519,33 @@ class Plex:
             start = 0
             while True:
                 body = self.call(f"/library/sections/{key}/all", params={
-                    "type": 10, "X-Plex-Container-Start": start, "X-Plex-Container-Size": 1000})
-                got = parse_tracks(body)
-                out += got
+                    "type": typ_id, "X-Plex-Container-Start": start, "X-Plex-Container-Size": 1000})
+                got = parse(body)
+                out.append(got)
                 root = ET.fromstring(body)
                 start += 1000
                 if start >= int(root.get("totalSize", root.get("size", "0"))) or not got:
                     break
         return out
+
+    def tracks(self):
+        return [t for page in self._pages(10, parse_tracks) for t in page]
+
+    def artists(self):
+        out = {}
+        for page in self._pages(8, parse_artists):
+            for k, v in page.items():
+                out.setdefault(k, v)
+        return out
+
+
+def parse_artists(xml_bytes):
+    """{norm name: (name, ratingKey)} from a /library/sections/N/all?type=8 reply (the artist pages)."""
+    out = {}
+    for d in ET.fromstring(xml_bytes).iter("Directory"):
+        if d.get("title") and d.get("ratingKey") and norm(d.get("title")) not in VARIOUS:
+            out.setdefault(norm(d.get("title")), (d.get("title"), d.get("ratingKey")))
+    return out
 
 
 def parse_tracks(xml_bytes):
@@ -568,6 +687,7 @@ def write_report(out, plan, mode, problems, clashes, pilot=None):
     es = plan["entries"]
     matched = [e for e in es if e["tracks"]]
     unmatched = [e for e in es if not e["tracks"]]
+    nolink = [e for e in matched if not e.get("global")]
 
     def tsv(name, header, rows):
         with open(os.path.join(out, name), "w", encoding="utf-8") as fh:
@@ -578,8 +698,9 @@ def write_report(out, plan, mode, problems, clashes, pilot=None):
     tsv("proposed.tsv", ["source", "artist", "season", "episode", "title", "mirror_path", "plex_track", "origin"],
         [(e["src"], e["artist_dir"], e["season"], e["ep"], e["title"], e["target"],
           "; ".join(f"{t['artist']} / {t['stem']}" for t in e["tracks"]), e["origin"]) for e in es])
-    tsv("matched.tsv", ["source", "artist", "title", "plex_track_file"],
-        [(e["src"], e["artist"], e["title"], "; ".join(t["stem"] for t in e["tracks"])) for e in matched])
+    tsv("matched.tsv", ["source", "artist", "title", "plex_track_file", "global_link"],
+        [(e["src"], e["artist"], e["title"], "; ".join(t["stem"] for t in e["tracks"]),
+          "{} - {}".format(*e["global"][:2]) if e.get("global") else "none: " + e.get("global_reason", "no link")) for e in matched])
     tsv("unmatched.tsv", ["source", "artist", "title", "year"],
         [(e["src"], e["artist"], e["title"], e["year"] or "") for e in unmatched])
     tsv("unparsed.tsv", ["source", "reason"], plan["unparsed"])
@@ -589,6 +710,7 @@ def write_report(out, plan, mode, problems, clashes, pilot=None):
              f"  unparsed:           {len(plan['unparsed'])}   (unparsed.tsv)",
              f"  parsed:             {len(es)}   ({sum(1 for e in es if e['origin'] == 'override')} from overrides)",
              f"    matched a Plex track:   {len(matched)}   (matched.tsv)",
+             f"      no global link:         {len(nolink)}   (reasons in matched.tsv)",
              f"    no track in Plex:       {len(unmatched)}   (unmatched.tsv; still in the TV Shows mirror)",
              f"  artists (shows):    {len({e['artist_dir'] for e in es})}",
              f"  unknown year:       {sum(1 for e in es if e['season'] == UNKNOWN_SEASON)}   (Season {UNKNOWN_SEASON})"]
@@ -604,7 +726,7 @@ def write_report(out, plan, mode, problems, clashes, pilot=None):
         lines += ["", f"{title}:"] + [f"  {r}" for r in rows]
     with open(os.path.join(out, "summary.txt"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
-    return "\n".join(lines[:14])
+    return "\n".join(lines[:15])
 
 
 # --- commands ----------------------------------------------------------------------------------------
@@ -668,7 +790,7 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
     if not tracks:
         sys.exit("Plex returned no music tracks; refusing to continue (nothing is changed)")
     state = State.load(os.path.join(mirror, STATE))
-    plan = build_plan(files, srcs, rules, state, tracks)
+    plan = build_plan(files, srcs, rules, state, tracks, plex.artists())
     es = plan["entries"]
     pilot = pick_pilot(es) if a.mode == "pilot" else None
     linked = es if pilot is None else pilot
