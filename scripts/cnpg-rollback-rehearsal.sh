@@ -48,11 +48,19 @@ log() { printf '\n=== %s\n' "$*"; }
 annotate() {
   [ -n "${GITHUB_ACTIONS:-}" ] || return 0
   local text
-  text="$(sed 's/\x1b\[[0-9;]*m//g' "$3" | tail -c 60000 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')"
+  text="$(sed 's/\x1b\[[0-9;]*m//g' "$3" | tail -c 3900 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')"
   printf '::%s title=%s::%s\n' "$1" "$2" "$text"
+}
+# The proof: every block's output in one file, which the workflow reports as annotations.
+write_proof() {
+  for f in "$logs"/[0-9][0-9]-*.log; do
+    [ -f "$f" ] || continue
+    printf '\n### %s\n' "$(basename "$f" .log)"; cat "$f"
+  done > "$logs/proof.txt"
 }
 die() {
   trap - ERR
+  write_proof
   printf '\nREHEARSAL FAILED: %s\n' "$*" >&2
   kubectl get clusters.postgresql.cnpg.io,backups.postgresql.cnpg.io,jobs,pods -A 2>/dev/null | grep -v kube-system || true
   kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -A 2>/dev/null || true
@@ -349,11 +357,13 @@ kubectl -n self-hosted get clusters.postgresql.cnpg.io,deploy,httproutes.gateway
 # --- Flux CLI exit codes (the runbook's claim) -----------------------------------------------------------------------
 
 log "flux CLI exit codes for an object that does not exist (wrong namespace)"
+trap - ERR
 set +e
 flux -n flux-system suspend kustomization turvis; rc_suspend=$?
 flux -n flux-system resume kustomization turvis; rc_resume=$?
 flux -n flux-system reconcile kustomization turvis; rc_reconcile=$?
 set -e
+trap 'die "line $LINENO: $BASH_COMMAND"' ERR
 echo "wrong -n: suspend exit $rc_suspend, resume exit $rc_resume, reconcile exit $rc_reconcile" | tee "$logs/00-flux-exit-codes.log"
 [ "$rc_suspend" = 0 ] && [ "$rc_resume" = 0 ] && [ "$rc_reconcile" != 0 ] \
   || die "flux exit codes differ from the runbook (suspend/resume 0, reconcile non-zero)"
@@ -552,11 +562,4 @@ echo "keycloak users: $(sql -d keycloak -c "SELECT string_agg(id, ' ' ORDER BY i
 [ "$(sql -d turvis -c 'SELECT count(*) FROM notes')" = 100 ] || die "notes after the rollback are not the 100 from before the target"
 [ "$(sql -d keycloak -c 'SELECT count(*) FROM user_entity')" = 3 ] || die "keycloak users are not the three from before the target"
 echo "REHEARSAL PASSED"
-# The proof, as notices (about six blocks each), so it can be read without the job log.
-chunk=1 n=0
-for f in "$logs"/[0-9][0-9]-*.log; do
-  { printf '\n### %s\n' "$(basename "$f" .log)"; cat "$f"; } >> "$logs/proof-$chunk.txt"
-  n=$((n + 1))
-  if [ "$n" = 6 ]; then chunk=$((chunk + 1)) n=0; fi
-done
-for f in "$logs"/proof-*.txt; do annotate notice "Rehearsal proof $(basename "$f" .txt)" "$f"; done
+write_proof

@@ -61,3 +61,34 @@ jobs:
         run: |
           kind version; flux version --client; kubectl version --client; helm version; yq --version; aws --version
           scripts/cnpg-rollback-rehearsal.sh
+
+      # The job log is the full record. The annotations (readable through the checks API) carry the proof in pieces
+      # of about 3.9 kB, at most ten notices and ten warnings per step.
+      - name: Report the proof (1)
+        if: always()
+        env:
+          PROOF: ${{ runner.temp }}/rehearsal/proof.txt
+        run: &report |
+          [ -f "$PROOF" ] || exit 0
+          first=$(( ${PART:-0} * 20 ))
+          split -b 3900 -d -a 3 "$PROOF" "$RUNNER_TEMP/piece-"
+          i=0
+          for f in "$RUNNER_TEMP"/piece-*; do
+            if [ "$i" -ge "$first" ] && [ "$i" -lt $((first + 20)) ]; then
+              level=notice; [ $((i - first)) -ge 10 ] && level=warning
+              printf '::%s title=proof %03d::%s\n' "$level" "$i" "$(sed -e 's/%/%25/g' -e 's/\r/%0D/g' "$f" | awk '{ printf "%s%%0A", $0 }')"
+            fi
+            i=$((i + 1))
+          done
+      - name: Report the proof (2)
+        if: always()
+        env:
+          PROOF: ${{ runner.temp }}/rehearsal/proof.txt
+          PART: 1
+        run: *report
+      - name: Report the proof (3)
+        if: always()
+        env:
+          PROOF: ${{ runner.temp }}/rehearsal/proof.txt
+          PART: 2
+        run: *report
