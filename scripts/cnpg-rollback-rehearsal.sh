@@ -13,7 +13,7 @@
 #
 # Needs docker, kind, kubectl, helm, flux, jq, yq (v4), aws (CLI) and openssl. KEEP=1 keeps the kind cluster.
 # CI: .github/workflows/cnpg-rollback-rehearsal.yaml.
-set -euo pipefail
+set -Eeuo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 runbook="$repo/docs/runbooks/turvis-cnpg-rollback.md"
@@ -25,6 +25,7 @@ home="$tmp/home"     # HOME of the operator shell: the runbook keeps its state i
 logs="${REHEARSAL_LOGS:-$tmp/logs}"
 mkdir -p "$src" "$home" "$logs"
 export KUBECONFIG="$tmp/kubeconfig"
+exec > >(tee -a "$logs/all.log") 2>&1
 
 # Versions from the repo, so the rehearsal follows Renovate.
 cnpg_chart="$(yq '.spec.ref.tag' "$repo/kubernetes/apps/database/cnpg/app/ocirepository.yaml")"
@@ -43,12 +44,25 @@ s3_secret="$(openssl rand -hex 32)"
 s3_host=http://localhost:30900
 
 log() { printf '\n=== %s\n' "$*"; }
+# annotate LEVEL TITLE FILE: a GitHub Actions annotation with the file's text (readable through the API), on CI only.
+annotate() {
+  [ -n "${GITHUB_ACTIONS:-}" ] || return 0
+  local text
+  text="$(sed 's/\x1b\[[0-9;]*m//g' "$3" | tail -c 60000 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')"
+  printf '::%s title=%s::%s\n' "$1" "$2" "$text"
+}
 die() {
+  trap - ERR
   printf '\nREHEARSAL FAILED: %s\n' "$*" >&2
   kubectl get clusters.postgresql.cnpg.io,backups.postgresql.cnpg.io,jobs,pods -A 2>/dev/null | grep -v kube-system || true
   kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -A 2>/dev/null || true
+  kubectl -n self-hosted get events --sort-by=.lastTimestamp 2>/dev/null | tail -n 30 || true
+  sleep 1
+  tail -n 150 "$logs/all.log" > "$logs/failure.txt"
+  annotate error "Rehearsal failed: $*" "$logs/failure.txt"
   exit 1
 }
+trap 'die "line $LINENO: $BASH_COMMAND"' ERR
 cleanup() {
   if [ "${KEEP:-}" = 1 ]; then
     echo "kept kind cluster $kind_name (KUBECONFIG=$KUBECONFIG)"
@@ -78,8 +92,11 @@ run() {
 $overrides
 $body"
 }
+steps=0
 run_script() {
-  local name=$1 expect=$2 script=$3 out="$logs/$1.log"
+  local name=$1 expect=$2 script=$3 out
+  steps=$((steps + 1))
+  out="$logs/$(printf '%02d' "$steps")-$name.log"
   log "runbook block: $name"
   (cd "$src" && HOME="$home" bash -c "$script") 2>&1 | tee "$out" || true
   if [ -n "$expect" ]; then
@@ -88,6 +105,7 @@ run_script() {
   elif grep -q '^!!' "$out"; then
     die "block $name stopped"
   fi
+  command cp -f "$out" "$logs/$name.log"
 }
 expect_in() { grep -qE "$2" "$logs/$1.log" || die "block $1: expected '$2'"; }
 
@@ -336,7 +354,7 @@ flux -n flux-system suspend kustomization turvis; rc_suspend=$?
 flux -n flux-system resume kustomization turvis; rc_resume=$?
 flux -n flux-system reconcile kustomization turvis; rc_reconcile=$?
 set -e
-echo "wrong -n: suspend exit $rc_suspend, resume exit $rc_resume, reconcile exit $rc_reconcile"
+echo "wrong -n: suspend exit $rc_suspend, resume exit $rc_resume, reconcile exit $rc_reconcile" | tee "$logs/00-flux-exit-codes.log"
 [ "$rc_suspend" = 0 ] && [ "$rc_resume" = 0 ] && [ "$rc_reconcile" != 0 ] \
   || die "flux exit codes differ from the runbook (suspend/resume 0, reconcile non-zero)"
 
@@ -534,3 +552,11 @@ echo "keycloak users: $(sql -d keycloak -c "SELECT string_agg(id, ' ' ORDER BY i
 [ "$(sql -d turvis -c 'SELECT count(*) FROM notes')" = 100 ] || die "notes after the rollback are not the 100 from before the target"
 [ "$(sql -d keycloak -c 'SELECT count(*) FROM user_entity')" = 3 ] || die "keycloak users are not the three from before the target"
 echo "REHEARSAL PASSED"
+# The proof, as notices (about six blocks each), so it can be read without the job log.
+chunk=1 n=0
+for f in "$logs"/[0-9][0-9]-*.log; do
+  { printf '\n### %s\n' "$(basename "$f" .log)"; cat "$f"; } >> "$logs/proof-$chunk.txt"
+  n=$((n + 1))
+  if [ "$n" = 6 ]; then chunk=$((chunk + 1)) n=0; fi
+done
+for f in "$logs"/proof-*.txt; do annotate notice "Rehearsal proof $(basename "$f" .txt)" "$f"; done
