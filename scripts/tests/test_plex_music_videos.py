@@ -74,7 +74,7 @@ def test_plan_layout_and_match():
     assert [s for s, _ in p["unparsed"]] == [FILES[3]]
     assert [len(e["tracks"]) for e in p["entries"] if e["title"] == "Frozen"] == [0]
     links, clashes = mv.global_links(p["entries"])
-    assert links == {"Michael Jackson/02 - Thriller.mp4": (FILES[0], "7"), "Madonna/05 Vogue.mkv": (FILES[1], "8")}
+    assert links == {"Michael Jackson - Thriller.mp4": (FILES[0], "7"), "Madonna - Vogue.mkv": (FILES[1], "8")}
     assert not clashes
 
 
@@ -151,14 +151,20 @@ def test_apply_links_prunes_and_never_touches_originals(tmp_path, monkeypatch):
     orig = data / "music-videos" / "Music Video Collection" / "Madonna - Vogue.mkv"
     run(data, "apply", monkeypatch)
     m = data / mv.MIRROR / "Madonna" / "Season 9999" / "s9999e001.mkv"
-    g = data / mv.GLOBAL / "Madonna" / "05 Vogue.mkv"
+    g = data / mv.GLOBAL / "Madonna - Vogue.mkv"
     assert os.path.samefile(m, orig) and os.path.samefile(g, orig) and orig.stat().st_nlink == 3
     assert "<title>Vogue</title>" in m.with_suffix(".nfo").read_text()
     assert (data / mv.MIRROR / "Madonna" / "tvshow.nfo").exists()
     # a generated poster survives, a stale file inside the mirror goes, the original stays
     (data / mv.MIRROR / "Madonna" / "poster.jpg").write_bytes(b"p")
     (data / mv.MIRROR / "Madonna" / "stale.mkv").write_bytes(b"s")
+    # subgen drops .srt files next to new videos: prune removes them from both folders
+    (data / mv.GLOBAL / "Madonna - Vogue.srt").write_text("1")
+    (data / mv.MIRROR / "Madonna" / "Season 9999" / "s9999e001.srt").write_text("1")
     run(data, "apply", monkeypatch)
+    assert not (data / mv.GLOBAL / "Madonna - Vogue.srt").exists()
+    assert not (data / mv.MIRROR / "Madonna" / "Season 9999" / "s9999e001.srt").exists()
+    assert g.exists() and m.exists()
     assert (data / mv.MIRROR / "Madonna" / "poster.jpg").exists() and not (data / mv.MIRROR / "Madonna" / "stale.mkv").exists()
     # skipping a video removes its links but never the original
     (data / mv.OVERRIDES).write_text("music-videos/Music Video Collection/Madonna - Vogue.mkv\tskip\n")

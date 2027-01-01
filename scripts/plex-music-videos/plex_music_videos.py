@@ -9,7 +9,8 @@ Two views are built from the same files (originals are never touched):
 * a TV Shows mirror (`_plex/music-videos`): artist = show, release year = season,
   video = episode. Titles come from `.nfo` files (Plex NFO Series agent);
 * a "global music videos" folder (`_plex/music-videos-global`): a video whose artist+title
-  matches a track in Plex's music library is also linked there, named like the track file.
+  matches a track in Plex's music library is also linked there, flat, as `Artist - Title.ext` (names from the
+  track). Plex shows it under the artist's Extras; no button appears on the song itself.
 
 Stdlib only; `posters` reuses plex_courses.py (ffmpeg needed).
 """
@@ -343,16 +344,22 @@ def build_plan(files, sources, rules, state, tracks=None):
 
 
 def global_links(entries):
-    """target (relative to GLOBAL) -> (source, artist key to refresh). The first video wins a name."""
+    """target (relative to GLOBAL) -> (source, artist key to refresh). The first video wins a name.
+
+    Flat `Artist - Title.ext`, taken from the matched track (Plex shows it under the artist's Extras).
+    One link per video, even when several tracks (albums) match it: the first track by artist key decides.
+    """
     out, clashes = {}, []
     for e in entries:
+        if not e["tracks"]:
+            continue
+        t = min(e["tracks"], key=lambda t: (t["artist_key"], t["title"], t["stem"]))
         ext = os.path.splitext(e["src"])[1].lower()
-        for t in e["tracks"]:
-            tgt = f"{fsname(t['artist'])}/{fsname(t['stem'])}{ext}"
-            if tgt in out and out[tgt][0] != e["src"]:
-                clashes.append((e["src"], tgt))
-            else:
-                out[tgt] = (e["src"], t["artist_key"])
+        tgt = f"{fsname(t['artist'])} - {fsname(t['title'])}{ext}"
+        if tgt in out and out[tgt][0] != e["src"]:
+            clashes.append((e["src"], tgt))
+        else:
+            out[tgt] = (e["src"], t["artist_key"])
     return out, clashes
 
 
