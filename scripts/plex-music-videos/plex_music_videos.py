@@ -131,6 +131,23 @@ def _hyphen_split(s):
     return left, right, True
 
 
+def _cut_tags(s):
+    """Cut at the first release tag (720p, x264 ...), but close a "(Live Aid 720p)" group first so its title survives."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+
+    def repl(m):
+        stack = []
+        for i, c in enumerate(m.string[:m.start()]):
+            if c in pairs:
+                stack.append((c, i))
+            elif stack and pairs[stack[-1][0]] == c:
+                stack.pop()
+        if stack and KEEP_PAREN.search(m.string[stack[0][1]:m.start()]):
+            return "".join(pairs[c] for c, _ in reversed(stack))
+        return ""
+    return re.sub(r"[\s,;:-]+([)\]}])", r"\1", TAGS.sub(repl, s, count=1))
+
+
 def _balance(s):
     """Cut at the first bracket that never closes and drop closers that never opened."""
     pairs = {"(": ")", "[": "]", "{": "}"}
@@ -165,7 +182,7 @@ def parse_name(stem, parent="", known=None):
         year = int(m.group(1))
         s = (s[:m.start()] + " " + s[m.end():]).strip()
     s = SQUIGGLE.sub(" ", s)
-    s = TAGS.sub("", s)
+    s = _cut_tags(s)
     s = _paren_groups(s)
     s = re.sub(r"\s+", " ", s).strip(" -_.~")
     s = re.sub(r"^\d{1,3}\s*[-.)]\s+", "", s)  # track number
@@ -415,12 +432,8 @@ def build_plan(files, sources, rules, state, tracks=None, artists=None):
     return {"entries": entries, "unparsed": unparsed, "skipped": skipped, "state": state}
 
 
+COMPILATION_NAME = re.compile(r"\b(soundtrack|ost|original cast|motion picture)\b")
 VARIOUS = {"various artists", "various", "va", "compilation"}
-
-
-def global_name(e, artists):
-    """(artist name, title, artist key to refresh) for the global link of a matched video, or None."""
-    return global_why(e, artists)[0]
 
 
 def compilation_album_artists(tracks, minimum=3):
@@ -433,11 +446,18 @@ def compilation_album_artists(tracks, minimum=3):
         a, o = norm(t["artist"]), norm(t["orig_artist"])
         if a and o and o != a:
             per[a].add(o)
-    return {a for a, performers in per.items() if len(performers) >= minimum}
+    own = collections.Counter(norm(t["artist"]) for t in tracks if norm(t["orig_artist"]) in ("", norm(t["artist"])))
+    other = collections.Counter(norm(t["artist"]) for t in tracks
+                                if norm(t["orig_artist"]) not in ("", norm(t["artist"])))
+    found = {a for a, performers in per.items() if len(performers) >= minimum}
+    # partly in the library: at least two tracks credit someone else and they outnumber its own, or the name says soundtrack
+    found |= {a for a, n in other.items() if n >= 2 and n > own[a]}
+    found |= {a for a in per if COMPILATION_NAME.search(a)}
+    return found
 
 
 def global_why(e, artists, compilations=frozenset()):
-    """(link, reason): the link as global_name describes, and why there is none (None when there is one).
+    """(link, reason): the link (artist name, title, artist key to refresh), and why there is none (None when there is one).
 
     Named after the real performer, never the compilation: a track whose album artist is that performer
     wins. Otherwise a compilation track can be linked only through an artist page of that performer in the
@@ -467,7 +487,7 @@ def global_why(e, artists, compilations=frozenset()):
 def global_links(entries):
     """target (relative to GLOBAL) -> (source, artist key to refresh). The first video wins a name.
 
-    Flat `Artist - Title.ext` (see global_name; Plex shows it under the artist's Extras).
+    Flat `Artist - Title.ext` (see global_why; Plex shows it under the artist's Extras).
     One link per video, even when several tracks (albums) match it: the first track by artist key decides.
     """
     out, clashes = {}, []

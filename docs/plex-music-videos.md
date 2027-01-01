@@ -15,7 +15,7 @@ then exactly one link, even if several albums carry the track.
 The name uses the performer, never "Various Artists": a matching track whose album artist is the performer wins.
 If no track has the performer as album artist, the link is named after the performer's own artist page in the music
 library (Plex attaches it there); failing that, after the album artist of a matching track on a real artist's album (a duet). An album artist with three or more
-distinct other performers on its tracks (a soundtrack or a "Now" compilation) counts as a compilation and never names a link. With neither, or when the video's own artist is a compilation name, there is no global link. Such videos stay in
+distinct other performers on its tracks, or with at least two tracks credited to others that outnumber its own, or whose name says soundtrack, OST, original cast or motion picture, counts as a compilation and never names a link. With neither, or when the video's own artist is a compilation name, there is no global link. Such videos stay in
 `matched.tsv` (column `global_link`: `none: <reason>`) and are counted as `no global link` in `summary.txt`.
 Name parsing also reads `Artist-Title` (one hyphen without spaces, or with a space on one side only) when it is not
 ambiguous. Both shapes are only a guess, so they are kept only when the left side is an artist Plex knows (a track or

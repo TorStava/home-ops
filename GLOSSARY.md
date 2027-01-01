@@ -65,7 +65,7 @@ A Radarr Custom Script connection that checks each imported movie's duration wit
 
 ## Media
 
-**Music video mirror** — Hardlinks of single music videos under `_plex/` on the data dataset: one TV Shows view (artist = show, release year = season, unknown year = season 9999) and one flat global music videos folder (`Artist - Title.ext`, from the matching music-library track; Plex shows it under the artist’s Extras). Originals are never touched. See [Music videos for Plex](docs/plex-music-videos.md).
+**Music video mirror** — Hardlinks of single music videos under `_plex/` on the data dataset: one TV Shows view (artist = show, release year = season, unknown year = season 9999) and one flat global music videos folder (`Artist - Title.ext`, named after the performer: the album artist when that is the performer, else the performer’s artist page, else a non-compilation album artist; Plex shows it under the artist’s Extras). Originals are never touched. See [Music videos for Plex](docs/plex-music-videos.md).
 
 ## Cluster maintenance
 

@@ -469,3 +469,50 @@ def test_no_link_reason_names_the_real_cause(tmp_path):
     assert mv.global_why(e, {}) == (None, "the video's artist is a compilation name")
     mv.write_report(str(tmp_path), p, "dry-run", [], [])
     assert "none: only compilation tracks" in (tmp_path / "matched.tsv").read_text()
+
+
+@pytest.mark.parametrize("name,title", [
+    ("Queen - Bohemian Rhapsody (Live Aid 720p)", "Bohemian Rhapsody (Live Aid)"),
+    ("U2 - One (Live, 1080i)", "One (Live)"),
+    ("Queen - Bohemian Rhapsody [Live Aid 720p]", "Bohemian Rhapsody"),  # [..] is always dropped as tags
+    ("Queen - Bohemian Rhapsody (Live Aid) 720p x264", "Bohemian Rhapsody (Live Aid)"),
+    ("Queen - Bohemian Rhapsody (Official Video 720p)", "Bohemian Rhapsody"),
+    ("Queen - Bohemian Rhapsody 720p", "Bohemian Rhapsody"),
+])
+def test_tag_inside_a_live_group_keeps_the_group(name, title):
+    assert mv.parse_name(name)[:2] == (name.split(" - ")[0], title)
+
+
+LIVE_XML = b"""<MediaContainer>
+<Track title="Bohemian Rhapsody" grandparentTitle="Queen" grandparentRatingKey="1"><Media><Part file="/m/Q/a.mp3"/></Media></Track>
+<Track title="Bohemian Rhapsody (Live Aid)" grandparentTitle="Queen" grandparentRatingKey="1"><Media><Part file="/m/Q/b.mp3"/></Media></Track>
+</MediaContainer>"""
+
+
+def test_live_video_with_tag_matches_the_live_track():
+    p = mv.build_plan(["music-videos/C1/Queen - Bohemian Rhapsody (Live Aid 720p).mp4"], SRCS, [], mv.State(),
+                      mv.parse_tracks(LIVE_XML), {})
+    e = p["entries"][0]
+    assert e["title"] == "Bohemian Rhapsody (Live Aid)"
+    assert [t["title"] for t in e["tracks"]] == ["Bohemian Rhapsody (Live Aid)"]
+    assert e["global"][1] == "Bohemian Rhapsody (Live Aid)"
+
+
+PARTIAL_XML = b"""<MediaContainer>
+<Track title="Take My Breath Away" grandparentTitle="Top Gun (Original Motion Picture Soundtrack)" grandparentRatingKey="9" originalTitle="Berlin"><Media><Part file="/m/T/1.mp3"/></Media></Track>
+<Track title="Danger Zone" grandparentTitle="Top Gun (Original Motion Picture Soundtrack)" grandparentRatingKey="9" originalTitle="Kenny Loggins"><Media><Part file="/m/T/2.mp3"/></Media></Track>
+</MediaContainer>"""
+
+HITS_XML = b"""<MediaContainer>
+<Track title="Song A" grandparentTitle="Greatest Hits Of The 80s" grandparentRatingKey="8" originalTitle="Berlin"><Media><Part file="/m/H/1.mp3"/></Media></Track>
+<Track title="Song B" grandparentTitle="Greatest Hits Of The 80s" grandparentRatingKey="8" originalTitle="Kenny Loggins"><Media><Part file="/m/H/2.mp3"/></Media></Track>
+</MediaContainer>"""
+
+
+@pytest.mark.parametrize("xml,video", [(PARTIAL_XML, "Berlin - Take My Breath Away"),
+                                       (PARTIAL_XML, "Kenny Loggins - Danger Zone"),
+                                       (HITS_XML, "Berlin - Song A")])
+def test_partly_present_compilation_never_names_a_link(xml, video):
+    p = mv.build_plan(["music-videos/C1/" + video + ".mp4"], SRCS, [], mv.State(), mv.parse_tracks(xml), {})
+    e = p["entries"][0]
+    assert e["tracks"] and e["global"] is None and "compilation" in e["global_reason"]
