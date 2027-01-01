@@ -68,7 +68,8 @@ run() {
 setup
 run
 check "fresh: exit 0" 0 "$rc"
-check "fresh: root folder posted" 1 "$(grep -c '^POST /api/v3/rootfolder$' "$FIX/calls")"
+check "fresh: two root folders posted" 2 "$(grep -c '^POST /api/v3/rootfolder$' "$FIX/calls")"
+check "fresh: root folder paths (no parent)" "/mnt/whisparr/Sites /mnt/whisparr/JAV" "$(jq -sr 'map(.path) | join(" ")' "$FIX/body.POST__api_v3_rootfolder")"
 check "fresh: two clients posted" 2 "$(grep -c '^POST /api/v3/downloadclient$' "$FIX/calls")"
 check "fresh: app posted" 1 "$(grep -c '^POST /api/v1/applications$' "$FIX/calls")"
 check "fresh: sync posted" 1 "$(grep -c '^POST /api/v1/command$' "$FIX/calls")"
@@ -97,9 +98,9 @@ run
 check "sab category error: exit 1" 1 "$rc"
 check "sab category error: no client posted" 0 "$(grep -c '^POST /api/v3/downloadclient$' "$FIX/calls")"
 
-# 2. Everything present (renamed client, other root folder too): no write at all.
+# 2. Everything present (renamed client; the old parent root folder is left alone): no write at all, no delete.
 setup
-echo '[{"path":"/mnt/whisparr/"}]' >"$FIX/GET__api_v3_rootfolder"
+echo '[{"path":"/mnt/whisparr/Sites/"},{"path":"/mnt/whisparr/JAV"},{"path":"/mnt/whisparr"}]' >"$FIX/GET__api_v3_rootfolder"
 echo '[{"implementation":"QBittorrent","name":"My qbit"},{"implementation":"Sabnzbd","name":"SABnzbd"}]' >"$FIX/GET__api_v3_downloadclient"
 echo '[{"implementation":"Whisparr","name":"Whisparr"}]' >"$FIX/GET__api_v1_applications"
 run
@@ -123,6 +124,13 @@ setup
 echo 500 >"$FIX/POST__api_v3_rootfolder.code"
 run
 check "root folder error: exit 1" 1 "$rc"
+check "root folder error: says the directory must exist" 1 "$(grep -c 'directory must exist' "$tmp/out")"
+# One of the two present: only the other is posted.
+setup
+echo '[{"path":"/mnt/whisparr/JAV"}]' >"$FIX/GET__api_v3_rootfolder"
+run
+check "one root folder present: one post" 1 "$(grep -c '^POST /api/v3/rootfolder$' "$FIX/calls")"
+check "one root folder present: Sites posted" /mnt/whisparr/Sites "$(jq -sr '.[0].path' "$FIX/body.POST__api_v3_rootfolder")"
 setup
 echo '[]' >"$FIX/GET__api_v1_applications_schema"
 run

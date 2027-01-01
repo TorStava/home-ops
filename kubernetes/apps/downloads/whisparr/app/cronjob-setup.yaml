@@ -1,5 +1,5 @@
 ---
-# Sets up Whisparr and its Prowlarr entry from Git (both keep these in their databases): root folder,
+# Sets up Whisparr and its Prowlarr entry from Git (both keep these in their databases): root folders Sites and JAV,
 # qBittorrent and SABnzbd clients, Prowlarr Apps entry. Adds what is missing, never overwrites.
 # A CronJob does not run when created, so the Job below runs the same pod once on deploy (Flux
 # recreates it when its spec changes); the CronJob repeats every 6 h to catch a reset database.
