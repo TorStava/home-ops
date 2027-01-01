@@ -28,7 +28,10 @@ and the other is listed in the report as a clash.
 
 ## Modes
 
-`MV_MODE` in the HelmRelease is `dry-run` until the preview is approved.
+The nightly CronJob uses `MV_MODE: apply` in the HelmRelease. Tor approved the preview on 2027-01-01,
+and the first manual apply succeeded that day. To switch the schedule back to report-only mode, set
+`MV_MODE: dry-run` in `kubernetes/apps/downloads/plex-music-videos/app/helmrelease.yaml` and let Flux
+reconcile the change. Existing links stay in place.
 
 - `dry-run`: writes the report only.
 - `pilot`: links five videos by different artists (one with an unknown year).
@@ -42,7 +45,7 @@ have checked why so much is going, run once with `task kubernetes:plex-music-vid
 (the task sets `MV_MAX_PRUNE_SHARE` on that one Job; the script flag is `--max-prune-share`). Only video files count, so subgen's `.srt` files never trip it. These checks catch a whole source or a big
 part of it going missing; a few videos missing from a partly failing source are pruned like any deleted video.
 
-Run now: `task kubernetes:plex-music-videos MODE=dry-run|pilot|apply`.
+Run now: `task kubernetes:plex-music-videos MODE=dry-run|pilot|apply` (defaults to `dry-run` for a manual run).
 
 ## Step 1: global folder (done by hand)
 
@@ -68,12 +71,12 @@ Artist names: the folder and the show title come from the artist's name, fixed t
 (`AC/DC` is the show title, the folder is `AC-DC`). An `artist=` override replaces that name for the artist,
 even after a pilot: the next `pilot` or `apply` renames the folder and rewrites `tvshow.nfo`.
 
-## Before the first `apply`: subgen load (decision for the operator)
+## Subgen load on a full `apply`
 
 The live subgen config has `PROCESS_ADDED_MEDIA`, `PLEX_QUEUE_SERIES`/`PLEX_QUEUE_SEASON` and `PROCESS_MEDIA_ON_PLAY`
-set, and runs Whisper on CPU. The first `apply` adds every video to Plex at once, so subgen may queue a
+set, and runs Whisper on CPU. A full rebuild adds every video to Plex at once, so subgen may queue a
 transcription of the whole mirror, and the nightly prune deletes the `.srt` files so a later play transcribes again.
-Choose before `apply`: set `PROCESS_ADDED_MEDIA` to false in the bazarr/subgen config for the first apply (and
+Choose before a full rebuild: set `PROCESS_ADDED_MEDIA` to false in the bazarr/subgen config for that apply (and
 restore it after), or accept the load knowingly. This repo does not change the subgen config.
 
 ## Subtitles (`.srt`) in the mirror
