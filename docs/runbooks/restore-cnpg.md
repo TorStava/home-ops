@@ -48,7 +48,8 @@ Set the variables once in the shell you use for every step:
 src_ns=database               # self-hosted for immich, slektly, turvis
 src=postgres-cluster          # the source Cluster
 scratch=cnpg-restore-check    # throwaway namespace, must not exist yet
-work="$(mktemp -d)"           # local folder for row counts
+work="$(mktemp -d)"           # local folder for row counts and the recovery log
+target=''                     # optional: a recoveryTarget.targetTime (UTC, RFC 3339); empty means the latest point
 ```
 
 ## 1. Check the backups
@@ -103,7 +104,7 @@ backup section".
 These values come from the live Cluster, so the scratch cluster matches it: the same server name and image (same
 Postgres major and extensions), and the same database and owner for the `-app` Secret.
 
-```sh
+```sh rehearse=settings
 server="$(kubectl -n "$src_ns" get clusters.postgresql.cnpg.io "$src" \
   -o jsonpath='{.spec.plugins[?(@.name=="barman-cloud.cloudnative-pg.io")].parameters.serverName}')"
 server="${server:-$src}"
@@ -117,14 +118,14 @@ Recovery without `database` and `owner` defaults both to `app`. The data still c
 
 ## 3. Create the namespace and copy the R2 keys
 
-```sh
+```sh rehearse=namespace
 kubectl create namespace "$scratch"
 kubectl label namespace "$scratch" pod-security.kubernetes.io/enforce=baseline
 ```
 
 Copy only the two keys the `ObjectStore` uses, into a Secret named `restore-s3`:
 
-```sh
+```sh rehearse=keys
 kubectl -n "$src_ns" get objectstores.barmancloud.cnpg.io "$src" -o json \
   | jq -r '.spec.configuration.s3Credentials
       | "\(.accessKeyId.name) \(.accessKeyId.key) \(.secretAccessKey.key)"' \
@@ -145,7 +146,7 @@ The last command must list two keys. These are the cluster's read-write R2 keys,
 The copy keeps the bucket path, the endpoint and the compression settings. It points at `restore-s3` and leaves out
 the retention policy:
 
-```sh
+```sh rehearse=objectstore
 kubectl -n "$src_ns" get objectstores.barmancloud.cnpg.io "$src" -o json \
   | jq --arg ns "$scratch" '{
       apiVersion, kind,
@@ -161,9 +162,9 @@ kubectl -n "$src_ns" get objectstores.barmancloud.cnpg.io "$src" -o json \
 The cluster runs one instance with the source's image, Postgres settings (including `shared_preload_libraries`),
 storage and resources (including the hugepages limit this node needs). It recovers from `restore-source`:
 
-```sh
+```sh rehearse=cluster
 kubectl -n "$src_ns" get clusters.postgresql.cnpg.io "$src" -o json \
-  | jq --arg ns "$scratch" --arg server "$server" --arg db "$db" --arg owner "$owner" '{
+  | jq --arg ns "$scratch" --arg server "$server" --arg db "$db" --arg owner "$owner" --arg target "$target" '{
       apiVersion, kind,
       metadata: {name: "restore-check", namespace: $ns},
       spec: {
@@ -172,7 +173,8 @@ kubectl -n "$src_ns" get clusters.postgresql.cnpg.io "$src" -o json \
         postgresql: .spec.postgresql,
         storage: .spec.storage,
         resources: .spec.resources,
-        bootstrap: {recovery: {source: "source", database: $db, owner: $owner}},
+        bootstrap: {recovery: ({source: "source", database: $db, owner: $owner}
+          + if $target != "" then {recoveryTarget: {targetTime: $target}} else {} end)},
         externalClusters: [{
           name: "source",
           plugin: {
@@ -182,23 +184,29 @@ kubectl -n "$src_ns" get clusters.postgresql.cnpg.io "$src" -o json \
 kubectl apply --dry-run=server -f "$work/cluster.json" && kubectl apply -f "$work/cluster.json"
 ```
 
-By default, recovery uses the latest base backup and replays all archived WAL. For an earlier point, add a recovery
-target to `bootstrap.recovery` in `$work/cluster.json` before applying it, with exactly one of:
+By default, recovery uses the latest base backup and replays all archived WAL. For an earlier point, set `target`
+before running the block: it becomes `"recoveryTarget": {"targetTime": "…"}`, and the time must be after
+`firstRecoverabilityPoint`. To stop at the end of one base backup instead, leave `target` empty, set
+`"recoveryTarget": {"backupID": "<BACKUP_ID from step 1>", "targetImmediate": true}` in `bootstrap.recovery` of
+`$work/cluster.json`, and apply it again.
 
-- `"recoveryTarget": {"targetTime": "2026-01-31T02:00:00Z"}`: the time must be after `firstRecoverabilityPoint`.
-- `"recoveryTarget": {"backupID": "<BACKUP_ID from step 1>", "targetImmediate": true}`: stop at the end of that base
-  backup.
+Follow the restore. The recovery job is `restore-check-1-full-recovery`. CNPG deletes it once the cluster is up, so
+the block saves the Postgres log of its `full-recovery` container to `$work/recovery.log` while it runs (the plugin
+sidecar there is `plugin-barman-cloud`):
 
-Follow the restore. The recovery job is `restore-check-1-full-recovery`, and the plugin sidecar there is
-`plugin-barman-cloud`:
-
-```sh
-kubectl -n "$scratch" get pods -w        # Ctrl-C once restore-check-1 is Running
-kubectl -n "$scratch" logs job/restore-check-1-full-recovery -c plugin-barman-cloud --tail=50
+```sh rehearse=follow
+job=restore-check-1-full-recovery
+for _ in $(seq 1 60); do kubectl -n "$scratch" get job "$job" >/dev/null 2>&1 && break; sleep 5; done
+kubectl -n "$scratch" logs -f "job/$job" -c full-recovery --pod-running-timeout=30m > "$work/recovery.log" 2>&1 &
 kubectl -n "$scratch" wait clusters.postgresql.cnpg.io/restore-check --for=condition=Ready --timeout=60m
+wait
+grep -oE '(recovery stopping|recovery ended before|archive recovery complete|FATAL)[^"]*' "$work/recovery.log"
 ```
 
-If the job fails, read the logs above and `kubectl -n "$scratch" describe clusters.postgresql.cnpg.io restore-check`.
+With a `target`, the log has `recovery stopping before commit of transaction …, time …` just after it.
+
+If the job fails, read `$work/recovery.log` (and `kubectl -n "$scratch" logs job/$job -c plugin-barman-cloud` while
+the job is there) and `kubectl -n "$scratch" describe clusters.postgresql.cnpg.io restore-check`.
 Common causes:
 
 - A wrong `serverName`: "no target backup found".
@@ -260,7 +268,7 @@ Then remove the local counts: `command rm -rf "$work"`.
 Deleting the namespace removes the Cluster, its PVC, the `ObjectStore` copy and the copied keys. The storage classes
 use `reclaimPolicy: Delete`, so the ZFS volume goes too. The bucket is not touched.
 
-```sh
+```sh rehearse=delete
 kubectl delete namespace "$scratch" --wait --timeout=10m
 kubectl get pv -o json \
   | jq -r --arg ns "$scratch" '.items[] | select(.spec.claimRef.namespace == $ns) | .metadata.name'

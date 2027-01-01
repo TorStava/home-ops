@@ -21,6 +21,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Talos and Kubernetes upgrade](runbooks/upgrade-talos-kubernetes.md): pause, preflight, Talos then Kubernetes, checks after each step, resume and rollback.
 - [Radarr import guard](runbooks/radarr-import-guard.md): delete and blocklist fake releases on import, how to flip dry run and undo, plus the daily and weekly runtime sweep CronJobs.
 - [CNPG scratch restore](runbooks/restore-cnpg.md): restore one Postgres cluster from its Barman Cloud backup into a throwaway namespace, compare row counts, delete it.
+- [Turvis CNPG rollback](runbooks/turvis-cnpg-rollback.md): roll Turvis back after a one-way migration: prove the target, hold the apps at zero with public sign-in closed, fresh backup and WAL check, restore through Git with the target in a ConfigMap, the way back from a failed recovery, then resume; rehearsed in kind by CI.
 - [VolSync app restore](runbooks/restore-volsync.md): restore one app's volume from its local or remote restic backup, with `task volsync:restore` or by hand.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [changedetection.io](changedetection.md): Playwright proxy, credential handling and first-run checks.

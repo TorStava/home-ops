@@ -9,7 +9,8 @@ skipped with the reason; `--strict` counts a skip as a failure. A missing Python
 pytest) is a failure, never a skip, so a bare setup cannot pass. Name checks to run only those.
 
 Exit status: 0 when nothing failed, 1 when a check failed, 2 for a usage error.
-Not covered: Flux Local (run it as CLAUDE.md shows) and the YAML/shell lint workflow.
+Not covered: Flux Local (run it as CLAUDE.md shows), the YAML/shell lint workflow and the CNPG
+rollback rehearsal (kind, about 20 minutes: scripts/cnpg-rollback-rehearsal.sh).
 """
 
 from __future__ import annotations

@@ -1,0 +1,60 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+# Runs docs/runbooks/turvis-cnpg-rollback.md end to end in a throwaway kind cluster on a hosted runner
+# (scripts/cnpg-rollback-rehearsal.sh). It has no credentials and never reaches the live cluster.
+name: "CNPG Rollback Rehearsal"
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - docs/runbooks/turvis-cnpg-rollback.md
+      - docs/runbooks/restore-cnpg.md
+      - scripts/cnpg-rollback-rehearsal.sh
+      - .github/workflows/cnpg-rollback-rehearsal.yaml
+      - kubernetes/components/cnpg/**
+      - kubernetes/apps/self-hosted/turvis/ks.yaml
+      - kubernetes/apps/self-hosted/turvis/db/**
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  KIND_VERSION: v0.31.0
+  # The Flux CLI the runbook is written for (.mise.toml); `flux install` installs the same controllers.
+  FLUX_VERSION: 2.10.2
+
+jobs:
+  rehearse:
+    name: Rehearse the Turvis CNPG rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install kind and flux
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -fsSLo "$HOME/bin/kind" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64"
+          curl -fsSL "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64.sha256sum" \
+            | awk -v f="$HOME/bin/kind" '{ print $1 "  " f }' | sha256sum -c -
+          curl -fsSLo /tmp/flux.tgz "https://github.com/fluxcd/flux2/releases/download/v$FLUX_VERSION/flux_${FLUX_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL "https://github.com/fluxcd/flux2/releases/download/v$FLUX_VERSION/flux_${FLUX_VERSION}_checksums.txt" \
+            | awk -v f="flux_${FLUX_VERSION}_linux_amd64.tar.gz" '$2 == f { print $1 "  /tmp/flux.tgz" }' | sha256sum -c -
+          tar -xzf /tmp/flux.tgz -C "$HOME/bin" flux
+          chmod +x "$HOME/bin/kind"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Rehearse
+        env:
+          REHEARSAL_LOGS: ${{ runner.temp }}/rehearsal
+        run: |
+          kind version; flux version --client; kubectl version --client; helm version; yq --version; aws --version
+          scripts/cnpg-rollback-rehearsal.sh
