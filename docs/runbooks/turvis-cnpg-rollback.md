@@ -22,7 +22,8 @@ rehearsal at the end of this page.
   private state file on your machine. PR text and commit messages name neither.
 - **Flux 2.10.2 CLI exit codes.** `flux suspend` and `flux resume` exit 0 when the object does not exist (a wrong
   `-n`, a typo). `flux reconcile` exits non-zero when the object is missing or the reconcile fails. So every suspend is
-  followed by a check of `.spec.suspend`, and a failed `flux reconcile` is a stop.
+  followed by a check of `.spec.suspend`, and a failed `flux reconcile` is a stop. `flux resume` waits for the
+  reconcile it starts (health checks included) and fails on its timeout.
 - **Save the recovery log while the Job exists.** CNPG deletes a completed recovery Job during reconciliation. Step 6
   streams its log to a file before waiting for the cluster.
 
@@ -419,16 +420,17 @@ fi
 ```
 
 Resume the database Kustomization and follow the recovery. The Job retries a failed pod, and CNPG deletes the Job
-once the cluster is up, so the block streams every pod's log to its own file while it runs. The Job counts as failed
+once the cluster is up, so the block streams every pod's log to its own file while it runs. The capture starts before
+the resume, because `flux resume` waits for the Kustomization's health checks, by which time a quick recovery's Job is
+gone. The Job counts as failed
 at its `Failed` condition or at the third failed pod (the same error each time). One failed pod followed by a good
 one is not a failure: read both logs.
 
 ```sh rehearse=recover
-flux -n "$ns" resume kustomization "$cluster"
 job="${cluster}-1-full-recovery"
 logs="$work/recovery-$(date -u +%Y%m%dT%H%M%S)"; mkdir -p "$logs"
-for _ in $(seq 1 60); do kubectl -n "$ns" get job "$job" >/dev/null 2>&1 && break; sleep 5; done
-( seen=''   # every pod of the Job, each streamed to its own file while it runs
+( seen=''   # every pod of the Job, each streamed to its own file while it runs; started before the resume
+  for _ in $(seq 1 120); do kubectl -n "$ns" get job "$job" >/dev/null 2>&1 && break; sleep 5; done
   while [ ! -f "$logs/stop" ] && kubectl -n "$ns" get job "$job" >/dev/null 2>&1; do
     for p in $(kubectl -n "$ns" get pods -l job-name="$job" -o name); do
       case " $seen " in *" $p "*) continue ;; esac
@@ -438,6 +440,8 @@ for _ in $(seq 1 60); do kubectl -n "$ns" get job "$job" >/dev/null 2>&1 && brea
     sleep 3
   done
   wait ) &
+flux -n "$ns" resume kustomization "$cluster" \
+  || echo "the resume waits for the health checks (5 minutes): a timeout here is not a failure"
 result='!! not Ready after 60 minutes'
 for i in $(seq 1 240); do
   if [ "$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" \
@@ -580,8 +584,8 @@ them; keep the state file until then.
 
 ## 9. Resume the apps
 
-Resume each Kustomization first and let it apply PR 1 to the still suspended HelmRelease; a `flux resume` does not
-wait, and a HelmRelease resumed before its new spec arrives would run the old values. Then resume the HelmRelease.
+Resume and reconcile each Kustomization first, so it applies PR 1 to the still suspended HelmRelease: a HelmRelease
+resumed before its new spec arrives would run the old values. Then resume the HelmRelease.
 
 Keycloak first. Its upgrade to the PR 1 values removes the public route. Check that before anything else:
 
