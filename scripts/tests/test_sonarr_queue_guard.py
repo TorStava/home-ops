@@ -772,3 +772,43 @@ def test_manual_review_survives_byte_budget_over_run_limit(monkeypatch):
     assert "Manual review: " + "y" * 100 + "-untracked" in body
     assert "more" in body
     assert body.count("Fake: ") == 10
+
+
+SEEDED = [{"hash": "abc", "state": "stoppedUP", "progress": 1, "completion_on": done(100), "seeding_time": 72 * 3600}]
+
+
+@pytest.mark.parametrize("msgs,imported,name", [
+    # A pack whose real file is not an upgrade, plus a sample that may be another episode's only file.
+    (pack(("Show.S01E01.mkv", [NOT_UPGRADE_MSG]), ("Show.S01E02.sample.mkv", ["Sample"])), 0, "Show.S01E02.sample.mkv"),
+    (pack(("show.rar", ["Found archive file, might need to be extracted"]), ("Show.S01E01.mkv", [NOT_UPGRADE_MSG])),
+     0, "show.rar"),
+    # Partly imported: the rest are only samples.
+    (pack(("Show.S01E03.sample.mkv", ["Sample"])), 9, "Show.S01E03.sample.mkv"),
+])
+def test_sweep_with_sample_or_archive_leftovers_asks_for_manual_search(monkeypatch, msgs, imported, name):
+    live(monkeypatch)
+    http = FakeHttp([rec(1, msgs, hours=100)], torrents=SEEDED, imported=imported)
+    code, guard = run(http)
+    assert code == 0
+    assert http.deletes()[0][1]["skipRedownload"] == "true"
+    assert guard.report[0].startswith("Swept:")
+    assert name in guard.report[0] and "search those episodes by hand" in guard.report[0]
+    assert guard.important_report == {0}
+
+
+def test_plain_sweep_has_no_manual_note(monkeypatch):
+    live(monkeypatch)
+    http = FakeHttp([rec(1, NOT_UPGRADE, hours=100)], torrents=SEEDED)
+    _, guard = run(http)
+    assert "by hand" not in guard.report[0] and guard.important_report == set()
+
+
+@pytest.mark.parametrize("body", ["[]", "null", "", '"x"', '{"records": {}}', '{"records": [1]}',
+                                  '{"records": [], "totalRecords": "3"}'])
+def test_unreadable_queue_response_is_an_api_error(monkeypatch, capsys, body):
+    http = FakeHttp([])
+    inner = http.request
+    http.request = lambda method, url, **k: (200, body) if "/api/v3/queue" in url else inner(method, url, **k)
+    monkeypatch.setattr(g, "Http", lambda: http)
+    assert g.main() == 1
+    assert "error: queue response unreadable" in capsys.readouterr().out

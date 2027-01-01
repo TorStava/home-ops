@@ -37,7 +37,9 @@ reads that instance's queue through the API and acts on `importBlocked` download
 - Downloads blocked for a reason that needs no import (not an upgrade, already imported) are removed
   and blocklisted without a new search, but only after 72 h and once qBittorrent reports the torrent
   seeded (72 h of actual seeding, or a stopped completed torrent with evidence that its effective
-  ratio or seeding-time limit was reached). Stopped or paused state alone is insufficient. qBittorrent
+  ratio or seeding-time limit was reached). Stopped or paused state alone is insufficient. When such a
+  sweep also lists exact-`Sample` or archive files, the alert names them and asks for a manual search of
+  those episodes, since a sample may have been an episode's only file. qBittorrent
   is only read, accepting both the 204 and legacy 200 login responses.
 - Every removal, including a sweep, requires a verified `Grabbed` history event for the download.
   Sonarr deletes client data before marking the download failed, and marking it failed throws without

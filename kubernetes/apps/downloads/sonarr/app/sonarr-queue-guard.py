@@ -13,7 +13,8 @@ reads the Sonarr queue and handles each blocked download once:
   sweep   blocked for a reason that needs no import (not an upgrade, already imported, or an archive or
           sample left over from a pack whose other files imported), older than
           the sweep grace, and qBittorrent shows the seeding requirement was met. Removed from the client and
-          blocklisted, no new search (the library file is already there).
+          blocklisted, no new search (the library file is already there). A sweep that still lists
+          sample or archive files is reported for manual action: those episodes may have no file.
   keep    everything else: left for the operator, listed in the log.
 
 Fail-safe: every removal requires a Sonarr Grabbed history event for the download. Unknown age or
@@ -148,6 +149,19 @@ def classify(item):
     if archives:
         return "archive-only", "archives and no video file"
     return "sample-only", "only sample video files"
+
+
+def leftover_files(item):
+    """Names of exact-Sample and archive results. In a sweep their episodes may still lack a file."""
+    download = str(item.get("title") or "").strip()
+    pack = any(t == PACK_HEADER for t, _ in entries(item))
+    names = []
+    for title, msgs in entries(item):
+        per_file = pack and title not in (download, PACK_HEADER)
+        if msgs and (msgs == [SAMPLE_MSG] or any(ARCHIVE_MSG.search(m) for m in msgs)
+                     or (per_file and ARCHIVE_FILE.search(title))):
+            names.append(os.path.basename(title) or title)
+    return sorted(set(names))
 
 
 def parse_time(value):
@@ -296,9 +310,14 @@ class Guard:
         records, page = [], 1
         while True:
             data = self.sonarr_call("GET", "/queue", {"page": page, "pageSize": 200, "includeUnknownSeriesItems": "true"})
+            total = data.get("totalRecords") if isinstance(data, dict) else None
+            if (not isinstance(data, dict) or not isinstance(data.get("records", []), list)
+                    or (total is not None and type(total) is not int)
+                    or any(not isinstance(r, dict) for r in data.get("records") or [])):
+                raise ApiError("queue response unreadable")
             got = data.get("records") or []
             records.extend(got)
-            if not got or len(records) >= int(data.get("totalRecords") or 0) or page >= 50:
+            if not got or len(records) >= (total or 0) or page >= 50:
                 return records
             page += 1
 
@@ -423,7 +442,8 @@ class Guard:
             p = {"id": first.get("id"), "downloadId": download_id, "title": first.get("title") or download_id,
                  "tracked": bool(first.get("downloadId")), "protocol": first.get("protocol"),
                  "kind": kind, "reason": reason, "age": age,
-                 "episodes": sorted({i["episodeId"] for i in items if i.get("episodeId")}), "action": "keep"}
+                 "episodes": sorted({i["episodeId"] for i in items if i.get("episodeId")}), "action": "keep",
+                 "item": first}
             if kind in (FAKE_NOW, *FAKE_LATER, SWEEP) and not p["tracked"]:
                 p["why"] = "no download id; manual review"
             elif kind == FAKE_NOW:
@@ -526,6 +546,11 @@ class Guard:
             actions += 1
             search = p["action"] == "fake"
             note = ""
+            leftovers = leftover_files(p["item"]) if p["kind"] == SWEEP else []
+            if leftovers:
+                # A sample or archive may be the only file of an episode the rest of the pack did not cover.
+                note = (f"sample/archive-only files {clip_text(', '.join(leftovers), 120)}; "
+                        "search those episodes by hand")
             if search:
                 counts = [self.recent_failed(e) for e in p["episodes"]]
                 if not p["episodes"] or None in counts:

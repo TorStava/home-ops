@@ -38,6 +38,10 @@ an episode (one missing, or TVDB lists an extra) stays `importBlocked` with only
 archive-only or sample-only download counts as a fake, the guard reads `GET /api/v3/history?downloadId=<id>&eventType=3`.
 If anything was imported, the download is not a fake. It is swept once seeded, like a non-upgrade, and never removed
 before it has seeded. Missing or inconsistent import history keeps the download and fails the Job.
+A sweep that still lists exact-`Sample` or archive files (a partly imported pack, or a pack whose other files are not
+upgrades) cannot tell whether such a file was an episode's only copy. Its ntfy line is marked for manual action and
+names the files: "sample/archive-only files …; search those episodes by hand". Check those episodes in Sonarr
+(Wanted, Missing) and search them; the sweep itself never requests a search.
 For every eligible removal the guard also reads the newest `Grabbed` history event for that download
 (`eventType=1`). Without a verified grab, it keeps the download for manual review. Sonarr deletes
 client data before marking the download failed, which requires a grab event. An unreadable grab
@@ -58,6 +62,7 @@ history fails the Job.
   next run and are listed.
 - Fail-safe: an unknown completion time or unreadable import history keeps archive and sample candidates, an unknown download age keeps sweep candidates; unreadable qBittorrent data
   (no login, an HTML error page, an entry without a hash) keeps every archive, sample and sweep candidate and fails the Job.
+  A queue response that is not a page object (for example `[]` or `null`) fails the Job with "queue response unreadable".
   Malformed numeric torrent fields or out-of-range completion timestamps keep the affected candidate and fail the Job.
   A manual stop alone is insufficient evidence of seeding. Executables with verified grab history are still handled in
   that run because they need no qBittorrent data. A failed download with an unreadable date counts as recent for the retry cap. Sonarr without an HTTP answer (KEDA scaled it to 0) logs
