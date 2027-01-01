@@ -10,7 +10,7 @@ Repeat the inventory with the commands at the end.
 - 68 PVCs outside the VolSync cache volumes. 67 are on ZFS storage classes (65 on `openebs-zfs-128k`, 2 on
   `openebs-zfs-256k`, the Immich volumes) and one is the NFS photo library (class `immich-nfs`, `1T` requested, which
   is 1,000,000,000,000 bytes or about 931.32 GiB).
-- Excluding the NFS volume, the rows below total about 788 GiB requested and 99 GiB used (13%).
+- Excluding the NFS volume, the rows below total about 858 GiB requested and 99 GiB used (12%).
 - 90 more PVCs named `volsync-src-<app>-{local,remote}-cache` hold the restic caches of the 90 ReplicationSource
   objects (two per app, one local and one remote, so 45 apps): 744 GiB requested in total, 8 GiB each except Tdarr's 20 GiB. No pod mounts them between runs, so they have no
   usage figure.
@@ -35,7 +35,8 @@ See [Backups](backups.md) for their current GitOps coverage.
 
 ## Shrink candidates (follow-up issue needs Tor's go)
 
-Requested size far above use, ordered by size of the request. Do not shrink a volume below what it may grow into:
+Requested size far above use, ordered by size of the request.
+`downloads/tubearchivist-web` is left out on purpose: it was raised from 30 to 100 GiB on Fri 1 Jan 2027 because 4K downloads are staged in `/cache` before they move to the NAS. Do not shrink a volume below what it may grow into:
 the figures are one sample, not a trend.
 
 | PVC | Requested (GiB) | Used (GiB) | Remark |
@@ -46,7 +47,6 @@ the figures are one sample, not a trend.
 | `observability/prometheus-…` | 50 | 7.12 | 14 days of retention; a retention or size limit decides the right size. |
 | `observability/storage-loki-0` | 50 | 2.75 | Sized with the Loki retention in [Logs](logs.md). |
 | `downloads/radarr-4k` | 30 | 0.01 | Almost empty. |
-| `downloads/tubearchivist-web` | 30 | 1.32 | |
 | `self-hosted/bambu-studio` | 20 | 0.49 | |
 | `self-hosted/penpot` | 20 | 0.45 | |
 | `downloads/jellyseerr-cache`, `downloads/tautulli-cache` | 15 each | 0.96, 0.04 | Caches, not backed up. |
@@ -94,7 +94,7 @@ instead, see [Backups](backups.md). Cache and metrics volumes are not backed up 
 | downloads | `tdarr` | openebs-zfs-128k | 50 | 1.23 | 2 | yes | yes |  |
 | downloads | `tdarr-inform` | openebs-zfs-128k | 2 | 0.00 | 0 | yes | yes |  |
 | downloads | `tubearchivist-elasticsearch` | openebs-zfs-128k | 5 | 3.40 | 68 | yes | yes |  |
-| downloads | `tubearchivist-web` | openebs-zfs-128k | 30 | 1.32 | 4 | yes | yes |  |
+| downloads | `tubearchivist-web` | openebs-zfs-128k | 100 | 1.32 | 1 | yes | yes |  |
 | home-automation | `esphome` | openebs-zfs-128k | 10 | 0.00 | 0 | yes | yes |  |
 | home-automation | `node-red` | openebs-zfs-128k | 5 | 0.00 | 0 | yes | yes |  |
 | music-assistant | `music-assistant` | openebs-zfs-128k | 5 | 0.24 | 5 | yes | yes |  |
