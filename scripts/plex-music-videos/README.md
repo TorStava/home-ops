@@ -1,0 +1,18 @@
+# plex-music-videos
+
+Mirrors single music videos into Plex with hardlinks. The operator guide (layout, Plex clicks, report,
+override file, run-now command) is [docs/plex-music-videos.md](../../docs/plex-music-videos.md).
+
+```sh
+plex_music_videos.py run --data /mnt/data --plex http://192.0.2.10:32400 --mode dry-run|pilot|apply
+plex_music_videos.py posters --data /mnt/data --plex http://192.0.2.10:32400
+```
+
+`PLEX_TOKEN` comes from the environment (the job's secret). Stdlib only; `posters` and the file helpers
+come from `../plex-courses/plex_courses.py`, which the CronJob's ConfigMap mounts next to it.
+
+- `SOURCES` lists the source folders and the function that reads artist, title and year from a file.
+  A new source (Tube Archivist, step 3) is one more `Source(...)` with its own parse function.
+- `run` always writes the report and creates the override file template; only `pilot` and `apply` link;
+  only `apply` prunes. It refuses to run with no videos or no Plex tracks, so an outage cannot prune.
+- Tests: `scripts/tests/test_plex_music_videos.py`.

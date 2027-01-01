@@ -1,0 +1,706 @@
+#!/usr/bin/env python3
+"""Mirror single music videos into Plex with hardlinks.
+
+  run     --data DIR --plex URL --mode dry-run|pilot|apply   plan, report, link, prune
+  posters --data DIR --plex URL                              artist posters, then scan the library
+
+Two views are built from the same files (originals are never touched):
+
+* a TV Shows mirror (`_plex/music-videos`): artist = show, release year = season,
+  video = episode. Titles come from `.nfo` files (Plex NFO Series agent);
+* a "global music videos" folder (`_plex/music-videos-global`): a video whose artist+title
+  matches a track in Plex's music library is also linked there, named like the track file.
+
+Stdlib only; `posters` reuses plex_courses.py (ffmpeg needed).
+"""
+import argparse
+import collections
+import fnmatch
+import importlib.util
+import os
+import re
+import shutil
+import stat
+import sys
+import unicodedata
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import date
+from xml.sax.saxutils import escape
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load_courses():
+    for p in (os.path.join(HERE, "plex_courses.py"), os.path.join(HERE, "..", "plex-courses", "plex_courses.py")):
+        if os.path.exists(p):
+            spec = importlib.util.spec_from_file_location("plex_courses", p)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    raise SystemExit("plex_courses.py not found next to this script")
+
+
+pc = _load_courses()
+
+# Paths below are relative to --data (the tank/data dataset).
+MIRROR = "_plex/music-videos"
+GLOBAL = "_plex/music-videos-global"
+REPORT = "_plex/music-videos-report"
+OVERRIDES = "_plex/music-videos-overrides.tsv"
+MARKER = ".plex-music-videos-mirror"
+STATE = ".plex-music-videos-state.tsv"
+UNKNOWN_SEASON = 9999
+UNKNOWN_TITLE = "Unknown year"
+SAMPLES = 15
+
+
+# --- sources: add a new one (e.g. Tube Archivist) as another Source -------------------------------
+
+def parse_filename(rel, stem):
+    """Artist/title/year from a file name (and its folder). Returns (artist, title, year) or raises ValueError(reason)."""
+    return parse_name(stem, os.path.basename(os.path.dirname(rel)))
+
+
+class Source:
+    """A folder of videos under --data and the function that turns one of its files into artist/title/year."""
+
+    def __init__(self, rel, parse=parse_filename):
+        self.rel, self.parse = rel, parse
+
+
+SOURCES = [
+    Source("music-videos/Music Video Collection"),
+    Source("music-videos/Music Video Collection 2"),
+    # Step 3: Source("youtube", parse_tubearchivist)  (channel = artist, video title = title, published year)
+]
+
+# --- name parsing ------------------------------------------------------------------------------------
+
+JUNKWORDS = {"official", "video", "music", "hd", "hq", "4k", "uhd", "1080p", "720p", "480p", "remaster", "remastered",
+             "lyric", "lyrics", "audio", "mv", "clip", "explicit", "clean", "upscaled", "ai", "version", "dvd", "vevo",
+             "full", "original", "high", "quality", "promo", "the", "and", "new", "stereo", "hd remaster"}
+TAGS = re.compile(r"\b(2160p|1080[pi]|720[pi]|576[pi]|480[pi]|4k|hdtv|dvdrip|bdrip|brrip|webrip|web-dl|xvid|divx|x264|x265|"
+                  r"h\.?264|h\.?265|hevc|aac|ac3|dts|bluray|blu-ray|uhd|pal|ntsc|vhsrip|720|1080)\b.*$", re.I)
+YEAR_PAREN = re.compile(r"[(\[]\s*((?:19[4-9]|20[0-3])\d)\s*[)\]]")
+YEAR_END = re.compile(r"(?:^|[\s.])((?:19[4-9]|20[0-3])\d)\s*$")
+FEAT = re.compile(r"\s*[(\[]?\s*\b(?:feat|ft|featuring)\b\.?\s.*$", re.I)
+SEP = re.compile(r"\s+[-–—]\s+")
+GENERIC_DIR = re.compile(r"^(music videos?|videos?|unsorted|various.*|misc.*|new|mv|clips?)$", re.I)
+KEEP_PAREN = re.compile(r"\b(live|acoustic|remix|mix|demo|unplugged|version|edit|instrumental|cover|reprise)\b", re.I)
+
+
+def _paren_groups(s):
+    def drop(m):
+        inner = m.group(1).strip()
+        words = re.findall(r"[\w']+", inner.lower())
+        if words and all(w in JUNKWORDS or re.fullmatch(r"\d{4}", w) for w in words):
+            return " "
+        if not m.group(0).startswith("[") and not words:
+            return " "
+        return m.group(0) if m.group(0).startswith("(") else " "  # [..] is almost always tags
+    return re.sub(r"[(\[]([^()\[\]]*)[)\]]", drop, s)
+
+
+def parse_name(stem, parent=""):
+    """Raises ValueError with the reason when no artist and title can be read."""
+    s = stem
+    if " " not in s.strip():
+        s = s.replace(".", " ")  # scene style: Artist.Name.-.Title
+    s = s.replace("_", " ")
+    s = re.sub(r"\s+", " ", s).strip()
+    year = None
+    m = YEAR_PAREN.search(s)
+    if m:
+        year = int(m.group(1))
+        s = (s[:m.start()] + " " + s[m.end():]).strip()
+    s = TAGS.sub("", s)
+    s = _paren_groups(s)
+    s = re.sub(r"\s+", " ", s).strip(" -_.~")
+    s = re.sub(r"^\d{1,3}\s*[-.)]\s+", "", s)  # track number
+    m = YEAR_END.search(s)
+    if m and year is None:
+        rest = s[:m.start()].strip(" -.")
+        if len(SEP.split(rest, maxsplit=1)) == 2 and SEP.split(rest, maxsplit=1)[1].strip():  # "Prince - 1999" keeps its title
+            year, s = int(m.group(1)), rest
+    parts = SEP.split(s, maxsplit=1)
+    if len(parts) == 2:
+        artist, title = parts
+    else:
+        p = re.sub(r"\s+", " ", parent.replace("_", " ")).strip()
+        if not p or GENERIC_DIR.match(p):
+            raise ValueError("no 'Artist - Title' in the name and no artist folder")
+        artist, title = p, s
+    artist = FEAT.sub("", artist).strip(" -_.~")
+    title = re.sub(r"\s+", " ", title).strip(" -_.~")
+    if not artist or not title:
+        raise ValueError("artist or title is empty")
+    return artist, title, year
+
+
+def fsname(s):
+    s = s.replace("/", "-")
+    s = re.sub(r"[<>:\"\\|?*\x00-\x1f]", " ", s)
+    s = re.sub(r"\s{2,}", " ", s).strip(" .")
+    return s or "Unknown"
+
+
+def norm(s, title=False):
+    """Comparison key: no accents, case, punctuation, 'the', feat. credits, or junk brackets."""
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower().replace("&", " and ")
+    s = FEAT.sub("", s)
+    if title:
+        s = re.sub(r"[(\[]([^()\[\]]*)[)\]]", lambda m: m.group(0) if KEEP_PAREN.search(m.group(1)) else " ", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s).strip()
+    s = re.sub(r"^the ", "", s)
+    return s
+
+
+# --- overrides ---------------------------------------------------------------------------------------
+
+OVERRIDE_TEMPLATE = """# Overrides for the music video mirror. Edit this file on the NAS; the next run (nightly, or
+# `task plexmv:run`) applies it. One rule per line, fields separated by TABs:
+#
+#   <source path, or a glob>  <TAB>  skip
+#   <source path, or a glob>  <TAB>  artist=...  <TAB>  title=...  <TAB>  year=1999   (any of the three)
+#
+# The source path is the one in the report (unparsed.tsv, proposed.tsv), relative to the data dataset.
+# `year=` (empty or `none`) means unknown year. `*` in a glob also matches `/`. Later lines win.
+# Example (delete the leading # to use it):
+#
+# music-videos/Music Video Collection/weird.name.avi<TAB>artist=Some Artist<TAB>title=Some Song<TAB>year=1987
+# music-videos/Music Video Collection 2/Karaoke*<TAB>skip
+"""
+
+
+def load_overrides(path):
+    """Returns (rules, problems); rules = [(glob, {'skip':True} | {'artist':..,'title':..,'year':int|None})]."""
+    rules, problems = [], []
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except FileNotFoundError:
+        return rules, problems
+    for n, line in enumerate(lines, 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = line.split("\t")
+        pat, fields, bad = cols[0].strip(), {}, None
+        for c in cols[1:]:
+            c = c.strip()
+            if not c:
+                continue
+            if c == "skip":
+                fields["skip"] = True
+            elif "=" in c and c.split("=", 1)[0] in ("artist", "title", "year"):
+                k, v = c.split("=", 1)
+                v = v.strip()
+                if k == "year":
+                    if v.lower() in ("", "none", "unknown"):
+                        fields[k] = None
+                    elif re.fullmatch(r"\d{4}", v):
+                        fields[k] = int(v)
+                    else:
+                        bad = f"year must be 4 digits or 'none': {v!r}"
+                elif v:
+                    fields[k] = v
+                else:
+                    bad = f"{k}= is empty"
+            else:
+                bad = f"unknown field {c!r}"
+        if bad or not pat or not fields:
+            problems.append(f"line {n} ignored: {bad or 'needs a path and skip/artist/title/year (separate fields with TABs)'}")
+        else:
+            rules.append((pat, fields))
+    return rules, problems
+
+
+def match_override(rules, src):
+    out = {}
+    for pat, fields in rules:
+        if src == pat or fnmatch.fnmatchcase(src, pat):
+            out.update(fields)
+    return out
+
+
+# --- planning ----------------------------------------------------------------------------------------
+
+class State:
+    """Episode numbers that never change: (artist key, season, source path) -> episode, and artist folder names."""
+
+    def __init__(self):
+        self.eps, self.names = {}, {}
+
+    @classmethod
+    def load(cls, path):
+        st = cls()
+        try:
+            for line in open(path, encoding="utf-8"):
+                f = line.rstrip("\n").split("\t")
+                if f[0] == "A" and len(f) == 3:
+                    st.names[f[1]] = f[2]
+                elif f[0] == "E" and len(f) == 5:
+                    st.eps[(f[1], int(f[2]), f[3])] = int(f[4])
+        except FileNotFoundError:
+            pass
+        return st
+
+    def copy(self):
+        c = State()
+        c.eps, c.names = dict(self.eps), dict(self.names)
+        return c
+
+    def save(self, path):
+        lines = [f"A\t{k}\t{pc.esc(v)}\n" for k, v in sorted(self.names.items())]
+        lines += [f"E\t{a}\t{s}\t{pc.esc(src)}\t{e}\n" for (a, s, src), e in sorted(self.eps.items())]
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.writelines(lines)
+        os.replace(tmp, path)
+
+    def episode(self, akey, season, src):
+        k = (akey, season, src)
+        if k not in self.eps:
+            self.eps[k] = 1 + max([e for (a, s, _), e in self.eps.items() if a == akey and s == season], default=0)
+        return self.eps[k]
+
+
+def _unesc(s):
+    return s.replace("\\t", "\t").replace("\\n", "\n").replace("\\\\", "\\")
+
+
+def season_of(year):
+    return year if year and 1940 <= year <= date.today().year + 1 else UNKNOWN_SEASON
+
+
+def ep_rel(artist_dir, season, ep, ext):
+    return f"{artist_dir}/Season {season:04d}/s{season:04d}e{ep:03d}{ext}"
+
+
+def build_plan(files, sources, rules, state, tracks=None):
+    """files: data-relative video paths. Returns a dict with entries, unparsed, skipped and the updated state.
+
+    An entry: src, artist, title, year, season, ep, target, origin (parsed|override), tracks (matched Plex tracks).
+    """
+    state = state.copy()
+    entries, unparsed, skipped = [], [], []
+    for src in sorted(files):
+        source = next(s for s in sources if src.startswith(s.rel + "/"))
+        ov = match_override(rules, src)
+        if ov.get("skip"):
+            skipped.append(src)
+            continue
+        stem = os.path.splitext(os.path.basename(src))[0]
+        try:
+            artist, title, year = source.parse(src[len(source.rel) + 1:], stem)
+            origin = "parsed"
+        except ValueError as err:
+            if not ("artist" in ov and "title" in ov):
+                unparsed.append((src, str(err)))
+                continue
+            artist, title, year, origin = None, None, None, "override"
+        if ov:
+            artist, title = ov.get("artist", artist), ov.get("title", title)
+            year = ov["year"] if "year" in ov else year
+            origin = "override"
+        if not artist or not title:
+            unparsed.append((src, "override needs both artist and title here"))
+            continue
+        entries.append({"src": src, "artist": artist, "title": title, "year": year,
+                        "season": season_of(year), "origin": origin, "tracks": []})
+    # one folder name per artist, fixed the first time it is seen
+    spell = collections.defaultdict(collections.Counter)
+    for e in entries:
+        spell[norm(e["artist"]) or e["artist"].lower()][e["artist"]] += 1
+    for akey, c in spell.items():
+        if akey not in state.names:
+            state.names[akey] = sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+    for e in entries:
+        e["akey"] = norm(e["artist"]) or e["artist"].lower()
+        e["artist_dir"] = fsname(state.names[e["akey"]])
+    for e in sorted(entries, key=lambda e: (e["akey"], e["season"], pc.natkey(e["title"]), e["src"])):
+        e["ep"] = state.episode(e["akey"], e["season"], e["src"])
+        e["target"] = ep_rel(e["artist_dir"], e["season"], e["ep"], os.path.splitext(e["src"])[1].lower())
+    # two artist keys can share a folder name after fsname(): refuse to merge them silently
+    dirs = collections.defaultdict(set)
+    for e in entries:
+        dirs[e["artist_dir"].lower()].add(e["akey"])
+    for d, keys in dirs.items():
+        if len(keys) > 1:
+            for e in entries:
+                if e["artist_dir"].lower() == d:
+                    e["artist_dir"] = fsname(f"{e['artist_dir']} ({e['akey']})")
+                    e["target"] = ep_rel(e["artist_dir"], e["season"], e["ep"], os.path.splitext(e["src"])[1].lower())
+    if tracks is not None:
+        index = collections.defaultdict(list)
+        for t in tracks:
+            for a in {t["artist"], t["orig_artist"]} - {""}:
+                index[(norm(a), norm(t["title"], True))].append(t)
+        for e in entries:
+            e["tracks"] = index.get((norm(e["artist"]), norm(e["title"], True)), [])
+    return {"entries": entries, "unparsed": unparsed, "skipped": skipped, "state": state}
+
+
+def global_links(entries):
+    """target (relative to GLOBAL) -> (source, artist key to refresh). The first video wins a name."""
+    out, clashes = {}, []
+    for e in entries:
+        ext = os.path.splitext(e["src"])[1].lower()
+        for t in e["tracks"]:
+            tgt = f"{fsname(t['artist'])}/{fsname(t['stem'])}{ext}"
+            if tgt in out and out[tgt][0] != e["src"]:
+                clashes.append((e["src"], tgt))
+            else:
+                out[tgt] = (e["src"], t["artist_key"])
+    return out, clashes
+
+
+def pick_pilot(entries, n=5):
+    """n matched videos by different artists; one with an unknown year if there is one."""
+    cand = sorted((e for e in entries if e["tracks"]), key=lambda e: (e["akey"], e["src"]))
+    chosen, seen = [], set()
+    unknown = next((e for e in cand if e["season"] == UNKNOWN_SEASON), None)
+    if unknown:
+        chosen.append(unknown)
+        seen.add(unknown["akey"])
+    for e in cand:
+        if len(chosen) >= n:
+            break
+        if e["akey"] not in seen:
+            chosen.append(e)
+            seen.add(e["akey"])
+    return chosen
+
+
+# --- Plex API ----------------------------------------------------------------------------------------
+
+class Plex:
+    def __init__(self, url, token):
+        self.url, self.token = url.rstrip("/"), token
+
+    def call(self, path, method="GET", params=None):
+        q = urllib.parse.urlencode(params or {})
+        req = urllib.request.Request(self.url + path + ("?" + q if q else ""), method=method,
+                                     headers={"X-Plex-Token": self.token, "Accept": "application/xml"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return r.read()
+
+    def sections(self):
+        root = ET.fromstring(self.call("/library/sections"))
+        return [(d.get("key"), d.get("title"), d.get("type")) for d in root.iter("Directory")]
+
+    def tracks(self):
+        out = []
+        for key, _title, typ in self.sections():
+            if typ != "artist":
+                continue
+            start = 0
+            while True:
+                body = self.call(f"/library/sections/{key}/all", params={
+                    "type": 10, "X-Plex-Container-Start": start, "X-Plex-Container-Size": 1000})
+                got = parse_tracks(body)
+                out += got
+                root = ET.fromstring(body)
+                start += 1000
+                if start >= int(root.get("totalSize", root.get("size", "0"))) or not got:
+                    break
+        return out
+
+
+def parse_tracks(xml_bytes):
+    """Track dicts from a /library/sections/N/all?type=10 reply: artist, title, file stem, artist key."""
+    out = []
+    for t in ET.fromstring(xml_bytes).iter("Track"):
+        part = next((p.get("file") for p in t.iter("Part") if p.get("file")), None)
+        if not part or not t.get("title") or not t.get("grandparentTitle"):
+            continue
+        out.append({"artist": t.get("grandparentTitle"), "orig_artist": t.get("originalTitle", ""),
+                    "title": t.get("title"), "stem": os.path.splitext(os.path.basename(part))[0],
+                    "artist_key": t.get("grandparentRatingKey", "")})
+    return out
+
+
+# --- writing -----------------------------------------------------------------------------------------
+
+def prepare(dest, marker):
+    """Create the mirror (marker file) or refuse a non-empty folder that is not one of ours."""
+    try:
+        info = os.lstat(os.path.join(dest, marker))
+        if not stat.S_ISREG(info.st_mode):
+            sys.exit(f"refusing: {dest}/{marker} must be a regular file")
+        return
+    except FileNotFoundError:
+        pass
+    if os.path.exists(dest) and os.listdir(dest):
+        sys.exit(f"refusing: {dest} is not empty and has no {marker}, so it is not a mirror made by this tool")
+    os.makedirs(dest, exist_ok=True)
+    with open(os.path.join(dest, marker), "x") as fh:
+        fh.write("Mirror made by plex_music_videos.py. Pruning removes files outside the plan.\n")
+
+
+def link_all(dest, wanted, src_root):
+    made, kept, new = 0, 0, []
+    for tgt, src in wanted.items():
+        t, s = os.path.join(dest, tgt), os.path.join(src_root, src)
+        if os.path.exists(t):
+            if os.path.samefile(t, s):
+                kept += 1
+                continue
+            os.unlink(t)
+        os.makedirs(os.path.dirname(t), exist_ok=True)
+        os.link(s, t)
+        made += 1
+        new.append(tgt)
+    return made, kept, new
+
+
+def write_texts(dest, texts):
+    n = 0
+    for tgt, body in texts.items():
+        t = os.path.join(dest, tgt)
+        try:
+            with open(t, encoding="utf-8") as fh:
+                if fh.read() == body:
+                    continue
+        except FileNotFoundError:
+            os.makedirs(os.path.dirname(t), exist_ok=True)
+        with open(t, "w", encoding="utf-8") as fh:
+            fh.write(body)
+        n += 1
+    return n
+
+
+def prune(dest, keep_files):
+    """Remove files inside dest that are not wanted, then empty folders. Only ever touches dest."""
+    n = 0
+    for root, _dirs, files in os.walk(dest, topdown=False):
+        for f in files:
+            rel = os.path.relpath(os.path.join(root, f), dest).replace(os.sep, "/")
+            if rel in keep_files:
+                continue
+            os.unlink(os.path.join(root, f))
+            n += 1
+        if root != dest and not os.listdir(root):
+            os.rmdir(root)
+    return n
+
+
+def tvshow_nfo(artist, has_unknown):
+    named = f'  <namedseason number="{UNKNOWN_SEASON}">{UNKNOWN_TITLE}</namedseason>\n' if has_unknown else ""
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<tvshow>\n'
+            f'  <title>{escape(artist)}</title>\n  <genre>Music Video</genre>\n{named}</tvshow>\n')
+
+
+def episode_nfo(e):
+    aired = f"  <aired>{e['year']}-01-01</aired>\n" if e["season"] != UNKNOWN_SEASON else ""
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<episodedetails>\n'
+            f'  <title>{escape(e["title"])}</title>\n  <season>{e["season"]}</season>\n  <episode>{e["ep"]}</episode>\n'
+            f'{aired}  <plot>{escape(os.path.basename(e["src"]))}</plot>\n</episodedetails>\n')
+
+
+def mirror_files(entries):
+    """wanted hardlinks {target: source} and generated texts {target: body} for the TV Shows mirror."""
+    wanted, texts = {}, {}
+    by_artist = collections.defaultdict(list)
+    for e in entries:
+        wanted[e["target"]] = e["src"]
+        texts[os.path.splitext(e["target"])[0] + ".nfo"] = episode_nfo(e)
+        by_artist[e["artist_dir"]].append(e)
+    for d, es in by_artist.items():
+        texts[f"{d}/tvshow.nfo"] = tvshow_nfo(d, any(x["season"] == UNKNOWN_SEASON for x in es))
+        texts[f"{d}/.plexmatch"] = f"title: {d}\npattern: Season */s{{s}}e{{e}}.*\n"
+    return wanted, texts
+
+
+def write_report(out, plan, mode, problems, clashes, pilot=None):
+    os.makedirs(out, exist_ok=True)
+    es = plan["entries"]
+    matched = [e for e in es if e["tracks"]]
+    unmatched = [e for e in es if not e["tracks"]]
+
+    def tsv(name, header, rows):
+        with open(os.path.join(out, name), "w", encoding="utf-8") as fh:
+            fh.write("\t".join(header) + "\n")
+            for r in rows:
+                fh.write("\t".join(str(c).replace("\t", " ").replace("\n", " ") for c in r) + "\n")
+
+    tsv("proposed.tsv", ["source", "artist", "season", "episode", "title", "mirror_path", "plex_track", "origin"],
+        [(e["src"], e["artist_dir"], e["season"], e["ep"], e["title"], e["target"],
+          "; ".join(f"{t['artist']} / {t['stem']}" for t in e["tracks"]), e["origin"]) for e in es])
+    tsv("matched.tsv", ["source", "artist", "title", "plex_track_file"],
+        [(e["src"], e["artist"], e["title"], "; ".join(t["stem"] for t in e["tracks"])) for e in matched])
+    tsv("unmatched.tsv", ["source", "artist", "title", "year"],
+        [(e["src"], e["artist"], e["title"], e["year"] or "") for e in unmatched])
+    tsv("unparsed.tsv", ["source", "reason"], plan["unparsed"])
+    lines = [f"Music video mirror report, {date.today().isoformat()}, mode {mode}", "",
+             f"videos found:        {len(es) + len(plan['unparsed']) + len(plan['skipped'])}",
+             f"  skipped (override): {len(plan['skipped'])}",
+             f"  unparsed:           {len(plan['unparsed'])}   (unparsed.tsv)",
+             f"  parsed:             {len(es)}   ({sum(1 for e in es if e['origin'] == 'override')} from overrides)",
+             f"    matched a Plex track:   {len(matched)}   (matched.tsv)",
+             f"    no track in Plex:       {len(unmatched)}   (unmatched.tsv; still in the TV Shows mirror)",
+             f"  artists (shows):    {len({e['artist_dir'] for e in es})}",
+             f"  unknown year:       {sum(1 for e in es if e['season'] == UNKNOWN_SEASON)}   (Season {UNKNOWN_SEASON})"]
+    if clashes:
+        lines += ["", f"Two videos for one track name ({len(clashes)}); the first was linked:"] + [f"  {s} -> {t}" for s, t in clashes[:SAMPLES]]
+    if problems:
+        lines += ["", "Override file problems:"] + [f"  {p}" for p in problems]
+    if pilot:
+        lines += ["", "Pilot videos:"] + [f"  {e['src']} -> {e['target']}" for e in pilot]
+    for title, rows in (("Proposed names (sample)", [f"{e['src']}\n      -> {e['target']}   [{e['title']}]" for e in es[:SAMPLES]]),
+                        ("Unparsed (sample)", [f"{s}   ({r})" for s, r in plan["unparsed"][:SAMPLES]]),
+                        ("No Plex track (sample)", [f"{e['artist']} - {e['title']}" for e in unmatched[:SAMPLES]])):
+        lines += ["", f"{title}:"] + [f"  {r}" for r in rows]
+    with open(os.path.join(out, "summary.txt"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return "\n".join(lines[:14])
+
+
+# --- commands ----------------------------------------------------------------------------------------
+
+def walk_sources(data, sources):
+    files = []
+    for s in sources:
+        root = os.path.join(data, s.rel)
+        if not os.path.isdir(root):
+            sys.exit(f"source folder missing: {root}")
+        for r, dirs, fs in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            for f in fs:
+                p = os.path.join(r, f)
+                if pc.is_video(f, p):
+                    files.append(os.path.relpath(p, data).replace(os.sep, "/"))
+    return files
+
+
+def plex_from(a):
+    tok = os.environ.get("PLEX_TOKEN")
+    if not tok:
+        sys.exit("PLEX_TOKEN is not set")
+    return Plex(a.plex, tok)
+
+
+def cmd_run(a):
+    data = os.path.abspath(a.data)
+    mirror, glob_, report = (os.path.join(data, p) for p in (MIRROR, GLOBAL, REPORT))
+    ov_path = os.path.join(data, OVERRIDES)
+    if not os.path.exists(ov_path):
+        os.makedirs(os.path.dirname(ov_path), exist_ok=True)
+        with open(ov_path, "w", encoding="utf-8") as fh:
+            fh.write(OVERRIDE_TEMPLATE)
+    rules, problems = load_overrides(ov_path)
+    srcs = [Source(s) for s in a.source] if a.source else SOURCES
+    files = walk_sources(data, srcs)
+    if not files:
+        sys.exit("no videos found in the sources; refusing to continue")
+    plex = plex_from(a)
+    tracks = plex.tracks()
+    if not tracks:
+        sys.exit("Plex returned no music tracks; refusing to continue (nothing is changed)")
+    state = State.load(os.path.join(mirror, STATE))
+    plan = build_plan(files, srcs, rules, state, tracks)
+    es = plan["entries"]
+    pilot = pick_pilot(es) if a.mode == "pilot" else None
+    linked = es if pilot is None else pilot
+    glinks, clashes = global_links(linked)
+    summary = write_report(report, plan, a.mode, problems, clashes, pilot)
+    print(summary)
+    print(f"report: {REPORT}/ (summary.txt, proposed.tsv, matched.tsv, unmatched.tsv, unparsed.tsv)")
+    if a.mode == "dry-run":
+        print("dry run: nothing linked")
+        return
+    # same dataset check, for every folder written
+    src_dev = os.stat(data).st_dev
+    for d in (mirror, glob_):
+        anc = d
+        while not os.path.exists(anc):
+            anc = os.path.dirname(anc)
+        if os.stat(anc).st_dev != src_dev:
+            sys.exit(f"{d} is on another filesystem than the sources; hardlinks need one dataset")
+    prepare(mirror, MARKER)
+    prepare(glob_, MARKER)
+    wanted, texts = mirror_files(linked)
+    made, kept, _ = link_all(mirror, wanted, data)
+    nfo = write_texts(mirror, texts)
+    plan["state"].save(os.path.join(mirror, STATE))  # every planned number, so a pilot keeps the preview's numbers
+    gwanted = {t: s for t, (s, _k) in glinks.items()}
+    gmade, gkept, gnew = link_all(glob_, gwanted, data)
+    pruned = gpruned = 0
+    if a.mode == "apply":
+        pruned = prune_mirror(mirror, set(wanted) | set(texts) | {MARKER, STATE})
+        gpruned = prune(glob_, set(gwanted) | {MARKER})
+    print(f"mirror: {len(linked)} videos, links created {made}, unchanged {kept}, nfo written {nfo}, pruned {pruned}")
+    print(f"global: {len(gwanted)} links, created {gmade}, unchanged {gkept}, pruned {gpruned}")
+    changed = {glinks[t][1] for t in gnew if glinks[t][1]}  # artists that got a new video link
+    try:
+        for k in sorted(changed):
+            plex.call(f"/library/metadata/{k}/refresh", "PUT")
+        print(f"plex: asked {len(changed)} artists to refresh")
+    except Exception as err:  # the links are made; a refresh failure must not fail the run
+        print(f"plex: artist refresh failed: {err}", file=sys.stderr)
+
+
+def prune_mirror(mirror, keep):
+    """Prune the TV Shows mirror; generated posters and fanart stay (the posters command makes them)."""
+    n = 0
+    for root, _d, files in os.walk(mirror, topdown=False):
+        for f in files:
+            rel = os.path.relpath(os.path.join(root, f), mirror).replace(os.sep, "/")
+            if rel in keep or (rel.count("/") == 1 and f.lower().startswith(("poster.", "fanart."))):
+                continue
+            os.unlink(os.path.join(root, f))
+            n += 1
+        if root != mirror and not os.listdir(root):
+            os.rmdir(root)
+    # art of an artist that no longer has any episode goes with its folder
+    for d in os.listdir(mirror):
+        p = os.path.join(mirror, d)
+        if os.path.isdir(p) and not any(f.startswith("tvshow.nfo") for f in os.listdir(p)):
+            shutil.rmtree(p)
+    return n
+
+
+def write_manifest(mirror):
+    """plex_courses.py posters reads `.plex-courses-manifest.tsv` (target<TAB>source): list the videos."""
+    rows = []
+    for root, _d, files in os.walk(mirror):
+        for f in sorted(files):
+            if pc.is_video(f):
+                rows.append(os.path.relpath(os.path.join(root, f), mirror).replace(os.sep, "/"))
+    with open(os.path.join(mirror, pc.MANIFEST), "w", encoding="utf-8") as fh:
+        fh.writelines(f"{pc.esc(r)}\t-\n" for r in sorted(rows))
+
+
+def cmd_posters(a):
+    mirror = os.path.join(os.path.abspath(a.data), MIRROR)
+    if not os.path.exists(os.path.join(mirror, MARKER)):
+        sys.exit("no mirror yet; run `run --mode pilot` or `apply` first")
+    write_manifest(mirror)
+    plex = plex_from(a)
+    sec = next((k for k, t, ty in plex.sections() if t == a.library and ty == "show"), None)
+    if sec is None:
+        print(f"plex: no TV Shows library named {a.library!r} yet; add it in Plex (docs/plex-music-videos.md). Posters skipped.")
+        return
+    ns = argparse.Namespace(dest=mirror, host=None, force=False, only=None, jobs=4, plex=a.plex, plex_section=sec)
+    pc.cmd_posters(ns)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = p.add_subparsers(dest="cmd", required=True)
+    r = sp.add_parser("run")
+    r.add_argument("--data", required=True, help="the tank/data dataset")
+    r.add_argument("--plex", required=True)
+    r.add_argument("--mode", choices=["dry-run", "pilot", "apply"], default="dry-run")
+    r.add_argument("--source", action="append", help="source folder under --data (default: the two collections)")
+    po = sp.add_parser("posters")
+    po.add_argument("--data", required=True)
+    po.add_argument("--plex", required=True)
+    po.add_argument("--library", default="Music Videos", help="name of the TV Shows library in Plex")
+    a = p.parse_args()
+    {"run": cmd_run, "posters": cmd_posters}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

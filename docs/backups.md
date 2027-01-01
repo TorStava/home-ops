@@ -55,7 +55,7 @@ the web login, so rolling back the scheduler image alone cannot restore those jo
 | `trivy-java-db` | security | vulnerability DB cache | Not backed up: rebuildable |
 | `config` (Pi-hole StatefulSet) | network | config | Not backed up: settings are declared in Git |
 | CNPG clusters | database and app namespaces | databases | Barman Cloud plugin |
-| NFS mounts (downloads, media, plex-courses) | downloads | media | NFS, outside VolSync (backup is the NAS's concern, not verified here) |
+| NFS mounts (downloads, media, plex-courses, plex-music-videos) | downloads | media | NFS, outside VolSync (backup is the NAS's concern, not verified here) |
 
 ## App state outside cluster PVCs
 

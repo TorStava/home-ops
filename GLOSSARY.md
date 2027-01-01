@@ -63,6 +63,10 @@ A Radarr Custom Script connection that checks each imported movie's duration wit
 
 **Pull-through cache** — A registry mirror that downloads image manifests and blobs on demand and stores them for later pulls. See the [node cache](docs/registry-cache.md) and [runner cache](docs/runbooks/runner-cache.md) guides.
 
+## Media
+
+**Music video mirror** — Hardlinks of single music videos under `_plex/` on the data dataset: one TV Shows view (artist = show, release year = season, unknown year = season 9999) and one global music videos folder named like the matching music-library track. Originals are never touched. See [Music videos for Plex](docs/plex-music-videos.md).
+
 ## Cluster maintenance
 
 **Tuppr**

@@ -339,6 +339,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/lidarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/maintainerr` | nonroot 568 | yes | ALL | rw | RuntimeDefault; existing container restrictions retained. |
 | `downloads/plex-courses` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/plex-music-videos` | nonroot 568 | yes | ALL | ro | RuntimeDefault; same hardening as plex-courses. |
 | `downloads/prowlarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/qbittorrent` | nonroot 568 | yes | ALL | ro | RuntimeDefault; the Gluetun VPN sidecar keeps NET_ADMIN and its startup capabilities for tunnel and firewall setup. |
 | `downloads/radarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |

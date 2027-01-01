@@ -1,0 +1,18 @@
+---
+# yaml-language-server: $schema=https://json.schemastore.org/kustomization
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./externalsecret.yaml
+  - ./helmrelease.yaml
+configMapGenerator:
+  # The scripts live in scripts/plex-music-videos (README there); Flux builds with LoadRestrictionsNone.
+  # plex_courses.py is shared: the posters step and the file helpers come from it.
+  - name: plex-music-videos-script
+    files:
+      - plex_music_videos.py=../../../../../scripts/plex-music-videos/plex_music_videos.py
+      - plex_courses.py=../../../../../scripts/plex-courses/plex_courses.py
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled  # Python source, not a template
