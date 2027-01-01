@@ -231,31 +231,42 @@ def mapping(value):
     return value if isinstance(value, dict) else {}
 
 
+NULLED = "<< a template action line was dropped here >>"
+
+
 def chart_fields(doc):
     """(field, value) for every field of a chart source or HelmRelease that picks the chart."""
-    kind, spec = str(doc.get("kind")), doc.get("spec")
+    # A key that is present but null lost its value to a dropped action-only line: treat it as templated.
+    def get(node, key, default=""):
+        node = mapping(node)
+        if key in node and node[key] is None:
+            return NULLED
+        return node.get(key, default)
+
+    kind, spec = str(doc.get("kind")), get(doc, "spec", None)
     if kind in {"OCIRepository", "HelmChart", "HelmRelease"} and not isinstance(spec, dict):
         yield "spec", spec
     spec = mapping(spec)
     if kind == "OCIRepository":
-        yield "url", spec.get("url", "")
+        yield "url", get(spec, "url")
     elif kind == "HelmChart":
-        yield "chart", spec.get("chart", "")
-        yield "sourceRef", spec.get("sourceRef") if not isinstance(spec.get("sourceRef"), dict) else ""
-        yield "sourceRef.name", mapping(spec.get("sourceRef")).get("name", "")
+        yield "chart", get(spec, "chart")
+        ref = get(spec, "sourceRef", None)
+        yield "sourceRef", ref if not isinstance(ref, dict) else ""
+        yield "sourceRef.name", get(ref, "name")
     elif kind == "HelmRelease":
-        ref = spec.get("chartRef")
+        ref = get(spec, "chartRef", None)
         yield "chartRef", ref if not isinstance(ref, dict) else ""
-        yield "chartRef.kind", mapping(ref).get("kind", "")
-        yield "chartRef.name", mapping(ref).get("name", "")
-        chart = spec.get("chart")
+        yield "chartRef.kind", get(ref, "kind")
+        yield "chartRef.name", get(ref, "name")
+        chart = get(spec, "chart", None)
         yield "chart", chart if not isinstance(chart, dict) else ""
-        chart = mapping(chart).get("spec")
+        chart = get(chart, "spec", None)
         yield "chart.spec", chart if not isinstance(chart, dict) else ""
-        chart = mapping(chart)
-        yield "chart.spec.chart", chart.get("chart", "")
-        yield "chart.spec.sourceRef", chart.get("sourceRef") if not isinstance(chart.get("sourceRef"), dict) else ""
-        yield "chart.spec.sourceRef.name", mapping(chart.get("sourceRef")).get("name", "")
+        yield "chart.spec.chart", get(chart, "chart")
+        ref = get(chart, "sourceRef", None)
+        yield "chart.spec.sourceRef", ref if not isinstance(ref, dict) else ""
+        yield "chart.spec.sourceRef.name", get(ref, "name")
 
 
 def flat(manifests):
@@ -295,6 +306,9 @@ def check_templates(manifests, problems: list[str]) -> None:
             if isinstance(text, str) and template_documents(text) is None:
                 problems.append(f"{path}: a resourcesTemplate this check cannot read (it must be YAML with unambiguous chart selections once its `<< >>` action-only lines are dropped)")
     for path, doc in flat(manifests):
+        for field in ("kind", "apiVersion"):
+            if "<<" in str(doc.get(field, "")):
+                problems.append(f"{path}: a resource {field} is templated ({str(doc[field])[:60]!r}); its chart checks cannot be applied")
         for field, value in chart_fields(doc):
             if (value and not isinstance(value, str)) or "<<" in str(value):
                 if not isinstance(value, str) or (path, doc["kind"], field, value) not in REVIEWED_TEMPLATED:

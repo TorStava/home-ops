@@ -643,6 +643,23 @@ def test_templated_chart_parent_is_rejected(tree, field, spec):
     assert any(rel in p and f"HelmRelease {field} is templated" in p for p in problems(tree))
 
 
+@pytest.mark.parametrize("body,needle", [
+    ("spec:\n  << inputs.spec | toYaml | nindent 2 >>\n", "HelmRelease spec is templated"),
+    ("spec:\n  chartRef:\n    << inputs.ref | toJson >>\n", "HelmRelease chartRef is templated"),
+    ("spec:\n  chart:\n    spec:\n      << inputs.s | toYaml >>\n", "HelmRelease chart.spec is templated"),
+])
+def test_block_form_templated_chart_parent_is_rejected(tree, body, needle):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "kind: HelmRelease\nmetadata:\n  name: other\n" + body}))
+    assert any(rel in p and needle in p for p in problems(tree))
+
+
+def test_templated_kind_is_rejected(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "kind: << inputs.k >>\nmetadata:\n  name: other\nspec: {}\n"}))
+    assert any(rel in p and "kind is templated" in p for p in problems(tree))
+
+
 def test_conditional_template_chart_selections_cannot_hide_a_branch(tree):
     rel = "kubernetes/apps/default/other/resourceset.yaml"
     add_yaml(tree, rel, resourceset({"resourcesTemplate": """
