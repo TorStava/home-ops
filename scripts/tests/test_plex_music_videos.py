@@ -114,6 +114,9 @@ class FakePlex:
     def tracks(self):
         return mv.parse_tracks(TRACKS_XML)
 
+    def artists(self):
+        return {}
+
     def call(self, path, method="GET", params=None):
         self.refreshed.append(path)
 
@@ -326,3 +329,84 @@ def test_state_round_trips_backslash_and_tab(tmp_path):
     assert back.names == st.names and back.eps == st.eps
     back.save(f)
     assert mv.State.load(f).names == st.names
+
+
+# --- real names from the pilot and the dry run ---------------------------------------------------------
+
+@pytest.mark.parametrize("name,want", [
+    ("50 Cent-In Da Club 1080i-iLL", ("50 Cent", "In Da Club", None)),
+    ("Britney Spears-Toxic (MV) 1080i-CtrlHD", ("Britney Spears", "Toxic", None)),
+    ("Beyonce Feat. Sean Paul-Baby Boy (MV) 1080i-CtrlHD", ("Beyonce", "Baby Boy", None)),
+    ("Angels_And_Airwaves-The_Adventure-HDTV.0000", ("Angels And Airwaves", "The Adventure", None)),
+    ("Sean.Paul-Temperature.(MV).1080i-CtrlHD", ("Sean Paul", "Temperature", None)),
+    ("R. Kelly-Ignition (MV) 1080i - AdHD", ("R. Kelly", "Ignition", None)),
+    ("Enigma- Principles Of Lust (1991)", ("Enigma", "Principles Of Lust", 1991)),
+    ("Fleetwood Mac - Little Lies (DD5.1-MHD-1440x1080i", ("Fleetwood Mac", "Little Lies", None)),
+    ("Rihanna - Umbrella [Orange Vers] (2007) [720p]", ("Rihanna", "Umbrella", 2007)),
+    ("Phil Collins - Traffic (Live ...) 2003{1920x1088 Hd", ("Phil Collins", "Traffic (Live ...)", 2003)),
+    ("Someone - Save Me (DD5.1-MHD", ("Someone", "Save Me", None)),
+    ("Someone - Song 1080i ~iLL~", ("Someone", "Song", None)),
+    ("Someone - Song ~iLL~ 1080i", ("Someone", "Song", None)),
+    ("A-Ha - Take On Me", ("A-Ha", "Take On Me", None)),
+    ("N-Trance - Set You Free", ("N-Trance", "Set You Free", None)),
+    ("Jay-Z - Empire State Of Mind", ("Jay-Z", "Empire State Of Mind", None)),
+])
+def test_real_scene_names(name, want):
+    assert mv.parse_name(name, "") == want
+
+
+@pytest.mark.parametrize("name", ["Jay-Z Empire State Of Mind", "N-Trance Set You Free", "A-Ha Take On Me", "Abba-Waterloo"])
+def test_ambiguous_hyphen_stays_unparsed(name):
+    with pytest.raises(ValueError):
+        mv.parse_name(name, "")
+
+
+@pytest.mark.parametrize("stem", ["X - Y (a (b", "X - Y) z", "X - Umbrella [", "X - T [a] (b"])
+def test_no_unbalanced_brackets(stem):
+    a, t, _ = mv.parse_name(stem, "")
+    for s in (a, t):
+        assert all(s.count(o) == s.count(c) for o, c in ("()", "[]", "{}"))
+
+
+COMP_XML = b"""<MediaContainer>
+<Track title="Take On Me" grandparentTitle="Various Artists" grandparentRatingKey="90" originalTitle="a-ha">
+ <Media><Part file="/m/VA/Hits/01 Take On Me.mp3"/></Media></Track>
+<Track title="Don't Lie" grandparentTitle="Various Artists" grandparentRatingKey="90" originalTitle="Black Eyed Peas">
+ <Media><Part file="/m/VA/Hits/02 Don't Lie.mp3"/></Media></Track>
+<Track title="Goody Two Shoes" grandparentTitle="Various Artists" grandparentRatingKey="90" originalTitle="Adam Ant">
+ <Media><Part file="/m/VA/Hits/03 Goody Two Shoes.mp3"/></Media></Track>
+<Track title="Take On Me" grandparentTitle="a-ha" grandparentRatingKey="5" originalTitle="">
+ <Media><Part file="/m/aha/Hunting High/04 Take On Me.mp3"/></Media></Track>
+</MediaContainer>"""
+ARTISTS_XML = b"""<MediaContainer>
+<Directory ratingKey="90" title="Various Artists"/><Directory ratingKey="5" title="a-ha"/>
+<Directory ratingKey="6" title="Black Eyed Peas"/></MediaContainer>"""
+
+
+def comp_plan(files):
+    return mv.build_plan(files, SRCS, [], mv.State(), mv.parse_tracks(COMP_XML), mv.parse_artists(ARTISTS_XML))
+
+
+def test_global_link_uses_the_performer_never_various_artists():
+    base = "music-videos/C1/"
+    p = comp_plan([base + "a-ha - Take On Me.mp4", base + "Black Eyed Peas - Don't Lie.ts",
+                   base + "Adam Ant - Goody Two Shoes.mp4"])
+    links, _ = mv.global_links(p["entries"])
+    assert {t: k for t, (_s, k) in links.items()} == {"a-ha - Take On Me.mp4": "5", "Black Eyed Peas - Don't Lie.ts": "6"}
+    # Adam Ant has no artist page: matched, but no global link
+    adam = next(e for e in p["entries"] if e["artist"] == "Adam Ant")
+    assert adam["tracks"] and adam["global"] is None
+    assert not any("Various" in t for t in links)
+
+
+def test_pilot_only_picks_videos_that_get_a_link():
+    base = "music-videos/C1/"
+    p = comp_plan([base + "Adam Ant - Goody Two Shoes.mp4", base + "a-ha - Take On Me.mp4"])
+    assert [e["artist"] for e in mv.pick_pilot(p["entries"])] == ["a-ha"]
+
+
+def test_report_counts_matched_videos_without_a_global_link(tmp_path):
+    base = "music-videos/C1/"
+    p = comp_plan([base + "Adam Ant - Goody Two Shoes.mp4"])
+    mv.write_report(str(tmp_path), p, "dry-run", [], [])
+    assert "no global link:         1" in (tmp_path / "summary.txt").read_text()

@@ -6,12 +6,19 @@ videos into two folders on the data dataset. Originals are never touched, links 
 | Folder | What Plex shows |
 | --- | --- |
 | `_plex/music-videos` | A TV Shows library: artist = show, release year = season (unknown year = season 9999), video = episode. Titles and season names come from `.nfo` files (Plex NFO Series agent, PMS 1.43.1+). |
-| `_plex/music-videos-global` | Flat files `Artist - Title.ext`, named from the matching music-library track (its artist and title). Plex shows them under the artist's **Extras**. |
+| `_plex/music-videos-global` | Flat files `Artist - Title.ext`, named after the real performer (see below). Plex shows them under the artist's **Extras**. |
 
 Sources are the two folders `music-videos/Music Video Collection` and `music-videos/Music Video Collection 2` on the data
 dataset (other folders under `music-videos`, such as concerts, films and disc rips, are out of scope).
 A video gets a global link only when its artist and title match a track in Plex's music library, and
-then exactly one link, even if several albums carry the track. If two videos want the same name the first wins
+then exactly one link, even if several albums carry the track.
+The name uses the performer, never "Various Artists": a matching track whose album artist is the performer wins.
+If only compilation tracks match, the link is named after the performer's own artist page in the music library
+(Plex attaches it there); a performer with no artist page gets no global link. Such videos stay in
+`matched.tsv` (column `global_link`: `none`) and are counted as `no global link` in `summary.txt`.
+Name parsing also reads `Artist-Title` (one bare hyphen, or a hyphen with a space on one side) when it is not
+ambiguous; `Jay-Z Song`, `A-Ha Song` and `Abba-Waterloo` stay unparsed (use an override). Release junk
+(`DD5.1`, `1440x1080i`, `~iLL~`, unclosed brackets) is cut from titles. If two videos want the same name the first wins
 and the other is listed in the report as a clash.
 
 **Limit:** no video button appears on the song itself. Videos show under the artist's Extras only.
