@@ -460,7 +460,7 @@ wrong="$(date -u -d "$target + 1 hour" +%Y-%m-%dT%H:%M:%SZ)"
 log "injected fault: the ConfigMap gets $wrong instead of the proven $target"
 kubectl -n self-hosted create configmap postgres-turvis-recovery --from-literal=ROLLBACK_TARGET_TIME="\"$wrong\"" \
   --dry-run=client -o yaml | kubectl apply -f -
-set_recovery "        targetTime: \${ROLLBACK_TARGET_TIME:=missing}"
+set_recovery "        targetTime: \$\${ROLLBACK_TARGET_TIME:=missing}"
 publish
 # verify-pr2 catches it; the rehearsal goes on on purpose, to exercise section 7.
 run verify-pr2 '^!! the rendered targetTime is not'
@@ -481,8 +481,8 @@ expect_in recover 'recovery ended before configured recovery target was reached'
 run suspend-db
 run failed-delete
 run failed-configmap
-set_recovery "        backupID: \${ROLLBACK_BACKUP_ID:=missing}
-        targetTLI: \${ROLLBACK_TARGET_TLI:=missing}"
+set_recovery "        backupID: \$\${ROLLBACK_BACKUP_ID:=missing}
+        targetTLI: \$\${ROLLBACK_TARGET_TLI:=missing}"
 publish
 run verify-pr2
 run recover
@@ -498,7 +498,7 @@ expect_in compare-counts 'keycloak: counts match'
 log "retry: the proven target, a new fresh backup"
 run suspend-db
 run configmap
-set_recovery "        targetTime: \${ROLLBACK_TARGET_TIME:=missing}"
+set_recovery "        targetTime: \$\${ROLLBACK_TARGET_TIME:=missing}"
 publish
 run verify-pr2
 run fresh-backup

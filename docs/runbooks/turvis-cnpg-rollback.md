@@ -234,12 +234,14 @@ Then one PR with two changes:
              owner: turvis
              # From the ConfigMap postgres-turvis-recovery (docs/runbooks/turvis-cnpg-rollback.md).
              recoveryTarget:
-               targetTime: ${ROLLBACK_TARGET_TIME:=missing}
+               targetTime: $${ROLLBACK_TARGET_TIME:=missing}
    ```
 
    `database` and `owner` are required: without them CNPG names both `app`, and `postgres-turvis-app` points at an
-   empty database. The default `missing` makes CNPG refuse the Cluster if the key is absent; with an empty value the
-   recovery would replay all WAL, migration included.
+   empty database. The double `$` matters: `cluster-apps` substitutes variables in `ks.yaml` itself, before
+   `postgres-turvis` reads the ConfigMap, and would put the default in. `$$` leaves `${…}` for `postgres-turvis`. The
+   default `missing` makes CNPG refuse the Cluster if the key is absent; with an empty value the recovery would replay
+   all WAL, migration included.
 
 2. In `kubernetes/flux/cluster/ks.yaml`, add a patch to `cluster-apps` after the one that sets `substituteFrom`,
    the same way as the `music-assistant` one:
@@ -260,8 +262,9 @@ Then one PR with two changes:
    ```
 
 Run the repo checks (`flux-local test`, see [CLAUDE.md](../../CLAUDE.md)) and merge. Merging does not mean Flux has
-applied it. Apply it now and check the live Kustomization. Then render the Cluster from `main` with the ConfigMap's
-values and validate it as a new object, which it will be:
+applied it. Apply it now and check the live Kustomization, including that its recovery patch still holds the
+`${ROLLBACK_…}` variables. Then render the Cluster from the live spec with the ConfigMap's values and validate it as
+a new object, which it will be:
 
 ```sh rehearse=verify-pr2
 flux -n flux-system reconcile kustomization flux-system --with-source || echo "!! flux-system did not reconcile"
@@ -275,12 +278,14 @@ jq -r '"components: \(.spec.components | join(" "))",
 jq -e '(.spec.components | any(test("components/cnpg/restore$")))
   and ([.spec.patches[].patch | select(test("recovery:"))] | length == 1)
   and ([.spec.patches[].patch | select(test("initdb:"))] | length == 0)
+  and ([.spec.patches[].patch | select(test("recovery:"))] | all(test("[$][{]ROLLBACK_")))
   and ([.spec.postBuild.substituteFrom[]? | select(.kind == "ConfigMap" and .name == "postgres-turvis-recovery")] | length == 1)
   and .spec.suspend == true' "$work/ks-live.json" >/dev/null \
   || echo "!! the live $cluster Kustomization is not the PR 2 spec (or not suspended): do not go on"
 kubectl -n "$ns" get configmap postgres-turvis-recovery -o json | jq '.data' > "$work/recovery-vars.json"
-yq "select(.metadata.name == \"$cluster\") | .spec.postBuild.substitute *= load(\"$work/recovery-vars.json\")" "$ks_file" \
-  > "$work/ks-render.yaml"
+jq --slurpfile v "$work/recovery-vars.json" '{apiVersion, kind, metadata: {name: .metadata.name,
+  namespace: .metadata.namespace}, spec: (.spec | .postBuild.substitute += $v[0])}' "$work/ks-live.json" \
+  | yq -P > "$work/ks-render.yaml"
 flux build kustomization "$cluster" -n "$ns" --path "$db_path" --kustomization-file "$work/ks-render.yaml" --dry-run \
   | yq 'select(.kind == "Cluster")' > "$work/cluster.yaml"
 yq '.spec.bootstrap' "$work/cluster.yaml"
@@ -296,10 +301,9 @@ yq '.metadata.name += "-dry-run" | del(.metadata.namespace)' "$work/cluster.yaml
   | kubectl -n "$ns" create --dry-run=server -f - || echo "!! CNPG refuses the rendered Cluster"
 ```
 
-`flux build` does not read a ConfigMap named in `substituteFrom` (it renders the default `missing`), so the block
-puts the ConfigMap's values inline in a copy of the Kustomization; Flux substitutes inline values and `substituteFrom`
-values the same way. The server dry run checks the types, including the quoted strings. The running Cluster is not
-changed.
+The render uses the live spec (with the `cluster-apps` patches) and puts the ConfigMap's values inline in a copy, as
+`--dry-run` reads no Secret or ConfigMap; Flux substitutes inline and `substituteFrom` values the same way. The server
+dry run checks the types, including the quoted strings. The running Cluster is not changed.
 
 ## 6. Back up, delete and recover
 
@@ -510,8 +514,8 @@ timeline step 6 recorded. The apps stay suspended and at zero the whole time; no
 
    ```yaml
    recoveryTarget:
-     backupID: ${ROLLBACK_BACKUP_ID:=missing}
-     targetTLI: ${ROLLBACK_TARGET_TLI:=missing}
+     backupID: $${ROLLBACK_BACKUP_ID:=missing}
+     targetTLI: $${ROLLBACK_TARGET_TLI:=missing}
    ```
 
    With the fresh backup and no time, recovery replays the original timeline to its end: the state at step 6, one-way
