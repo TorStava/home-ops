@@ -63,9 +63,9 @@ MAX_PRUNE_SHARE = 0.25
 
 # --- sources: add a new one (e.g. Tube Archivist) as another Source -------------------------------
 
-def parse_filename(rel, stem):
+def parse_filename(rel, stem, known=None):
     """Artist/title/year from a file name (and its folder). Returns (artist, title, year) or raises ValueError(reason)."""
-    return parse_name(stem, os.path.basename(os.path.dirname(rel)))
+    return parse_name(stem, os.path.basename(os.path.dirname(rel)), known)
 
 
 class Source:
@@ -111,21 +111,24 @@ def _paren_groups(s):
 
 
 def _hyphen_split(s):
-    """Artist and title around a single hyphen without spaces on both sides, or None when it is ambiguous.
+    """(artist, title, guessed) around a single hyphen without spaces on both sides, or None when it is ambiguous.
+
+    `guessed` is True for a bare hyphen ("50 Cent-Title"): the caller must confirm the artist in Plex, because
+    "Olivia Newton-John Physical" has the same shape. "Enigma- Title" (a space on one side) is not a guess.
 
     "Enigma- Title" and "50 Cent-Title" split; "Abba-Waterloo", "Jay-Z Empire State" and "N-Trance Set You Free"
     do not (a one-word name, or a short or numeric word next to the hyphen, may be part of the artist's name).
     """
     parts = ASYM_SEP.split(s)
     if len(parts) == 2 and s.count("-") == 1:
-        return parts if all(p.strip() for p in parts) else None
+        return (parts[0], parts[1], False) if all(p.strip() for p in parts) else None
     if s.count("-") != 1 or " " not in s:
         return None
     left, right = s.split("-")
     lw, rw = left.split(), right.split()
     if not lw or not rw or len(lw[-1]) < 3 or len(rw[0]) < 2 or lw[-1].isdigit() or rw[0].isdigit():
         return None
-    return left, right
+    return left, right, True
 
 
 def _balance(s):
@@ -146,8 +149,12 @@ def _balance(s):
     return re.sub(r"\s+", " ", s).strip(" -_.~")
 
 
-def parse_name(stem, parent=""):
-    """Raises ValueError with the reason when no artist and title can be read."""
+def parse_name(stem, parent="", known=None):
+    """Raises ValueError with the reason when no artist and title can be read.
+
+    `known`: set of norm()ed artist names Plex has. With a set, a bare-hyphen split ("Artist-Title", no spaces
+    around the hyphen) is kept only when the left side is in it; without one (None) the split is trusted.
+    """
     s = stem
     if " " not in s.strip():
         s = s.replace(".", " ")  # scene style: Artist.Name.-.Title
@@ -179,7 +186,9 @@ def parse_name(stem, parent=""):
             parts = _hyphen_split(s)
             if not parts:
                 raise ValueError("no 'Artist - Title' in the name and no artist folder")
-            artist, title = parts
+            artist, title, guessed = parts
+            if guessed and known is not None and norm(_balance(FEAT.sub("", artist))) not in known:
+                raise ValueError("bare hyphen, artist not in Plex")
     artist, title = _balance(artist), _balance(title)
     artist = FEAT.sub("", artist).strip(" -_.~")
     title = re.sub(r"\s+", " ", title).strip(" -_.~")
@@ -335,6 +344,10 @@ def build_plan(files, sources, rules, state, tracks=None, artists=None):
     """
     state = state.copy()
     entries, unparsed, skipped = [], [], []
+    # artists Plex has: a bare-hyphen name split is a guess that only these confirm
+    known = {norm(a) for t in tracks or [] for a in (t["artist"], t["orig_artist"]) if a}
+    known |= set(artists or {})
+    known.discard("")
     for src in sorted(files):
         source = next(s for s in sources if src.startswith(s.rel + "/"))
         ov = match_override(rules, src)
@@ -343,7 +356,7 @@ def build_plan(files, sources, rules, state, tracks=None, artists=None):
             continue
         stem = os.path.splitext(os.path.basename(src))[0]
         try:
-            artist, title, year = source.parse(src[len(source.rel) + 1:], stem)
+            artist, title, year = source.parse(src[len(source.rel) + 1:], stem, known)
             origin = "parsed"
         except ValueError as err:
             if not ("artist" in ov and "title" in ov):
@@ -398,7 +411,7 @@ def build_plan(files, sources, rules, state, tracks=None, artists=None):
                 index[(norm(a), norm(t["title"], True))].append(t)
         for e in entries:
             e["tracks"] = index.get((norm(e["artist"]), norm(e["title"], True)), [])
-            e["global"] = global_name(e, artists)
+            e["global"], e["global_reason"] = global_why(e, artists)
     return {"entries": entries, "unparsed": unparsed, "skipped": skipped, "state": state}
 
 
@@ -406,26 +419,36 @@ VARIOUS = {"various artists", "various", "va", "compilation"}
 
 
 def global_name(e, artists):
-    """(artist name, title, artist key to refresh) for the global link of a matched video, or None.
+    """(artist name, title, artist key to refresh) for the global link of a matched video, or None."""
+    return global_why(e, artists)[0]
+
+
+def global_why(e, artists):
+    """(link, reason): the link as global_name describes, and why there is none (None when there is one).
 
     Named after the real performer, never the compilation: a track whose album artist is that performer
-    wins. Otherwise only compilation tracks matched, and Plex can attach the video only through an artist
-    page of that performer in the music library (`artists`: norm name -> (name, key)); without one, no link.
+    wins. Otherwise a compilation track can be linked only through an artist page of that performer in the
+    music library (`artists`: norm name -> (name, key)). Without one, a matched track whose album artist is
+    not a compilation (a duet on another artist's album) names the link after that album artist.
     """
     if not e["tracks"]:
-        return None
+        return None, "no track in Plex"
     me = norm(e["artist"])
     if me in VARIOUS:
-        return None
+        return None, "the video's artist is a compilation name"
+    best = lambda ts: min(ts, key=lambda t: (t["artist_key"], t["title"], t["stem"]))
     own = [t for t in e["tracks"] if norm(t["artist"]) == me]
     if own:
-        t = min(own, key=lambda t: (t["artist_key"], t["title"], t["stem"]))
-        return t["artist"], t["title"], t["artist_key"]
+        t = best(own)
+        return (t["artist"], t["title"], t["artist_key"]), None
     page = (artists or {}).get(me)
-    if not page:
-        return None
-    t = min(e["tracks"], key=lambda t: (t["artist_key"], t["title"], t["stem"]))
-    return page[0], t["title"], page[1]
+    if page:
+        return (page[0], best(e["tracks"])["title"], page[1]), None
+    other = [t for t in e["tracks"] if norm(t["artist"]) not in VARIOUS]
+    if other:
+        t = best(other)
+        return (t["artist"], t["title"], t["artist_key"]), None
+    return None, "only compilation tracks, and no artist page for the performer"
 
 
 def global_links(entries):
@@ -671,7 +694,7 @@ def write_report(out, plan, mode, problems, clashes, pilot=None):
           "; ".join(f"{t['artist']} / {t['stem']}" for t in e["tracks"]), e["origin"]) for e in es])
     tsv("matched.tsv", ["source", "artist", "title", "plex_track_file", "global_link"],
         [(e["src"], e["artist"], e["title"], "; ".join(t["stem"] for t in e["tracks"]),
-          "{} - {}".format(*e["global"][:2]) if e.get("global") else "none: no artist page in Plex") for e in matched])
+          "{} - {}".format(*e["global"][:2]) if e.get("global") else "none: " + e.get("global_reason", "no link")) for e in matched])
     tsv("unmatched.tsv", ["source", "artist", "title", "year"],
         [(e["src"], e["artist"], e["title"], e["year"] or "") for e in unmatched])
     tsv("unparsed.tsv", ["source", "reason"], plan["unparsed"])
@@ -681,7 +704,7 @@ def write_report(out, plan, mode, problems, clashes, pilot=None):
              f"  unparsed:           {len(plan['unparsed'])}   (unparsed.tsv)",
              f"  parsed:             {len(es)}   ({sum(1 for e in es if e['origin'] == 'override')} from overrides)",
              f"    matched a Plex track:   {len(matched)}   (matched.tsv)",
-             f"      no global link:         {len(nolink)}   (only compilation tracks, and no artist page for the performer)",
+             f"      no global link:         {len(nolink)}   (reasons in matched.tsv)",
              f"    no track in Plex:       {len(unmatched)}   (unmatched.tsv; still in the TV Shows mirror)",
              f"  artists (shows):    {len({e['artist_dir'] for e in es})}",
              f"  unknown year:       {sum(1 for e in es if e['season'] == UNKNOWN_SEASON)}   (Season {UNKNOWN_SEASON})"]

@@ -410,3 +410,44 @@ def test_report_counts_matched_videos_without_a_global_link(tmp_path):
     p = comp_plan([base + "Adam Ant - Goody Two Shoes.mp4"])
     mv.write_report(str(tmp_path), p, "dry-run", [], [])
     assert "no global link:         1" in (tmp_path / "summary.txt").read_text()
+
+
+HY_XML = b"""<MediaContainer>
+<Track title="Smooth" grandparentTitle="Santana" grandparentRatingKey="7" originalTitle="Rob Thomas">
+ <Media><Part file="/m/Santana/Supernatural/09 Smooth.mp3"/></Media></Track>
+<Track title="In Da Club" grandparentTitle="50 Cent" grandparentRatingKey="8" originalTitle="">
+ <Media><Part file="/m/50/In Da Club.mp3"/></Media></Track>
+<Track title="Oxygene" grandparentTitle="Various Artists" grandparentRatingKey="90" originalTitle="Jean-Michel Jarre">
+ <Media><Part file="/m/VA/Oxygene.mp3"/></Media></Track>
+</MediaContainer>"""
+
+
+def hy_plan(files):
+    return mv.build_plan([("music-videos/C1/" + f) for f in files], SRCS, [], mv.State(), mv.parse_tracks(HY_XML),
+                         mv.parse_artists(ARTISTS_XML))
+
+
+@pytest.mark.parametrize("name", ["Olivia Newton-John Physical", "Sophie Ellis-Bextor Murder On The Dancefloor",
+                                  "Jean-Michel Jarre Oxygene", "Run-DMC Walk This Way", "The Offspring Self-Esteem"])
+def test_bare_hyphen_unknown_artist_is_unparsed(name):
+    p = hy_plan([name + ".mp4"])
+    assert p["entries"] == [] and p["unparsed"] == [("music-videos/C1/" + name + ".mp4", "bare hyphen, artist not in Plex")]
+
+
+def test_bare_hyphen_kept_when_plex_knows_the_artist():
+    p = hy_plan(["50 Cent-In Da Club.mp4"])
+    assert [(e["artist"], e["title"]) for e in p["entries"]] == [("50 Cent", "In Da Club")]
+
+
+def test_duet_on_another_artists_album_links_under_the_album_artist():
+    p = hy_plan(["Rob Thomas - Smooth.mp4"])
+    assert p["entries"][0]["global"] == ("Santana", "Smooth", "7")
+
+
+def test_no_link_reason_names_the_real_cause(tmp_path):
+    p = comp_plan(["music-videos/C1/Adam Ant - Goody Two Shoes.mp4"])
+    assert "compilation tracks" in p["entries"][0]["global_reason"]
+    e = {"artist": "Various Artists", "tracks": [{"artist": "X"}]}
+    assert mv.global_why(e, {}) == (None, "the video's artist is a compilation name")
+    mv.write_report(str(tmp_path), p, "dry-run", [], [])
+    assert "none: only compilation tracks" in (tmp_path / "matched.tsv").read_text()
