@@ -366,7 +366,10 @@ scale `turvis-web` and `turvis-scheduler` back to 1.
 
    Without `targetTLI`, recovery follows the latest timeline, which is now the restored cluster's. With it and no
    other target, recovery replays the original timeline's archived WAL to its end. Prove it first with a scratch
-   restore (step 1, same `recoveryTarget`).
+   restore (step 1, same `recoveryTarget`), but with these pass rules, because a restore to the end of the timeline
+   logs no `recovery stopping before commit` line and has no "before the bad migration" row: `restore-check` is
+   `Ready`; the recovery log has `archive recovery complete` and no `recovery ended before configured recovery target
+   was reached`; the newest `turvis` migrations row is the one-way migration; and the `keycloak` database exists.
 3. Steps 4 to 7 again: check the live spec, record the current timeline and take a backup, delete and recreate,
    restore `cnpg/backup` and `initdb`, then resume the apps on the migrated schema with the one-way image.
 
