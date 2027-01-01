@@ -339,6 +339,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/lidarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/maintainerr` | nonroot 568 | yes | ALL | rw | RuntimeDefault; existing container restrictions retained. |
 | `downloads/plex-courses` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
+| `downloads/plex-music-videos` | nonroot 568 | yes | ALL | ro | RuntimeDefault; same hardening as plex-courses. |
 | `downloads/prowlarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/qbittorrent` | nonroot 568 | yes | ALL | ro | RuntimeDefault; the Gluetun VPN sidecar keeps NET_ADMIN and its startup capabilities for tunnel and firewall setup. |
 | `downloads/radarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
@@ -367,7 +368,6 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `observability/gatus` | nonroot 1000 | no | ALL | ro | -: seccomp only left (probe uptime state) |
 | `observability/redfish-exporter` | nonroot 65534 | yes | ALL | ro | done |
 | `self-hosted/actual` | unset | no | no | rw | unverified: image uid and state |
-| `self-hosted/affine` | unset | no | no | rw | db: Postgres/Redis, init container |
 | `self-hosted/afterword` | nonroot 1001 | no | ALL | ro | -: seccomp only left (own app) |
 | `self-hosted/audiobookshelf` | unset | no | no | rw | media: NFS library |
 | `self-hosted/bambu-studio` | unset | no | no | rw | root: linuxserver-style image (s6, PUID) |
@@ -375,7 +375,6 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/bookorbit` | nonroot 568 | no | ALL | ro | media: NFS library |
 | `self-hosted/browserless` | nonroot | yes | ALL | rw | -: seccomp only left; Chrome sandbox needs testing |
 | `self-hosted/collabora` | unset | no | no | rw | root: loolwsd needs capabilities (chroot jails) |
-| `self-hosted/docmost` | nonroot 1000 | no | ALL | rw | db: Postgres and Redis |
 | `self-hosted/drawio` | unset | no | no | rw | unverified: Tomcat image, user not documented as non-root |
 | `self-hosted/excalidraw` | unset | no | no | rw | root: nginx on port 80 |
 | `self-hosted/firefly-iii` | unset | no | no | rw | db: Postgres; init container |
@@ -387,7 +386,6 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `self-hosted/homepage` | unset | no | no | rw | unverified: needs tested uid and writable config |
 | `self-hosted/immich/pet-tagger` | unset | no | no | rw | unverified: image user not documented; model cache PVC |
 | `self-hosted/it-tools` | nonroot 1000 | yes | ALL | ro | done |
-| `self-hosted/jellyfin` | unset | no | no | rw | media: NFS, GPU |
 | `self-hosted/joplin` | nonroot 1001 | no | ALL | rw | db: Postgres |
 | `self-hosted/karakeep` | nonroot 1000 | no | ALL | rw | db: Meilisearch and browser sidecars |
 | `self-hosted/localai` | unset | no | no | rw | state: model volume; needs a tested uid |

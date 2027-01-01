@@ -9,7 +9,7 @@ APPS = Path(__file__).resolve().parents[2] / "kubernetes/apps/self-hosted"
 
 
 @pytest.mark.parametrize("app", [
-    "bentopdf", "bookorbit", "docmost", "drawio", "gods-eye-view", "homebox",
+    "bentopdf", "bookorbit", "drawio", "gods-eye-view", "homebox",
     "joplin", "karakeep", "mermaid", "n8n", "ntfy", "ollama", "outline",
     "tandoor", "umami", "vikunja", "watchstate",
 ])

@@ -1,0 +1,111 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: plex-music-videos
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+  driftDetection:
+    mode: enabled
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    controllers:
+      plex-music-videos:
+        # Nightly: plan the music videos, report, and (in pilot/apply mode) hardlink them for Plex.
+        # See scripts/plex-music-videos and docs/plex-music-videos.md.
+        type: cronjob
+        cronjob:
+          schedule: '30 4 * * *'
+          timeZone: ${TIMEZONE}
+          backoffLimit: 0
+          concurrencyPolicy: Forbid
+          successfulJobsHistory: 1
+          failedJobsHistory: 1
+          ttlSecondsAfterFinished: 86400
+        containers:
+          app:
+            image:
+              repository: docker.io/library/python
+              tag: 3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
+            command: ['sh', '-c']
+            args:
+              # umask: keep files group-writable for manual runs as tor (NFS squashes us to apps)
+              # The posters step skips itself until the Plex library exists.
+              - >-
+                umask 002 &&
+                python3 /app/plex_music_videos.py run --data /mnt/data --plex http://${PLEX_IP}:32400 --mode "$MV_MODE" &&
+                if [ "$MV_MODE" != dry-run ]; then
+                python3 /app/plex_music_videos.py posters --data /mnt/data --plex http://${PLEX_IP}:32400;
+                fi
+            env:
+              # dry-run: report only. Changed to `apply` after Tor approved the preview (docs/plex-music-videos.md).
+              # `task kubernetes:plex-music-videos MODE=pilot|dry-run|apply` overrides it for one run.
+              MV_MODE: dry-run
+              # static ffmpeg + DejaVu fonts come from the image volume below
+              PATH: /opt/ffmpeg:/usr/local/bin:/usr/bin:/bin
+              PLEX_COURSES_FONT: /opt/ffmpeg/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf
+              PYTHONDONTWRITEBYTECODE: '1'
+            envFrom:
+              - secretRef:
+                  name: plex-music-videos
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ['ALL'] }
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                memory: 1Gi
+        pod:
+          restartPolicy: Never
+    defaultPodOptions:
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+        runAsNonRoot: true
+        runAsUser: 568
+        runAsGroup: 568
+        fsGroup: 568
+        fsGroupChangePolicy: OnRootMismatch
+    persistence:
+      script:
+        type: configMap
+        name: plex-music-videos-script
+        globalMounts:
+          - path: /app/plex_music_videos.py
+            subPath: plex_music_videos.py
+            readOnly: true
+          - path: /app/plex_courses.py
+            subPath: plex_courses.py
+            readOnly: true
+      data:
+        # the data dataset: music-videos/ (sources) and the new _plex/ mirrors, so hardlinks work
+        type: nfs
+        server: ${NAS_IP}
+        path: ${NAS_PATH}/data
+        globalMounts:
+          - path: /mnt/data
+      ffmpeg:
+        # Kubernetes image volume: a static ffmpeg build, no custom image needed.
+        # Not tracked by Renovate; bump by hand (same image as plex-courses).
+        type: custom
+        volumeSpec:
+          image:
+            reference: docker.io/mwader/static-ffmpeg:7.1.1@sha256:11a44711684c0b9f754c047dcd64235b8b52deab251bd0e0a86f22faa160749c
+            pullPolicy: IfNotPresent
+        globalMounts:
+          - path: /opt/ffmpeg
+            readOnly: true
+      tmp:
+        type: emptyDir

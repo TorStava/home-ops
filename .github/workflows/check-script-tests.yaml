@@ -20,6 +20,7 @@ on:
       - kubernetes/apps/security/trivy-operator/**
       - docs/runbooks/runner-cache.md
       - kubernetes/apps/observability/scrutiny/app/metrics.py
+      - talos/scripts/onvif-set-bitrate.sh
       - .github/workflows/check-script-tests.yaml
 
 concurrency:

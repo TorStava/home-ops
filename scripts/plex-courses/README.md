@@ -82,6 +82,17 @@ python3 plex_courses.py apply $V/English /mnt/tank/library/_plex/courses-english
 python3 plex_courses.py apply ... --only 'SOLIDWORKS'   # pilot a few courses (no --prune)
 ```
 
+`apply` creates `.plex-courses-mirror` once in a new or empty DEST. Older
+mirrors with `.plex-courses-manifest.tsv` get the marker on their next run.
+An existing marker can be read-only. Before writing anything, `apply` checks
+that each of these files, if present, is a regular file and rejects symlinks.
+The manifest must have only one hardlink because full runs rewrite it in place.
+
+With or without `--prune`, `apply` refuses a non-empty DEST that has neither
+file. To adopt a folder explicitly, run `touch DEST/.plex-courses-mirror`
+only after checking that the entire folder is disposable. **`apply --prune`
+can delete every file in DEST that the plan does not keep.**
+
 Re-run both `apply --prune` commands after adding, renaming or removing courses. It is
 idempotent and only ever deletes inside the mirror.
 

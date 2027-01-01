@@ -52,7 +52,7 @@ Use `openebs-zfs-16k-scratch` or `openebs-zfs-128k-scratch` for rebuildable work
 Both classes reclaim their datasets on claim deletion. Application and CNPG data belong on the data
 pool. Workload migration to the scratch classes is a separate rollout from creating the StorageClasses.
 
-Check `zpool status zfspv-scratch` on the node with the ZFS tools and use `zpool list zfspv-scratch`
+Check `zpool status zfspv-scratch` in the [ZFS debug pod](builders.md#zfs-debug-pod) and use `zpool list zfspv-scratch`
 for raw pool size. Use `zfs list -p -o name,used,available zfspv-scratch` for the used and available
 bytes reported by OpenEBS and used by the alerts. ZFS available space accounts for the slop reserve.
 `ScratchPoolSpaceHigh` warns below 30% free and `ScratchPoolSpaceCritical` fires below 10% free, each
@@ -64,8 +64,8 @@ Check pool import and health, OpenEBS discovery and kube-state-metrics access an
 Scratch is rebuildable. To roll back the pool, drain runner jobs and builder Jobs, revert the workload
 storage changes, delete the disposable scratch claims and wait for their PVs to be reclaimed. Check
 that the pool contains only disposable data before destroying and recreating it. The `zpool create`
-command with its properties, how to find the mirror members (`zpool status` in a Talos node debug pod, as
-for `zfspv-pool` below) and how to confirm OpenEBS sees the pool again
+command with its properties, how to find the mirror members (`zpool status` in the
+[ZFS debug pod](builders.md#zfs-debug-pod)) and how to confirm OpenEBS sees the pool again
 (`kubectl get zfsnode -n openebs-system -o yaml`) are in [Builder scratch pool](builders.md#scratch-pool).
 
 ## Runner storage
@@ -123,7 +123,7 @@ build left a large tree of small files (for example `node_modules`) in a live po
    against the 100 ms ceiling. Expect fewer write bytes on the install disk when ordinary runner jobs are
    active. The actual reduction depends on checkout and build size.
 5. `zfspv-pool` is the data pool, which also holds the app and CNPG volumes, so watch it under the same load.
-   List its member devices with `zpool status zfspv-pool` on the node (Talos: a debug pod with the ZFS tools), and
+   List its member devices with `zpool status zfspv-pool` on the node (Talos: the [ZFS debug pod](builders.md#zfs-debug-pod)), and
    record a 30-minute baseline before rollout of the average write latency per member device,
    `rate(node_disk_write_time_seconds_total{device="<member>"}[5m]) / rate(node_disk_writes_completed_total{device="<member>"}[5m])`,
    and of node IO pressure, `rate(node_pressure_io_stalled_seconds_total[5m])`, both on the node's node-exporter target.

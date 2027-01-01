@@ -16,10 +16,17 @@ Cluster-secret key tests cover shared generator inputs, including enabled and di
 same build, and require every substituting consumer to supply a key locally or in the cluster-wide list.
 They also cover Kustomizations with a missing or empty `spec.path`, a path to a missing directory, a null
 `postBuild.substitute`, and ks files with empty, list or GitRepository documents.
-They need no cluster or credentials. The CI Check Script
-Tests workflow runs them for pull requests that change files under `scripts/`
-or change the runner manifests or workflow itself. The runner test uses `kubectl kustomize`
-to compare generated chart and image versions with the controller and existing runner.
+They need no cluster or credentials. The CI Check Script Tests workflow runs them for pull requests
+that change files under `scripts/` or modify `talos/scripts/onvif-set-bitrate.sh`, the runner manifests
+or the workflow itself.
+
+The ONVIF tests use a mock camera to check profile and encoder tokens, including tokens that need
+XML escaping. They inspect the outgoing XML to verify that only `RateControl/BitrateLimit` changes
+and vendor namespace bindings survive. The script checks the selected encoder's bitrate on readback.
+Unrelated SOAP headers cannot mask a different value. HTTP errors and SOAP faults fail the run.
+
+The runner test uses `kubectl kustomize` to compare generated chart and image versions with the
+controller and existing runner.
 
 ## Run every check before you push
 
@@ -51,10 +58,10 @@ checks; `task check -- --verbose` also prints the output of passing checks. The 
 | `tools-site` | `scripts/render-tools-site.py --check` | PyYAML |
 | `alert-rules` | `scripts/test-alert-rules.py` ([alert rule tests](alert-rule-tests.md)) | PyYAML, Docker |
 | `kubeconform` | flux-local render of a scratch copy, then `scripts/check-kubeconform.py` ([kubeconform](kubeconform.md)) | PyYAML, Docker, kubeconform, git |
-| `script-tests` | `python3 -m pytest -q scripts/tests` | PyYAML, pytest, kubectl, jq, curl; flux-operator CLI optional (without it the ResourceSet render test is skipped and the check still prints `PASS`) |
+| `script-tests` | `python3 -m pytest -q scripts/tests` | PyYAML, pytest, kubectl, jq, curl, openssl; flux-operator CLI optional (without it the ResourceSet render test is skipped and the check still prints `PASS`) |
 | `runner-cache` | `node --test scripts/tests/runner-cache.mjs` | node |
 
-The tools are pinned in `.mise.toml`, except node (`runner-cache`) and Docker (`alert-rules`, `kubeconform`), which come from the system; PyYAML and pytest go into the repo's venv
+The tools are pinned in `.mise.toml`, except curl, openssl, node (`runner-cache`) and Docker (`alert-rules`, `kubeconform`), which come from the system. PyYAML and pytest go into the repo's venv
 (`pip install pyyaml pytest` with mise active). A check whose tool is missing prints
 `SKIP <check>: <reason>` and does not fail the run; a missing Python module (PyYAML, pytest) is a
 `FAIL` with the `pip install` hint, so a bare setup cannot pass; `task check -- --strict` counts a skip as a

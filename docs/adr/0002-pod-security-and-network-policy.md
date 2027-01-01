@@ -76,6 +76,7 @@ Today these workloads have a policy, in the files named:
 | `downloads` | Unpackerr | CiliumNetworkPolicy | `kubernetes/apps/downloads/unpackerr/app/ciliumnetworkpolicy.yaml` (gateway ingress on TCP 5656, egress to cluster DNS and the five configured Arr apps on TCP 80) |
 | `downloads` | Recyclarr | CiliumNetworkPolicy | `kubernetes/apps/downloads/recyclarr/app/ciliumnetworkpolicy.yaml` (Prometheus metrics ingress, egress to cluster DNS, four Arr APIs and the built-in TRaSH Guides provider) |
 | `self-hosted` | fleet-status | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/fleet-status/app/ciliumnetworkpolicy.yaml` |
+| `self-hosted` | gods-eye-view (Authentik embedded outpost ingress on TCP 8080; open egress) | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/gods-eye-view/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Grocy | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/grocy/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Healthchecks | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/healthchecks/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Wallos | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/wallos/app/ciliumnetworkpolicy.yaml` |

@@ -29,9 +29,19 @@ There is no `postStart` pull hook: the Ollama server is not up yet when the hook
 
 ## Re-indexing embeddings
 
-Bookmarks saved before embeddings were enabled have no vectors. In the Karakeep web UI go to Admin > Background jobs and run Embedding Jobs > Regenerate Embeddings for All Bookmarks (not Reindex All Bookmarks, which only rebuilds the text search index). Run it again after changing `EMBEDDING_TEXT_MODEL` or `EMBEDDING_DIMENSIONS` (a different dimension needs a full re-index).
+Bookmarks saved before embeddings were enabled have no vectors. `EMBEDDING_ENABLE_AUTO_INDEXING` only embeds new bookmarks as they are processed (links after their crawl, notes and files when added). Enabling it does not touch existing bookmarks. They stay without vectors until they are recrawled with inference or regenerated. These recrawl paths skip the embedding job and add no vectors:
+
+- the Recrawl All Links (Without Inference) button in Admin > Background jobs;
+- the CLI `karakeep admin jobs recrawl-links` without `--run-inference`;
+- the API trigger `POST /admin/jobs/trigger/recrawl`, unless the request sets `runInference`.
+
+A recrawl with inference also re-runs AI tagging. Regenerate Embeddings does not.
+
+To embed every bookmark, in the Karakeep web UI go to Admin > Background jobs, find the Embedding Jobs section and click **Regenerate Embeddings for All Bookmarks**. Do not use Reindex All Bookmarks: it only rebuilds the Meilisearch text index and creates no vectors. Run Regenerate Embeddings for All Bookmarks again after changing `EMBEDDING_TEXT_MODEL` or `EMBEDDING_DIMENSIONS` (a different dimension needs a full re-index).
 
 ## Sites behind Cloudflare
+
+Client-side crawling is not used in this setup: every bookmark is crawled server-side by the in-cluster browser (`karakeep-chrome`), and the Karakeep extension keeps its default of sending only the URL. The one exception is the opt-in below, set per browser in the extension options.
 
 Pages behind a Cloudflare challenge cannot be crawled by the in-cluster browser. Save them from your own browser with the Karakeep extension. By default the extension sends only the URL, so the server crawler hits the same challenge. In the extension options enable Client-side crawling, grant the host access the browser asks for, and save from the active tab: the extension then uploads the page content from your session. This path skips server-side PDF generation. FlareSolverr in the downloads namespace does not solve this for Karakeep.
 
