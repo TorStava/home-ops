@@ -87,3 +87,6 @@ existing persistent volume claim. See [Backups](docs/backups.md).
 **Host networking** — A pod shares the node's network namespace and
 address. Music Assistant uses it for LAN player discovery. See the
 [Music Assistant gateway decision](docs/adr/0010-music-assistant-gateway.md).
+
+**Fleet hooks** — The GitHub webhook receiver for the agent fleet: it takes signed deliveries on one public path,
+stores them in its own Postgres and exposes health and metrics on a cluster-only port. See [Fleet hooks](docs/fleet-hooks.md).

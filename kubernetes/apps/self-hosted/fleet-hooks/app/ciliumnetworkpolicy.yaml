@@ -1,0 +1,51 @@
+---
+# 8080 (GitHub deliveries) only from the gateways' Envoy (identity `ingress`; only the external gateway has a
+# route here), 9090 (health, metrics) only from Prometheus. Egress: Postgres and DNS, nothing else.
+# Not covered, because Cilium lets host traffic in: the node (kubelet probes on 9090 arrive that way),
+# hostNetwork pods, and a person with services/proxy or pods/portforward rights.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: fleet-hooks
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: fleet-hooks
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: observability
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9090"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: self-hosted
+            cnpg.io/cluster: postgres-fleet-hooks
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP

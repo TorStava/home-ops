@@ -33,6 +33,7 @@ RULES = {
     "cert-expiry-alerts.yaml": f"{APPS}/observability/blackbox-exporter/app/prometheusrule.yaml",
     "truenas-alerts.yaml": f"{APPS}/external-services/truenas/app/prometheusrule.yaml",
     "scrutiny-alerts.yaml": f"{APPS}/observability/scrutiny/app/prometheusrule.yaml",
+    "fleet-hooks-alerts.yaml": f"{APPS}/self-hosted/fleet-hooks/app/prometheusrule.yaml",
     "vm-alerts.yaml": f"{APPS}/observability/vm-monitoring/app/prometheusrule.yaml",
 }
 

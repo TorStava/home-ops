@@ -40,6 +40,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Scrutiny disk health](scrutiny.md): SMART coverage, alerts and first-reconcile checks.
 - [Flux Kustomization audit](flux-reconcile-audit.md): timeouts, health checks and dependsOn per Kustomization, and what was left.
 - [Fleet status page](fleet-status-page.md): the self-contained HTML page about the agents' work.
+- [Fleet hooks](fleet-hooks.md): the GitHub webhook receiver, its public path, edge rate-limit gap, alerts and checks.
 - [Flux reconciliation alerts](flux-alerts.md): the alert for a Ready condition that stays False.
 - [Gatus coverage](gatus.md): which routes have a Gatus check, and the reason for those that have none.
 - [Grocy](grocy.md) covers first-run access, pantry stock and VolSync checks.

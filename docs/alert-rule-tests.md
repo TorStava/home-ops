@@ -26,6 +26,7 @@ change). The tests therefore run against the real expression, not a copy.
 | `gatus-alerts.yaml` | Gatus endpoints |
 | `cert-expiry-alerts.yaml` | Gateway certificate expiry (blackbox-exporter) |
 | `truenas-alerts.yaml` | TrueNAS exporters, pools, pressure and disk health |
+| `fleet-hooks-alerts.yaml` | fleet-hooks receiver down or not ready |
 | `vm-alerts.yaml` | VM exporter, memory, swap, CPU and I/O pressure |
 
 ## Adding a rule or a fixture

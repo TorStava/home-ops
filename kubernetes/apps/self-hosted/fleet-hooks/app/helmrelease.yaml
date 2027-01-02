@@ -1,0 +1,125 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/main/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+# GitHub webhook receiver (docs/fleet-hooks.md). Two listeners: 8080 takes POST /hooks/github (public, HMAC
+# checked by the app), 9090 serves /healthz /readyz /metrics (cluster only). The app migrates its database at
+# start under an advisory lock and reports /readyz false until done, so there is no init container.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app fleet-hooks
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  values:
+    controllers:
+      *app :
+        replicas: 1
+        annotations:
+          # Restarts on a rotated webhook secret
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              # The repository comes from cluster-secrets (the package is private).
+              repository: ${FLEET_HOOKS_IMAGE_REPO}
+              # TODO(pre-merge): replace with sha-<short>@sha256:<digest> of the image build (see the PR body).
+              # All-zero digest on purpose: the pull fails loudly until then.
+              tag: pending@sha256:0000000000000000000000000000000000000000000000000000000000000000
+            env:
+              DATABASE_URL:
+                valueFrom:
+                  secretKeyRef:
+                    name: postgres-fleet-hooks-app
+                    key: uri
+              FLEET_HOOKS_SECRET:
+                valueFrom:
+                  secretKeyRef:
+                    name: fleet-hooks
+                    key: FLEET_HOOKS_SECRET
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: &ops 9090
+                  periodSeconds: 2
+                  timeoutSeconds: 3
+                  failureThreshold: 60
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /readyz
+                    port: *ops
+                  periodSeconds: 10
+                  timeoutSeconds: 3
+                  failureThreshold: 3
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: *ops
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+            # Peaks of about 5 deliveries a second, bodies up to 5 MiB.
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64Mi
+              limits:
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+    defaultPodOptions:
+      imagePullSecrets:
+        - name: fleet-hooks-ghcr
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+    service:
+      app:
+        controller: *app
+        # Keep the name `fleet-hooks` now that a second service exists.
+        forceRename: *app
+        ports:
+          http:
+            port: 8080
+      ops:
+        controller: *app
+        ports:
+          ops:
+            port: *ops
+    serviceMonitor:
+      ops:
+        serviceName: fleet-hooks-ops
+        endpoints:
+          - port: ops
+            scheme: http
+            path: /metrics
+            interval: 1m
+            scrapeTimeout: 10s
+    persistence:
+      tmp:
+        type: emptyDir
+        sizeLimit: 64Mi
+        globalMounts:
+          - path: /tmp
