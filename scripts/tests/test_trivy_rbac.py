@@ -21,7 +21,10 @@ def test_trivy_cluster_access():
     service_account = values.get("serviceAccount", {})
     assert service_account.get("create", True) is True
     name = service_account.get("name") or values["fullnameOverride"]
-    flux = yaml.safe_load((APP.parent / "ks.yaml").read_text())
+    flux, = [
+        obj for obj in yaml.safe_load_all((APP.parent / "ks.yaml").read_text())
+        if obj["metadata"]["name"] == release["metadata"]["name"]
+    ]
     release_namespace = release["spec"].get("targetNamespace") or flux["spec"]["targetNamespace"]
     namespace = values["operator"].get("namespace") or release_namespace
 
