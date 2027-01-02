@@ -59,10 +59,9 @@ but deletes and blocklists nothing and does not count.
 - Check the connection exists (Radarr, Settings, Connect, "Radarr Guard", triggers On File Import and On File
   Upgrade). Run it now with
   `kubectl -n downloads create job --from=cronjob/radarr-guard-connection guard-connection-now`.
-- `guard.log` has one line per import: file minutes, expected minutes, verdict, dry-run 0|1. Each action taken (a delete, a blocklist, an alert) adds a line, so a delete writes more than one.
+- `guard.log` has one line per import: file minutes, expected minutes, verdict, dry-run 0|1. Anything the guard does next (a delete with its blocklist, a refusal, a failure) adds one more line, so a delete writes two.
 - The pinned image is known to have `ffprobe`, `curl`, `jq` and `timeout`; to recheck after an image bump:
   `kubectl -n downloads exec deploy/radarr -- sh -c 'command -v curl jq timeout; ls /app/bin/ffprobe'`.
-
 
 ### Going live (Jan 2027)
 
