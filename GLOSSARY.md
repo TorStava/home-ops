@@ -59,6 +59,9 @@ A blackbox-exporter `Probe` that reads the certificate one gateway (internal, ex
 **Radarr import guard**:
 A Radarr Custom Script connection that checks each imported movie's duration with ffprobe and, when it is far shorter than the movie's runtime, deletes the file and blocklists the release. It starts in dry run (`docs/runbooks/radarr-import-guard.md`).
 
+**Sonarr queue guard**:
+An hourly CronJob per instance (Sonarr and Sonarr 4K) that reads its queue and removes downloads Sonarr blocked at import: fake releases (executables, archive-only, sample-only, with nothing imported) are blocklisted and searched again when Sonarr's redownload settings and the retry cap allow, and blocked torrents that need no import are swept after 72 h once seeded. It starts in dry run (`docs/runbooks/sonarr-queue-guard.md`).
+
 ## Container images
 
 **Pull-through cache** — A registry mirror that downloads image manifests and blobs on demand and stores them for later pulls. See the [node cache](docs/registry-cache.md) and [runner cache](docs/runbooks/runner-cache.md) guides.
