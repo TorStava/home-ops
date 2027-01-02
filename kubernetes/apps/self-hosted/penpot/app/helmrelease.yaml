@@ -145,7 +145,7 @@ spec:
                   failureThreshold: 30
             image:
               repository: penpotapp/exporter
-              tag: 2.20.0@sha256:0f9594701fbdf085a1c143baf3660ff0c17db864201b4c2a7657651a29a5fe75
+              tag: 2.20.2@sha256:796a7808a2345dd03bb5fc8a624a8f59987910c6a70be6c9bf9129b54183eb78
             env:
               PENPOT_PUBLIC_URI: https://penpot.${SECRET_DOMAIN}
               PENPOT_REDIS_URI:
