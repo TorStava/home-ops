@@ -243,6 +243,7 @@ command cp -f "$src/kubernetes/flux/cluster/ks.yaml" "$tmp/cluster-ks.main.yaml"
 
 # Stand-ins for the two HelmReleases: same names, controllers, routes and remediation as the real ones.
 write_apps() { # rewrites app/ and keycloak/ from turvis_image, turvis_retries, turvis_replicas, keycloak_route
+  # and keycloak_replicas (PR 1's replicas: 0 on the Keycloak controller, or empty)
   mkdir -p "$src/kubernetes/apps/self-hosted/turvis/app" "$src/kubernetes/apps/self-hosted/turvis/keycloak"
   printf 'resources:\n  - ./helmrelease.yaml\n' | tee "$src/kubernetes/apps/self-hosted/turvis/app/kustomization.yaml" \
     > "$src/kubernetes/apps/self-hosted/turvis/keycloak/kustomization.yaml"
@@ -281,7 +282,7 @@ spec:
   values:
     controllers:
       turvis-keycloak:
-        strategy: Recreate
+        strategy: Recreate$keycloak_replicas
         containers:
           app: {image: {repository: registry.k8s.io/pause, tag: "3.10"}}
     service:
@@ -300,7 +301,7 @@ spec:
           - backendRefs: [{identifier: app, port: 8080}]
 EOF
 }
-turvis_image="$one_way_image" turvis_retries=3 turvis_replicas='' keycloak_route=''
+turvis_image="$one_way_image" turvis_retries=3 turvis_replicas='' keycloak_route='' keycloak_replicas=''
 write_apps
 
 publish() { # "merge": the tree becomes the bucket's content, as a merge to main becomes the GitRepository's
@@ -433,7 +434,8 @@ expect_in scale-down 'no client connections'
 log "PR 1: previous image, replicas 0, retries 0, public Keycloak route off (merged, not applied: suspended)"
 turvis_image="$previous_image" turvis_retries=0 turvis_replicas='
         replicas: 0' keycloak_route='
-        enabled: false'
+        enabled: false' keycloak_replicas='
+        replicas: 0'
 write_apps
 publish
 
@@ -569,7 +571,7 @@ run start-turvis
 # --- Step 10: PR 4 -------------------------------------------------------------------------------------------------------
 
 log "PR 4: public route back, retries 3, replicas from the chart"
-turvis_retries=3 turvis_replicas='' keycloak_route=''
+turvis_retries=3 turvis_replicas='' keycloak_route='' keycloak_replicas=''
 write_apps
 publish
 flux -n flux-system reconcile kustomization cluster-apps

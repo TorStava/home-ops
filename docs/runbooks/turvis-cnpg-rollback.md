@@ -181,6 +181,8 @@ In `kubernetes/apps/self-hosted/turvis/app/helmrelease.yaml`:
 In `kubernetes/apps/self-hosted/turvis/keycloak/helmrelease.yaml`:
 
 - `route.app.enabled: false`: the public route (`auth.${SECRET_DOMAIN_TURVIS}`) goes, the LAN-only admin route stays.
+- `replicas: 0` on `controllers.turvis-keycloak`. Without it the chart's default of 1 applies, and the upgrade in step 9
+  starts Keycloak on the restored database before the route check (the rehearsal showed this).
 - `upgrade.remediation.retries: 0` (it already is, at the time of writing). A rollback of a failed upgrade would bring
   the public route back.
 
@@ -200,6 +202,9 @@ spec:
 # turvis-keycloak: keycloak/helmrelease.yaml
 spec:
   values:
+    controllers:
+      turvis-keycloak:
+        replicas: 0 # rollback: started by hand after the route check
     route:
       app:
         enabled: false # rollback: public sign-in closed until access is reconciled
@@ -593,22 +598,22 @@ them; keep the state file until then.
 Resume and reconcile each Kustomization first, so it applies PR 1 to the still suspended HelmRelease: a HelmRelease
 resumed before its new spec arrives would run the old values. Then resume the HelmRelease.
 
-Keycloak first. Its upgrade to the PR 1 values removes the public route. The block starts Keycloak only when the
-Kustomization reconciled, the HelmRelease has the closed route, its upgrade succeeded and no route on the external
-gateway is left. Anything else leaves it at 0: Keycloak on the restored database behind the public route would bring
+Keycloak first. Its upgrade to the PR 1 values removes the public route and keeps Keycloak at 0. The block starts
+Keycloak only when the Kustomization reconciled, the HelmRelease has the closed route and `replicas: 0`, its upgrade
+succeeded and no route on the external gateway is left. Anything else leaves it at 0: Keycloak on the restored database behind the public route would bring
 back access removed after the target.
 
 ```sh rehearse=resume-keycloak
 ok=yes
 flux -n "$ns" resume kustomization turvis-keycloak
 flux -n "$ns" reconcile kustomization turvis-keycloak || { ok=''; echo "!! turvis-keycloak did not reconcile: stop"; }
-if [ -n "$ok" ] && [ "$(kubectl -n "$ns" get helmreleases.helm.toolkit.fluxcd.io turvis-keycloak \
-  -o jsonpath='{.spec.values.route.app.enabled}')" = false ]; then
+if [ -n "$ok" ] && kubectl -n "$ns" get helmreleases.helm.toolkit.fluxcd.io turvis-keycloak -o json \
+  | jq -e '.spec.values.route.app.enabled == false and .spec.values.controllers["turvis-keycloak"].replicas == 0' >/dev/null; then
   flux -n "$ns" resume helmrelease turvis-keycloak
   flux -n "$ns" reconcile helmrelease turvis-keycloak --timeout=20m \
     || { ok=''; echo "!! turvis-keycloak did not upgrade: stop"; }
 elif [ -n "$ok" ]; then
-  ok=''; echo "!! the turvis-keycloak HelmRelease does not have PR 1's closed route: left suspended"
+  ok=''; echo "!! the turvis-keycloak HelmRelease does not have PR 1's closed route and replicas: 0: left suspended"
 fi
 routes="$(kubectl -n "$ns" get httproutes.gateway.networking.k8s.io -l helm.toolkit.fluxcd.io/name=turvis-keycloak -o json)" \
   && public="$(jq -er '[.items[] | select(any(.spec.parentRefs[]; .name == "external")) | .metadata.name] | join(" ")' \
@@ -678,13 +683,13 @@ route is external-only too: `kubectl -n "$ns" port-forward deploy/turvis-web 300
 Keycloak's public route; the internal gateway serves only the internal domain. So web's OIDC calls fail until PR 4:
 a sign-in lands on the start page with the "login unavailable" notice. The previous image still starts: the probes
 check only `/api/health`, and web reads the issuer's discovery document on the first sign-in, not at start, and tries
-again after a failure. Until PR 4, any Helm upgrade of `turvis` scales both Deployments back to 0; scale them again as
-above.
+again after a failure. Until PR 4, any Helm upgrade of `turvis` or `turvis-keycloak` scales its Deployments back to 0;
+scale them again as above (Keycloak with the `resume-keycloak` block).
 
 ## 10. PR 4: open sign-in, normal safeguards
 
 Only once access is reconciled and the sessions are gone: set `route.app` of `turvis-keycloak` back (remove
-`enabled: false`), put `upgrade.remediation.retries` of `turvis` back to `3`, remove `replicas: 0` from both
+`enabled: false`), put `upgrade.remediation.retries` of `turvis` back to `3`, remove `replicas: 0` from the three
 controllers (the chart's default of 1 matches the live count), and put back Keycloak's `retries` if PR 1 changed it.
 After the merge, check that the public route is back and accepted, then sign in to Turvis once (the first sign-in
 since step 9; web fetches the issuer's discovery document now). Then release Turvis pins again; keep the one-way
