@@ -586,8 +586,9 @@ class TubeArchivist:
 
     def pages(self, path, params=None, cap_ok=False):
         """(items, complete) from a paginated list. Tube Archivist serves at most 10000 results per list."""
-        out, capped = [], False
-        for page in range(1, TA_MAX_PAGES + 1):
+        out, capped, cap, page = [], False, TA_MAX_PAGES, 0
+        while page < cap:
+            page += 1
             body = self.get(path, {**(params or {}), "page": page})
             if body == []:  # the video list answers a bare [] for an empty lookup
                 return out, True
@@ -595,6 +596,9 @@ class TubeArchivist:
                 raise TAError(f"unexpected reply for {path}")
             out += body["data"]
             pag = body.get("paginate") or {}
+            size = pag.get("page_size")  # the user's UI setting in v0.6.1: the 10000 result window may take many pages
+            if isinstance(size, int) and not isinstance(size, bool) and size > 0:
+                cap = max(TA_MAX_PAGES, -(-TA_WINDOW // size))
             if pag.get("max_hits"):
                 if not cap_ok:
                     raise TAError(f"{path} has more results than the API's 10000 result window")
@@ -604,7 +608,7 @@ class TubeArchivist:
                 continue
             if not body["data"] or not pag.get("last_page"):
                 return out, not capped
-        raise TAError(f"{path} has more than {TA_MAX_PAGES} pages")
+        raise TAError(f"{path} has more than {cap} pages")
 
     def channels(self):
         return self.pages("/api/channel/")[0]
@@ -739,7 +743,7 @@ def ta_source(records):
     return Source(TA_SOURCE, lambda rel, _stem, known=None: parse_ta(by_rel[rel], known))
 
 
-def ta_collect(data, url, token, state=None):
+def ta_collect(data, url, token, state=None, accept_shrink=False):
     """Ask Tube Archivist which videos are music videos. Returns (files, Source, info) or exits before anything changes.
 
     Any Tube Archivist error refuses the whole run: the mirrors are built from all sources together, so a run without
@@ -769,10 +773,13 @@ def ta_collect(data, url, token, state=None):
         else:
             missing.append(src)
     prev = {src for src, _ino in (state.links.values() if state else ()) if src.startswith(TA_SOURCE + "/")}
-    if prev and ((sel["listed"] and not sel["channels_found"]) or len(sel["records"]) * 4 < len(prev)):
-        sys.exit(f"refusing: the state holds {len(prev)} Tube Archivist links but Tube Archivist selects only "
-                 f"{len(sel['records'])} videos ({sel['channels_found']} of {sel['listed']} listed channels found); "
-                 "nothing is changed, no link of any source is pruned")
+    if prev and not accept_shrink:
+        n, gone = len(sel["records"]), sel["listed"] and not sel["channels_found"]
+        if n * 4 < len(prev) or (gone and n < len(prev)):
+            chans = f" ({sel['channels_found']} of {sel['listed']} listed channels found)" if sel["listed"] else ""
+            sys.exit(f"refusing: the state holds {len(prev)} Tube Archivist links but Tube Archivist selects only "
+                     f"{n} videos{chans}; nothing is changed, no link of any source is pruned. "
+                     "If that is intended, run once with PRUNE_SHARE=1 (--max-prune-share 1)")
     if sel["records"] and not records:
         sys.exit(f"refusing: none of {len(missing)} selected Tube Archivist videos is on disk under {TA_SOURCE}/ "
                  "(unmounted dataset?); nothing is changed")
@@ -1253,7 +1260,8 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
     ta_info = None
     if getattr(a, "tubearchivist", None):
         ta_files, ta_src_, ta_info = ta_collect(data, a.tubearchivist, os.environ.get("TA_TOKEN"),
-                                                State.load(os.path.join(mirror, STATE)))
+                                                State.load(os.path.join(mirror, STATE)),
+                                                accept_shrink=a.max_prune_share >= 1)
         files, srcs = files + ta_files, srcs + [ta_src_]
         problems += ta_info["problems"]
     plex = plex_from(a)

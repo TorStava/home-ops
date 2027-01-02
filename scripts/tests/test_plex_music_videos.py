@@ -1129,9 +1129,25 @@ def test_ta_empty_selection_after_links_refuses_and_prunes_nothing(tmp_path, mon
 def test_ta_listed_channel_not_found_after_links_refuses(tmp_path, monkeypatch):
     data, vs = _linked_state_data(tmp_path, monkeypatch)
     (data / mv.TA_LIST).write_text("channel: Gone Channel\n")
+    FakeTA.plists = [playlist("MV: x", ["vid0", "vid1"])]  # the selection shrank too
     FakeTA.chan_list = [{"channel_id": "UCzzzz", "channel_name": "Other"}]
     with pytest.raises(SystemExit, match="0 of 1 listed channels"):
         run_ta(data, "apply", monkeypatch)
+
+
+def test_ta_missing_listed_channel_with_whole_selection_only_notes(tmp_path, monkeypatch):
+    data, vs = _linked_state_data(tmp_path, monkeypatch)
+    (data / mv.TA_LIST).write_text("channel: Typo Channel\n")
+    FakeTA.chan_list = [{"channel_id": "UCzzzz", "channel_name": "Other"}]
+    run_ta(data, "apply", monkeypatch)  # no refusal: all 8 playlist videos still selected
+
+
+def test_ta_shrink_is_accepted_with_a_lifted_prune_share(tmp_path, monkeypatch):
+    data, vs = _linked_state_data(tmp_path, monkeypatch)
+    FakeTA.plists = [playlist("MV: x", ["vid0"])]
+    with pytest.raises(SystemExit, match="PRUNE_SHARE=1"):
+        run_ta(data, "apply", monkeypatch)
+    run_ta(data, "apply", monkeypatch, max_prune_share=1)
 
 
 def test_ta_far_smaller_selection_after_links_refuses(tmp_path, monkeypatch):
@@ -1186,6 +1202,21 @@ def test_ta_all_videos_keeps_paging_when_max_hits_is_set_on_every_page(monkeypat
     assert len(out) == 10000 and complete is False and seen == list(range(1, 101))
     with pytest.raises(mv.TAError):
         ta.channel_videos("UC1")
+
+
+def test_ta_paging_follows_page_size_to_the_window(monkeypatch):
+    import json
+    seen = []
+
+    def fake(req, timeout):
+        page = int(req.full_url.rsplit("page=", 1)[1])
+        seen.append(page)
+        data = [{"n": page * 100 + i} for i in range(12)]
+        last = 834 if page < 834 else False
+        return FakeResp(json.dumps({"data": data, "paginate": {"page_size": 12, "max_hits": True, "last_page": last}}).encode())
+    monkeypatch.setattr(mv.urllib.request, "urlopen", fake)
+    out, complete = mv.TubeArchivist("http://ta.example", "tok").all_videos()
+    assert len(out) >= 10000 and complete is False and seen[-1] == 834
 
 
 def test_ta_client_paginates_sends_the_token_and_never_leaks_it(monkeypatch):
