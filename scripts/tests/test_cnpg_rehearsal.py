@@ -390,13 +390,26 @@ def preflight(tmp_path, existing="", context=None, only_shims=False, kind_name="
         (shims / t).chmod(0o755)
     log = tmp_path / "calls.jsonl"
     log.touch()
-    path = f"{shims}:{os.environ['PATH']}" if only_shims else f"{shims}:{real}:{os.environ['PATH']}"
+    # The host's PATH without any real cluster client (a CI runner has kubectl and helm in /usr/local/bin): every
+    # other command, linked into one folder.
+    system = tmp_path / "systembin"
+    system.mkdir()
+    for d in os.environ["PATH"].split(":"):
+        if not os.path.isdir(d):
+            continue
+        for t in os.listdir(d):
+            f = pathlib.Path(d) / t
+            if t in ("kubectl", "flux", "helm", "kind", "yq", "openssl") or (system / t).exists():
+                continue
+            if f.is_file() and os.access(f, os.X_OK):
+                (system / t).symlink_to(f)
+    path = f"{shims}:{real}:{system}"
     if only_shims:  # kind, yq and openssl still come from realbin, the clients only through the shims
         other = tmp_path / "otherbin"
         other.mkdir()
         for t in ("kind", "yq", "openssl"):
             (other / t).symlink_to(real / t)
-        path = f"{shims}:{other}:{os.environ['PATH']}"
+        path = f"{shims}:{other}:{system}"
     rules = [
         rule(r"config current-context", (context or f"kind-{kind_name}") + "\n"),
         rule(r"config view --minify", "https://127.0.0.1:40000"),
