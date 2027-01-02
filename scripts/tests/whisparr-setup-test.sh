@@ -13,16 +13,20 @@ command -v jq >/dev/null 2>&1 || { echo "FAIL whisparr-setup: jq missing (the te
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
+# Every argv word of curl or jq holding a test secret is recorded in $LEAK (outside $FIX, which setup wipes).
+LEAK=$tmp/argv-leak
+export LEAK
 # Stub: fixture file $FIX/<METHOD>_<path with / and ? as _>; code file with the same name + .code (default 200).
 cat >"$tmp/bin/curl" <<'STUB'
 #!/bin/sh
+for w in "$@"; do case $w in *wkey* | *pkey* | *skey* | *qpass*) printf 'curl: %s\n' "$w" >>"$LEAK" ;; esac; done
 method=GET
 data=
 url=
 while [ $# -gt 0 ]; do
   case $1 in
     -X) method=$2; shift ;;
-    -d) echo 'secret in argv' >>"$FIX/argv-leak"; data=$2; shift ;;
+    -d) echo 'curl: request body in -d' >>"$LEAK"; data=$2; shift ;;
     --data-binary) data=$(cat "${2#@}"); shift ;;
     -K) cfg=$(cat); case $cfg in url*) url=${cfg#*\"}; url=${url%\"*} ;; esac ;;
     -m | -H | -w) shift ;;
@@ -40,6 +44,14 @@ if [ -f "$FIX/$key" ]; then cat "$FIX/$key"; else echo '[]'; fi
 printf '\n%s\n' "$(cat "$FIX/$key.code" 2>/dev/null || echo 200)"
 STUB
 chmod +x "$tmp/bin/curl"
+# jq wrapper: records secret argv words, then runs the real jq.
+real_jq=$(command -v jq)
+cat >"$tmp/bin/jq" <<STUB
+#!/bin/sh
+for w in "\$@"; do case \$w in *wkey* | *pkey* | *skey* | *qpass*) printf 'jq: %s\\n' "\$w" >>"\$LEAK" ;; esac; done
+exec "$real_jq" "\$@"
+STUB
+chmod +x "$tmp/bin/jq"
 cat >"$tmp/bin/sleep" <<'STUB'
 #!/bin/sh
 exit 0
@@ -68,7 +80,8 @@ run() {
 setup
 run
 check "fresh: exit 0" 0 "$rc"
-check "fresh: root folder posted" 1 "$(grep -c '^POST /api/v3/rootfolder$' "$FIX/calls")"
+check "fresh: two root folders posted" 2 "$(grep -c '^POST /api/v3/rootfolder$' "$FIX/calls")"
+check "fresh: root folder paths (no parent)" "/mnt/whisparr/Sites /mnt/whisparr/JAV" "$(jq -sr 'map(.path) | join(" ")' "$FIX/body.POST__api_v3_rootfolder")"
 check "fresh: two clients posted" 2 "$(grep -c '^POST /api/v3/downloadclient$' "$FIX/calls")"
 check "fresh: app posted" 1 "$(grep -c '^POST /api/v1/applications$' "$FIX/calls")"
 check "fresh: sync posted" 1 "$(grep -c '^POST /api/v1/command$' "$FIX/calls")"
@@ -97,9 +110,9 @@ run
 check "sab category error: exit 1" 1 "$rc"
 check "sab category error: no client posted" 0 "$(grep -c '^POST /api/v3/downloadclient$' "$FIX/calls")"
 
-# 2. Everything present (renamed client, other root folder too): no write at all.
+# 2. Everything present (renamed client; the old parent root folder is left alone): no write at all, no delete.
 setup
-echo '[{"path":"/mnt/whisparr/"}]' >"$FIX/GET__api_v3_rootfolder"
+echo '[{"path":"/mnt/whisparr/Sites/"},{"path":"/mnt/whisparr/JAV"},{"path":"/mnt/whisparr"}]' >"$FIX/GET__api_v3_rootfolder"
 echo '[{"implementation":"QBittorrent","name":"My qbit"},{"implementation":"Sabnzbd","name":"SABnzbd"}]' >"$FIX/GET__api_v3_downloadclient"
 echo '[{"implementation":"Whisparr","name":"Whisparr"}]' >"$FIX/GET__api_v1_applications"
 run
@@ -123,6 +136,13 @@ setup
 echo 500 >"$FIX/POST__api_v3_rootfolder.code"
 run
 check "root folder error: exit 1" 1 "$rc"
+check "root folder error: says the directory must exist" 1 "$(grep -c 'directory must exist' "$tmp/out")"
+# One of the two present: only the other is posted.
+setup
+echo '[{"path":"/mnt/whisparr/JAV"}]' >"$FIX/GET__api_v3_rootfolder"
+run
+check "one root folder present: one post" 1 "$(grep -c '^POST /api/v3/rootfolder$' "$FIX/calls")"
+check "one root folder present: Sites posted" /mnt/whisparr/Sites "$(jq -sr '.[0].path' "$FIX/body.POST__api_v3_rootfolder")"
 setup
 echo '[]' >"$FIX/GET__api_v1_applications_schema"
 run
@@ -132,6 +152,6 @@ check "empty key: exit 1" 1 "$?"
 PATH="$tmp/bin:$PATH" WHISPARR_API_KEY=w PROWLARR_API_KEY=p SABNZBD_API_KEY=s QBITTORRENT_USERNAME='' QBITTORRENT_PASSWORD='' sh "$script" >"$tmp/out" 2>&1
 check "empty qbit login: exit 1" 1 "$?"
 
-check "no request body in curl argv" 0 "$(cat "$FIX/argv-leak" 2>/dev/null | wc -l | tr -d ' ')"
+check "no secret or request body in curl or jq argv" "" "$(cat "$LEAK" 2>/dev/null)"
 
 exit $fail

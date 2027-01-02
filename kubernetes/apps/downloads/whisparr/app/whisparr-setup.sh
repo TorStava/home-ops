@@ -1,13 +1,14 @@
 #!/bin/sh
 # Whisparr setup guard: creates what Whisparr and Prowlarr keep in their databases and Git cannot hold.
 # Idempotent. It only ADDS what is missing and never changes or deletes anything a user set:
-#   1. root folder /mnt/whisparr
+#   1. root folders /mnt/whisparr/Sites and /mnt/whisparr/JAV (not the parent; the directories must already exist)
 #   2. category "whisparr" in SABnzbd (Whisparr tests a client before saving it, and SABnzbd rejects an
 #      unknown category), then the download clients qBittorrent (with its login) and SABnzbd,
 #      matched by implementation or name
 #   3. Whisparr registered in Prowlarr Apps (full sync); an application sync runs only when it was added
 # Every failure exits non-zero with one line saying why (the Job then fails and KubeJobFailed fires).
-# The keys come from the environment (secretRef) and reach curl through stdin, never argv, never a log.
+# The keys come from the environment (secretRef). They reach curl through stdin and jq through its environment:
+# never a process argv, never a log.
 # Runbook: docs/runbooks/whisparr-library.md.
 
 : "${WHISPARR_URL:=http://whisparr.downloads.svc.cluster.local}"
@@ -16,7 +17,7 @@
 : "${QBITTORRENT_PORT:=80}"
 : "${SABNZBD_HOST:=sabnzbd.downloads.svc.cluster.local}"
 : "${SABNZBD_PORT:=80}"
-: "${WHISPARR_ROOT_FOLDER:=/mnt/whisparr}"
+: "${WHISPARR_ROOT_FOLDERS:=/mnt/whisparr/Sites /mnt/whisparr/JAV}" # space-separated, no spaces inside a path
 : "${WHISPARR_CATEGORY:=whisparr}"
 : "${WAIT_TRIES:=30}"
 : "${WAIT_SECONDS:=10}"
@@ -91,12 +92,16 @@ wait_for() { # name, then the api function
 
 ensure_root_folder() {
   wapi GET /api/v3/rootfolder || die "cannot list root folders (HTTP $API_CODE)"
-  _n=$(printf '%s' "$API_BODY" | jq --arg p "$WHISPARR_ROOT_FOLDER" '[.[] | select((.path | rtrimstr("/")) == $p)] | length') ||
-    die "cannot read the root folder list"
-  if [ "$_n" -gt 0 ]; then log "root folder $WHISPARR_ROOT_FOLDER present"; return 0; fi
-  wapi POST /api/v3/rootfolder "$(jq -cn --arg p "$WHISPARR_ROOT_FOLDER" '{path: $p}')" ||
-    die "cannot add root folder $WHISPARR_ROOT_FOLDER (HTTP $API_CODE)"
-  log "root folder $WHISPARR_ROOT_FOLDER added"
+  _list=$API_BODY
+  for _rf in $WHISPARR_ROOT_FOLDERS; do
+    _n=$(printf '%s' "$_list" | jq --arg p "$_rf" '[.[] | select((.path | rtrimstr("/")) == $p)] | length') ||
+      die "cannot read the root folder list"
+    if [ "$_n" -gt 0 ]; then log "root folder $_rf present"; continue; fi
+    # Whisparr refuses a path that does not exist, so a fresh NAS dataset needs the directory first.
+    wapi POST /api/v3/rootfolder "$(jq -cn --arg p "$_rf" '{path: $p}')" ||
+      die "cannot add root folder $_rf (HTTP $API_CODE); the directory must exist on the library dataset (create it on the NAS, see docs/runbooks/whisparr-library.md)"
+    log "root folder $_rf added"
+  done
 }
 
 # Creates the SABnzbd category when it is not listed (idempotent).
@@ -125,9 +130,11 @@ ensure_client() {
   if [ "$_have" -gt 0 ]; then log "download client $_name present"; return 0; fi
   _base=$(printf '%s' "$SCHEMA" | jq -c --arg i "$_impl" '[.[] | select(.implementation == $i)] | first // empty')
   [ -n "$_base" ] || die "Whisparr has no $_impl download client type"
-  _want=$(printf '%s' "$_base" | jq -c --arg n "$_name" --arg h "$_host" --argjson p "$_port" \
-    --arg k "$_key" --arg u "$_user" --arg pw "$_pass" --arg c "$WHISPARR_CATEGORY" '
-    . + {name: $n, enable: true}
+  # Key, user and password reach jq through its environment (env.NAME), not its argv.
+  _want=$(printf '%s' "$_base" | WS_KEY=$_key WS_USER=$_user WS_PASS=$_pass jq -c --arg n "$_name" --arg h "$_host" \
+    --argjson p "$_port" --arg c "$WHISPARR_CATEGORY" '
+    env.WS_KEY as $k | env.WS_USER as $u | env.WS_PASS as $pw
+    | . + {name: $n, enable: true}
     | (if has("removeCompletedDownloads") then .removeCompletedDownloads = true else . end)
     | .fields |= map(
         if .name == "host" then .value = $h
@@ -159,8 +166,9 @@ ensure_prowlarr_app() {
   papi GET /api/v1/applications/schema || die "cannot read the Prowlarr application schema (HTTP $API_CODE)"
   _base=$(printf '%s' "$API_BODY" | jq -c '[.[] | select(.implementation == "Whisparr")] | first // empty')
   [ -n "$_base" ] || die "Prowlarr has no Whisparr application type"
-  _want=$(printf '%s' "$_base" | jq -c --arg w "$WHISPARR_URL" --arg p "$PROWLARR_URL" --arg k "$WHISPARR_API_KEY" '
-    . + {name: "Whisparr", syncLevel: "fullSync"}
+  _want=$(printf '%s' "$_base" | WS_KEY=$WHISPARR_API_KEY jq -c --arg w "$WHISPARR_URL" --arg p "$PROWLARR_URL" '
+    env.WS_KEY as $k
+    | . + {name: "Whisparr", syncLevel: "fullSync"}
     | .fields |= map(
         if .name == "prowlarrUrl" then .value = $p
         elif .name == "baseUrl" then .value = $w

@@ -9,7 +9,7 @@ APPS = Path(__file__).resolve().parents[2] / "kubernetes/apps/downloads"
 
 RELEASES = [
     "bazarr/subgen", "flaresolverr/app", "jellyseerr/app", "lidarr/app",
-    "maintainerr/app", "plex-courses/app", "prowlarr/app", "qbittorrent/app",
+    "maintainerr/app", "plex-courses/app", "plex-music-videos/app", "prowlarr/app", "qbittorrent/app",
     "radarr/app", "radarr-4k/app", "recyclarr/app", "sabnzbd/app",
     "sonarr/app", "sonarr-4k/app", "tautulli/app", "tdarr/app",
     "tdarr/inform", "tdarr/node", "tubearchivist/app",

@@ -34,7 +34,7 @@ spec:
               allowPrivilegeEscalation: false
             image:
               repository: mccloud/subgen
-              tag: 2026.12.19-cpu@sha256:08be02154144aaf5c5797b1689f546cb8889835c2e6964e3c1c1e6cc9eabc34f
+              tag: 2026.12.21-cpu@sha256:929b762306f0572f3ccf614f8def78bf86f2e0102aa1764e6f5fdeb9e92414e9
             env:
               TZ: "${TIMEZONE}"
 
@@ -46,7 +46,7 @@ spec:
               CLEAR_VRAM_ON_COMPLETE: true
               SUBGEN_KWARGS: '{"temperature": 0, "beam_size": 5, "no_speech_threshold": 0.8, "condition_on_previous_text": False, "suppress_blank": True, "vad_filter": True, "vad_parameters": {"min_silence_duration_ms": 500}}'
 
-              PROCESS_ADDED_MEDIA: true
+              PROCESS_ADDED_MEDIA: false
               PROCESS_MEDIA_ON_PLAY: true
               PLEX_QUEUE_NEXT_EPISODE: true
               PLEX_QUEUE_SEASON: true

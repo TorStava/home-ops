@@ -1,0 +1,153 @@
+---
+# Sonarr queue guard (docs/runbooks/sonarr-queue-guard.md): removes and blocklists fake releases that
+# Sonarr blocked at import (executables or scripts, archive-only, sample-only) and sweeps blocked torrents
+# that need no import once qBittorrent reports them seeded. Dry run until SONARR_GUARD_DRYRUN is "0".
+# Exits 0 and skips when Sonarr gives no HTTP answer (KEDA scales it to 0 when the NAS is down).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sonarr-queue-guard
+spec:
+  schedule: "41 * * * *"
+  timeZone: ${TIMEZONE}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      # Below the hourly interval, so a failed run does not keep KubeJobFailed firing for a day (#1821).
+      ttlSecondsAfterFinished: 3300
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            seccompProfile: { type: RuntimeDefault }
+            runAsNonRoot: true
+            runAsUser: 568
+            runAsGroup: 568
+          containers:
+            - name: guard
+              # Same pinned Python image as radarr-sweep and plex-courses.
+              image: docker.io/library/python:3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
+              command: ["python3", "/scripts/sonarr-queue-guard"]
+              env:
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: TZ
+                  value: ${TIMEZONE}
+                # "0" turns removing on; anything else is a dry run (log only).
+                - name: SONARR_GUARD_DRYRUN
+                  value: "0"
+                - name: GUARD_NAME
+                  value: Sonarr
+                - name: SONARR_URL
+                  value: http://sonarr.downloads.svc.cluster.local
+                - name: SONARR_API_KEY
+                  valueFrom:
+                    secretKeyRef: { name: sonarr-secret, key: SONARR__AUTH__APIKEY }
+                - name: QBITTORRENT_URL
+                  value: http://qbittorrent.downloads.svc.cluster.local
+                - name: NTFY_URL
+                  value: http://ntfy.self-hosted.svc.cluster.local:8080
+                - name: NTFY_TOPIC
+                  value: downloads
+              envFrom:
+                - secretRef:
+                    name: sonarr-queue-guard
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - { name: script, mountPath: /scripts, readOnly: true }
+          volumes:
+            - name: script
+              configMap:
+                name: sonarr-queue-guard
+---
+# The same guard for Sonarr 4K: same qBittorrent, same import blocking, its own API key. Six minutes after
+# the Sonarr run, so the two never act on qBittorrent at once. The script, qBittorrent login and ntfy token
+# are shared (ConfigMap and Secret sonarr-queue-guard).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sonarr-4k-queue-guard
+spec:
+  schedule: "47 * * * *"
+  timeZone: ${TIMEZONE}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 600
+      # Below the hourly interval, so a failed run does not keep KubeJobFailed firing for a day (#1821).
+      ttlSecondsAfterFinished: 3300
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            seccompProfile: { type: RuntimeDefault }
+            runAsNonRoot: true
+            runAsUser: 568
+            runAsGroup: 568
+          containers:
+            - name: guard
+              # Same pinned Python image as radarr-sweep and plex-courses.
+              image: docker.io/library/python:3.15.3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
+              command: ["python3", "/scripts/sonarr-queue-guard"]
+              env:
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: TZ
+                  value: ${TIMEZONE}
+                # "0" turns removing on; anything else is a dry run (log only).
+                - name: SONARR_GUARD_DRYRUN
+                  value: "1"
+                - name: GUARD_NAME
+                  value: Sonarr 4K
+                - name: SONARR_URL
+                  value: http://sonarr-4k.downloads.svc.cluster.local
+                - name: SONARR_API_KEY
+                  valueFrom:
+                    secretKeyRef: { name: sonarr-4k-secret, key: SONARR__AUTH__APIKEY }
+                - name: QBITTORRENT_URL
+                  value: http://qbittorrent.downloads.svc.cluster.local
+                - name: NTFY_URL
+                  value: http://ntfy.self-hosted.svc.cluster.local:8080
+                - name: NTFY_TOPIC
+                  value: downloads
+              envFrom:
+                - secretRef:
+                    name: sonarr-queue-guard
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 128Mi
+              volumeMounts:
+                - { name: script, mountPath: /scripts, readOnly: true }
+          volumes:
+            - name: script
+              configMap:
+                name: sonarr-queue-guard

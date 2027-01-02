@@ -55,7 +55,9 @@ names are exactly the listed ones.
 Empty and comment-only YAML documents in the render, and the stray `Pulled:`/`Digest:` document
 flux-local emits for each OCI chart, are dropped before validation. A nonempty document with no `kind` is not: kubeconform reports it and the check fails. A line that no
 longer matches anything fails the check; delete it. To allow a new failure, first decide whether it is
-real: fix it if so, and list it only when the render, not the manifest, is wrong.
+real: fix it if so, and list it only when the render, not the manifest, is wrong. A new line also
+needs the expected list in `test_repo_allowlist_only_exempts_pushsecret_selector` in
+`scripts/tests/test_kubeconform.py` updated, or the script tests fail.
 
 The remaining exception is the `lets-encrypt-tls` PushSecret. Flux expands
 `${SECRET_DOMAIN/./-}` in the secret name, but flux-local leaves the expression in place.
@@ -65,10 +67,13 @@ test when flux-local supports the replacement.
 
 ## Fixture types
 
-The checker substitutes the fixture values into YAML text after flux-local has dropped the original
-quotes. Both fixture copies in the Flux Local workflow need inner quotes for KEDA trigger metadata
-and CNPG `max_connections`. For example, `SCALER_THRESHOLD: '"80"'` inserts `"80"` so the YAML
-parser reads a string. `CNPG_DISABLED_SERVICES` supplies the component's default list as YAML text.
+`check-kubeconform.py check` substitutes the fixture values into the YAML text; neither flux-local nor
+kubeconform does. flux-local puts a `..PLACEHOLDER_<KEY>..` marker in place of each value and writes
+the render without the manifest's original quotes. The first fixture copy in the Flux Local workflow,
+the one the script reads, needs inner quotes for KEDA trigger metadata and CNPG `max_connections`.
+For example, `SCALER_THRESHOLD: '"80"'` inserts `"80"` so the YAML parser reads a string.
+`CNPG_DISABLED_SERVICES` supplies the component's default list as YAML text. The second copy, in the
+diff job, keeps the same quotes only so the 2 copies keep the same values.
 These fields now go through schema validation without exceptions.
 
 ## Container security settings

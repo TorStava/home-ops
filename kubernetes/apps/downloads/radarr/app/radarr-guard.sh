@@ -108,20 +108,26 @@ state_bump() {
   [ "$(state_count "$1")" -gt "$_old" ]
 }
 
-# The "grabbed" history record with exactly this download id; empty id or no match gives nothing.
-grabbed_history_id() {
+# The "grabbed" history record with exactly this download id, printed as "ID SOURCE" (SOURCE is the
+# record's data.releaseSource, empty when absent); empty id or no match gives nothing.
+grabbed_history_record() {
   api GET "/api/v3/history/movie?movieId=$1&eventType=1" || return 1
   command -v jq >/dev/null 2>&1 || return 1
   [ -n "$2" ] || return 1
   printf '%s' "$API_BODY" | jq -r --arg d "$2" \
-    'map(select((.downloadId // "") == $d)) | sort_by(.date) | last | .id // empty'
+    'map(select((.downloadId // "") == $d)) | sort_by(.date) | last
+     | if (.id // null) == null then empty else "\(.id) \(.data.releaseSource // "")" end'
 }
 
-# redownload_problem: prints why Radarr would not fetch a replacement after a delete, empty when it
-# would. Radarr unmonitors a movie whose file is deleted through the API when
-# autoUnmonitorPreviouslyDownloadedMovies is on, and skips the search after a failed download
-# when autoRedownloadFailed is off. Unreadable settings count as a problem (fail-safe).
+# redownload_problem SOURCE MONITORED: prints why Radarr would not fetch a replacement after a delete,
+# empty when it would. Radarr unmonitors a movie whose file is deleted through the API when
+# autoUnmonitorPreviouslyDownloadedMovies is on, never searches an unmonitored movie, and skips the
+# search after a failed download when autoRedownloadFailed is off, or, for a release grabbed by
+# interactive search (SOURCE InteractiveSearch), when autoRedownloadFailedFromInteractiveSearch is off.
+# An unknown SOURCE is treated as interactive. Unreadable settings count as a problem (fail-safe).
 redownload_problem() {
+  _src=$1
+  _mon=$2
   command -v jq >/dev/null 2>&1 || { echo "jq missing, cannot read the Radarr settings"; return 0; }
   api GET /api/v3/config/mediamanagement || { echo "cannot read Media Management settings (HTTP $API_CODE)"; return 0; }
   _un=$(printf '%s' "$API_BODY" | jq -r '.autoUnmonitorPreviouslyDownloadedMovies | if . == null then empty else tostring end')
@@ -131,7 +137,13 @@ redownload_problem() {
   _prob=
   [ "$_un" = false ] || _prob="Unmonitor Deleted Movies is on or unknown (the movie would stay unmonitored and never be searched)"
   [ "$_re" = true ] || _prob="${_prob:+$_prob; }Redownload Failed is off or unknown (no new search would start)"
-  [ "$_ri" = true ] || _prob="${_prob:+$_prob; }Redownload Failed from Interactive Search is off or unknown (a manually grabbed release would not be replaced)"
+  [ "$_mon" != false ] || _prob="${_prob:+$_prob; }the movie is unmonitored (no new search would start)"
+  case $_src in
+    '' | InteractiveSearch)
+      [ "$_ri" = true ] ||
+        _prob="${_prob:+$_prob; }Redownload Failed from Interactive Search is off or unknown and the release came from interactive search or an unknown source (no new search would start)"
+      ;;
+  esac
   printf '%s\n' "$_prob"
 }
 
@@ -146,8 +158,11 @@ guard_run() {
   path=${radarr_moviefile_path:-}
   title=${radarr_movie_title:-movie $mid}
   expected=${GUARD_TEST_RUNTIME:-} # test override only: Radarr sets no runtime variable
+  monitored= # the movie's .monitored from the API, empty when not fetched
   dry=1
   [ "${RADARR_GUARD_DRYRUN:-1}" != 0 ] || dry=0
+  pfx="Radarr guard"
+  [ "$dry" = 0 ] || pfx="Radarr guard (dry run)"
   mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || true
 
   if [ -z "$mid" ] || [ -z "$path" ] || [ -z "$fid" ]; then
@@ -167,6 +182,7 @@ guard_run() {
     # Radarr's event has no runtime: ask the API
     if api GET "/api/v3/movie/$mid" && command -v jq >/dev/null 2>&1; then
       expected=$(printf '%s' "$API_BODY" | jq -r '.runtime // empty')
+      monitored=$(printf '%s' "$API_BODY" | jq -r '.monitored | if . == null then empty else tostring end')
     fi
     ;;
   esac
@@ -177,54 +193,56 @@ guard_run() {
   summary="$title: file is $((actual / 60)) min, expected $expected min"
   case $GUARD_MAX_DELETES in
     '' | *[!0-9]*)
-      notify "Radarr guard: short file, not removed" "$summary. GUARD_MAX_DELETES is not a number, so nothing was deleted. Check it by hand."
+      notify "$pfx: short file, not removed" "$summary. GUARD_MAX_DELETES is not a number, so nothing was deleted. Check it by hand."
       log "$title: GUARD_MAX_DELETES is not a number; nothing deleted"
       return 0
       ;;
   esac
   count=$(state_count "$mid")
   if [ "$count" -ge "$GUARD_MAX_DELETES" ]; then
-    notify "Radarr guard: keeping a short file" "$summary. Already deleted $count releases for this movie; keeping this one. Check it by hand."
+    notify "$pfx: keeping a short file" "$summary. Already deleted $count releases for this movie; keeping this one. Check it by hand."
     log "$title: retry cap reached ($count); kept"
     return 0
   fi
-  hid=$(grabbed_history_id "$mid" "${radarr_download_id:-}") || hid=
+  grab=$(grabbed_history_record "$mid" "${radarr_download_id:-}") || grab=
+  hid=${grab%% *}
+  src=${grab#* }
   if [ -z "$hid" ]; then
-    notify "Radarr guard: short file, not removed" "$summary. No grab record found to blocklist, so nothing was deleted. Check it by hand."
+    notify "$pfx: short file, not removed" "$summary. No grab record found to blocklist, so nothing was deleted. Check it by hand."
     log "$title: no grabbed history record; nothing deleted"
     return 0
   fi
-  problem=$(redownload_problem)
+  problem=$(redownload_problem "$src" "$monitored")
   if [ "$dry" = 1 ]; then
     if [ -n "$problem" ]; then
-      notify "Radarr guard (dry run)" "$summary. Would NOT delete: $problem. Fix the setting before going live."
+      notify "$pfx: short file, would not remove" "$summary. Would NOT delete: $problem. Fix the setting or monitor the movie before going live."
       log "$title: dry run, live mode would refuse: $problem"
     else
-      notify "Radarr guard (dry run)" "$summary. Would delete the file, blocklist the release and search again."
+      notify "$pfx: fake release found" "$summary. Would delete the file, blocklist the release and search again."
       log "$title: dry run, would delete file $fid and mark history $hid failed"
     fi
     return 0
   fi
   if [ -n "$problem" ]; then
-    notify "Radarr guard: short file, not removed" "$summary. Not deleted: $problem. Fix the setting or handle the file by hand."
+    notify "$pfx: short file, not removed" "$summary. Not deleted: $problem. Fix the setting, monitor the movie, or handle the file by hand."
     log "$title: not deleted, $problem"
     return 0
   fi
   if ! state_bump "$mid"; then
-    notify "Radarr guard: short file, not removed" "$summary. The retry counter could not be written, so nothing was deleted. Check it by hand."
+    notify "$pfx: short file, not removed" "$summary. The retry counter could not be written, so nothing was deleted. Check it by hand."
     log "$title: retry counter not writable; nothing deleted"
     return 0
   fi
   if ! api DELETE "/api/v3/moviefile/$fid"; then
-    notify "Radarr guard: delete failed" "$summary. Deleting the file failed (HTTP $API_CODE). Nothing else was done."
+    notify "$pfx: delete failed" "$summary. Deleting the file failed (HTTP $API_CODE). Nothing else was done."
     log "$title: delete file $fid failed (HTTP $API_CODE)"
     return 0
   fi
   if api POST "/api/v3/history/failed/$hid"; then
-    notify "Radarr guard: fake release removed" "$summary. Deleted and blocklisted; Radarr searches the next release ($((count + 1)) of $GUARD_MAX_DELETES)."
+    notify "$pfx: fake release removed" "$summary. Deleted and blocklisted; Radarr searches the next release ($((count + 1)) of $GUARD_MAX_DELETES)."
     log "$title: deleted file $fid and blocklisted history $hid"
   else
-    notify "Radarr guard: blocklist failed" "$summary. The file is deleted but blocklisting failed (HTTP $API_CODE). Blocklist the release by hand."
+    notify "$pfx: blocklist failed" "$summary. The file is deleted but blocklisting failed (HTTP $API_CODE). Blocklist the release by hand."
     log "$title: file $fid deleted, mark-failed on $hid failed (HTTP $API_CODE)"
   fi
   return 0

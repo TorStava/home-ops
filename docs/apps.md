@@ -21,6 +21,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | lidarr | downloads | lidarr | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | maintainerr | downloads | maintainerr | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
 | plex-courses | downloads | python | — | no | no | — |
+| plex-music-videos | downloads | python | — | no | no | — |
 | prowlarr | downloads | prowlarr | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | qbittorrent | downloads | git-sync, gluetun, go-socks5-proxy, qbittorrent | internal | yes | yes | kube-system/generic-device-plugin, observability/keda, volsync-system/volsync |
 | radarr | downloads | radarr | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
