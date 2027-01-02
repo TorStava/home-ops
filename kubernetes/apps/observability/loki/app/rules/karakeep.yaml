@@ -1,25 +1,21 @@
----
 groups:
   - name: karakeep
     rules:
+      # Messages come from Karakeep's crawlerWorker.ts ("Discarding page archive") and parseSubprocess.ts
+      # ("Parse subprocess OOM killed"). Alert text is static on purpose: it never repeats a log line.
       - alert: KarakeepArchiveDiscarded
-        expr: |
-          sum by (app) (count_over_time({namespace="self-hosted", app="karakeep"} |= "Discarding page archive"[1h])) > 0
-        for: 5m
-        annotations:
-          summary: >-
-            {{ $labels.app }} saved a page without an offline copy: it exceeded
-            CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB
+        expr: sum(count_over_time({namespace="self-hosted", app="karakeep"} |= "Discarding page archive" [1h])) > 0
         labels:
           severity: warning
-
+          app: karakeep
+        annotations:
+          summary: Karakeep saved a page without an offline copy
+          description: Karakeep discarded a page archive in the last hour because it exceeded CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB. See docs/runbooks/karakeep-ai.md.
       - alert: KarakeepCrawlerOOM
-        expr: |
-          sum by (app) (count_over_time({namespace="self-hosted", app="karakeep"} |= "Parse subprocess OOM killed"[1h])) > 0
-        for: 5m
-        annotations:
-          summary: >-
-            {{ $labels.app }} crawler parse subprocess was OOM killed
-            (CRAWLER_PARSER_MEM_LIMIT_MB or the pod memory limit is too low)
+        expr: sum(count_over_time({namespace="self-hosted", app="karakeep"} |= "Parse subprocess OOM killed" [1h])) > 0
         labels:
           severity: warning
+          app: karakeep
+        annotations:
+          summary: Karakeep crawler parse subprocess was OOM killed
+          description: The Karakeep crawler parse subprocess ran out of memory in the last hour (CRAWLER_PARSER_MEM_LIMIT_MB or the container limit is too low). See docs/runbooks/karakeep-ai.md.

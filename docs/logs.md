@@ -74,7 +74,7 @@ all severity `warning`, each firing on any matching line in the last hour:
 | `SlektlyNoticePassFailed` | `mail notice pass failed` |
 | `DirectGatewayErrorBurst` | one client address got over 30 answers with status 401 or 404 from the direct gateway in 10 minutes (`rules/direct-gateway.yaml`) |
 | `AuthentikFailedLoginBurst` | 10 or more `login_failed` events from Authentik in 10 minutes (`rules/cluster-logs.yaml`) |
-| `AppLogOutOfMemory` | any line with "out of memory", `OutOfMemory` or "oom kill" in any pod's log (Loki and Grafana left out) in 10 minutes (Karakeep's `Parse subprocess OOM killed` is left out: `KarakeepCrawlerOOM` covers it) |
+| `AppLogOutOfMemory` | any line with "out of memory", `OutOfMemory` or "oom kill" in any pod's log (Loki and Grafana left out) in 10 minutes. Karakeep is matched separately: its `Parse subprocess OOM killed` and V8 `JavaScript heap out of memory` lines are left out because `KarakeepCrawlerOOM` covers the crawler parser. Trade-off: a heap OOM of Karakeep's main process logs the same V8 line, so it shows only as a restart |
 | `KarakeepArchiveDiscarded` | `Discarding page archive` from Karakeep (`namespace="self-hosted"`, `app="karakeep"`, `rules/karakeep.yaml`; runbook in `docs/runbooks/karakeep-ai.md`) |
 | `KarakeepCrawlerOOM` | `Parse subprocess OOM killed` from Karakeep (same file and runbook) |
 | `AppPanicOrFatal` | any line with `panic` or the word `fatal` in Slektly, Afterword or Turvis in 10 minutes |
