@@ -792,3 +792,36 @@ def test_prune_refusal_after_an_artist_rename_records_nothing_later(tmp_path, mo
     run(data, "apply", monkeypatch)
     assert not (data / mv.HIDDEN).exists()
     assert not (data / mv.RUNNING).exists()
+
+
+def test_pilot_rename_then_revert_is_not_a_deletion(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
+    run(data, "pilot", monkeypatch)  # folder Madonna -> Madonna!, state.links still name Madonna/
+    assert tv(data, "Madonna!").exists() and not tv(data, "Madonna").exists()
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna\n")  # back to the name the last apply used
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert list(tv(data, "Madonna").glob("Season */*.mkv"))
+    assert not tv(data, "Madonna!").exists()
+
+
+def test_crashed_rename_then_pilot_then_revert_is_not_a_deletion(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
+    (data / mv.RUNNING).touch()  # an apply renamed, then died
+    tv(data, "Madonna").rename(tv(data, "Madonna!"))
+    run(data, "pilot", monkeypatch)  # clears the marker, saves the new names
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna\n")
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert list(tv(data, "Madonna").glob("Season */*.mkv"))
+
+
+def test_real_delete_still_counts_after_a_rename_apply(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
+    run(data, "apply", monkeypatch)
+    tv(data, "Madonna!", "Season 9999", "s9999e001.mkv").unlink()
+    run(data, "apply", monkeypatch)
+    assert f"all\t{VOGUE}\t" in hidden_file(data)

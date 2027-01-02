@@ -54,7 +54,7 @@ OVERRIDES = "_plex/music-videos-overrides.tsv"
 MARKER = ".plex-music-videos-mirror"
 STATE = ".plex-music-videos-state.tsv"
 HIDDEN = "_plex/music-videos-hidden.tsv"
-RUNNING = "_plex/.music-videos.running"  # present while a run changes the mirrors; left behind by a crash
+RUNNING = "_plex/.music-videos.running"  # present while a run changes the mirrors; left behind by a crash or a refused apply
 UNKNOWN_SEASON = 9999
 UNKNOWN_TITLE = "Unknown year"
 SAMPLES = 15
@@ -589,7 +589,18 @@ def _mirror_usable(root):
     return any(pc.is_video(f) for _r, _d, fs in os.walk(root, onerror=fail) for f in fs)
 
 
-def find_deleted(data, state, entries, glinks, mirror, glob_, limit):
+def _folder_unchanged(state, plan_names, akey, tgt):
+    """True when the artist folder the tool last linked `tgt` into is still the folder on disk, under the planned name.
+
+    state.names is what the last run (apply or pilot) renamed the folders to; the recorded link target only moves on
+    apply. A pilot rename, a crashed or refused apply, or a rename still pending leave the two apart: then a missing
+    link says nothing about Plex, so it does not count.
+    """
+    cur = state.names.get(akey)
+    return cur is not None and cur == plan_names.get(akey) and tgt.split("/", 1)[0] == fsname(cur)
+
+
+def find_deleted(data, state, entries, glinks, mirror, glob_, limit, plan_names=None):
     """Links this tool made earlier that are gone while their source is unchanged: {'hidden': {src: kind}, 'notes', 'refused': [msg]}.
 
     A link counts only when the current plan wants the very same target for the same source, and the source is the
@@ -599,6 +610,7 @@ def find_deleted(data, state, entries, glinks, mirror, glob_, limit):
     skipped. Too many links gone at once is refused (see DELETE_HANDFUL, SMALL_MIRROR, `limit`).
     """
     info = {e["src"]: e for e in entries}
+    plan_names = {e["akey"]: e["artist_name"] for e in entries} if plan_names is None else plan_names
     kinds = {"M": ("the TV Shows mirror", mirror, {e["target"]: e["src"] for e in entries}),
              "G": ("the global folder", glob_, {t: s for t, (s, _k) in glinks.items()})}
     gone, refused = {"M": [], "G": []}, []
@@ -606,6 +618,8 @@ def find_deleted(data, state, entries, glinks, mirror, glob_, limit):
         check = []
         for (k, tgt), (src, ino) in sorted(state.links.items()):
             if k != kind or wanted.get(tgt) != src:
+                continue
+            if kind == "M" and not _folder_unchanged(state, plan_names, info[src]["akey"], tgt):
                 continue
             st = _stat_or_none(os.path.join(data, src))
             if st and stat.S_ISREG(st.st_mode) and st.st_ino == ino:
@@ -964,7 +978,7 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
         print("an earlier run did not finish: no deletion in Plex is recorded in this run")
     else:
         found = find_deleted(data, state, plan["entries"], global_links(plan["entries"])[0], mirror, glob_,
-                             getattr(a, "max_delete_share", MAX_DELETE_SHARE))
+                             getattr(a, "max_delete_share", MAX_DELETE_SHARE), plan["state"].names)
         if found["refused"] and a.mode == "apply":
             sys.exit("refusing: " + " ".join(found["refused"]))
         for msg in found["refused"]:
