@@ -39,7 +39,7 @@ spec:
                   volumeClaimTemplate: Object.spec.template.spec.volumes.ephemeral.volumeClaimTemplate{
                     spec: Object.spec.template.spec.volumes.ephemeral.volumeClaimTemplate.spec{
                       accessModes: ['ReadWriteOnce'],
-                      storageClassName: 'openebs-zfs-16k',
+                      storageClassName: 'openebs-zfs-16k-scratch',
                       resources: Object.spec.template.spec.volumes.ephemeral.volumeClaimTemplate.spec.resources{
                         requests: {'storage': v.name == 'tmp' ? '20Gi' : '2Gi'}
                       }

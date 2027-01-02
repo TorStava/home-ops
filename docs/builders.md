@@ -16,7 +16,7 @@ Before merge, provision the `BUILDERS_*_DOMAIN` keys in the cluster-wide secret 
 
 ## Scratch pool
 
-Dedicated ZFS-backed build and runner scratch lives on `zfspv-scratch`, a mirror of two disks
+Dedicated ZFS-backed build, runner and Trivy scratch lives on `zfspv-scratch`, a mirror of two disks
 with ashift 12, LZ4 compression, atime disabled, xattr set to `sa` and a legacy mountpoint.
 Use `openebs-zfs-16k-scratch` (16k record size) or `openebs-zfs-128k-scratch` (128k record size)
 for rebuildable scratch PVCs. Both classes are thin-provisioned with a Delete reclaim policy.
@@ -33,7 +33,8 @@ and compare them with the `zfs list` values. `ScratchPoolMetricsMissing` warns w
 capacity metric (free or used bytes) has been absent for 15 minutes. Check pool import and health, OpenEBS discovery
 and kube-state-metrics access and configuration.
 
-If the scratch pool needs to be rolled back or rebuilt, drain builder and runner jobs, revert the
+If the scratch pool needs to be rolled back or rebuilt, drain builder and runner jobs and
+[suspend Trivy and drain its pods](trivy-operator.md#resuming-after-a-suspend). Revert the
 workload storage changes and delete the disposable scratch claims. Wait for their PVs and datasets
 to be reclaimed. Verify the pool contains only rebuildable data, then rebuild it:
 
@@ -156,7 +157,7 @@ changes to its owner for builder, reviewer and test Jobs that use the builder im
 
 4. Check the Job template for any other disk-backed scratch emptyDirs. Replace each with its
    own private subdirectory of `builders-work`, prepared by the same init container and mounted
-   with `subPathExpr`, or a per-pod generic ephemeral PVC using `openebs-zfs-16k` if isolation or a
+   with `subPathExpr`, or a per-pod generic ephemeral PVC using `openebs-zfs-16k-scratch` if isolation or a
    capacity limit is required. Avoid mounting over system directories with preinstalled binaries.
    Retain the current ephemeral-storage limits for logs and residual writable-layer use. PVC
    scratch usage is outside those limits. Avoid setting a pod-level `fsGroup` on the shared claim,

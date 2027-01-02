@@ -44,7 +44,7 @@ spec:
                     volumeClaimTemplate:
                       spec:
                         accessModes: [ReadWriteOnce]
-                        storageClassName: openebs-zfs-16k
+                        storageClassName: openebs-zfs-16k-scratch
                         resources:
                           requests:
                             storage: 5Gi
@@ -68,7 +68,7 @@ spec:
           volumeClaimTemplate:
             spec:
               accessModes: [ReadWriteOnce]
-              storageClassName: openebs-zfs-16k
+              storageClassName: openebs-zfs-16k-scratch
               resources:
                 requests:
                   storage: 1Gi
