@@ -271,3 +271,81 @@ once you have checked that its `claimRef` names the scratch namespace.
 
 If you took a manual `Backup` in step 1, you can keep it. Retention removes it from the bucket after 30 days, and the
 plugin then removes the object.
+
+## Roll back a Turvis pin
+
+Use this when a Turvis pin shipped a migration, the new image is unusable and fixing forward is not possible. The
+previous image cannot run on the migrated schema, so re-pinning it alone does not help. You restore the backup taken
+before the pin into a new cluster, pin the old image back and point the app at the new cluster. The backup is named
+`turvis-pre-<sha>`, where `<sha>` is the pin being rolled back.
+
+`postgres-turvis` holds two databases, `turvis` and `keycloak`. Both roll back together.
+
+### What you lose
+
+Everything written after the backup is lost, in both databases: Turvis data, and Keycloak users, sessions and
+changes. Before you start, export what you need from the running cluster (for example with `pg_dump` of the tables
+in question, saved outside the repo). The export cannot be loaded into the restored database blindly, because the
+schemas differ. Read it and re-enter what matters.
+
+### What comes back
+
+A restore brings back the old state of Keycloak's access records. This is a security matter, not only lost data:
+
+- **Passwords.** Keycloak changes a password in place: the credential keeps its id, and gets a new secret and a new
+  `created_date`. A password changed, revoked or leaked after the backup therefore comes back as the old hash. A
+  person who reset a password after the backup can no longer sign in with the new one, and anyone who knew the old
+  one can.
+- **Identity provider links** removed after the backup come back.
+- **Group role mappings** removed after the backup come back, so a group can have access again that you took away.
+
+No script checks for this. You do it by hand, and public sign-in stays closed until you are done (step 7).
+
+### Steps
+
+Work from a branch and a PR for the Git changes. Do not print secret values. Keep the old cluster until step 8.
+
+1. **Close public sign-in.** Take the public route or the sign-in entry point out of service, in the way the
+   deployment already provides, and check from outside that it is closed. Do not reopen before step 7.
+2. **Scale the app down.** Suspend the Kustomizations and HelmReleases of `turvis` and `turvis-keycloak`, then scale
+   `turvis-web`, `turvis-scheduler` and `turvis-keycloak` to 0.
+   Check that no pod holds a connection to `postgres-turvis-rw`. Export now what "What you lose" says you need.
+3. **Find the backup.** Follow [step 1](#1-check-the-backups) for `postgres-turvis` in `self-hosted` and note the
+   `BACKUP_ID` of the `turvis-pre-<sha>` backup (its `STOPPED` time is the backup time; write it down, step 7
+   needs it).
+4. **Restore into a new cluster.** Use the method of [steps 2 to 5](#2-read-the-source-settings), but create the
+   cluster in `self-hosted` under a new name (for example `postgres-turvis-restored`), not in a scratch namespace:
+   - recover from the existing `ObjectStore` `postgres-turvis` with `serverName: postgres-turvis`, with
+     `recoveryTarget: {backupID: "<BACKUP_ID>", targetImmediate: true}` so it stops at the end of that backup, and
+     `database: turvis`, `owner: turvis` (without them both default to `app`);
+   - copy `imageName`, `postgresql`, `storage`, `resources` (including the hugepages limit) and `instances: 1`
+     from the live cluster;
+   - give it a **different** archive `serverName` if you add `spec.plugins` for backups. Reusing `postgres-turvis`
+     would write a new timeline into the archive you are restoring from.
+   Wait for `Ready`, then compare row counts as in [step 6](#6-compare-row-counts) against the backup's contents,
+   and check that both `turvis` and `keycloak` exist.
+5. **Pin the old image back and point the app at the new cluster.** In one PR: set the Turvis image to the previous
+   pin, and change `POSTGRES_HOST` in the `turvis-web`, `turvis-scheduler` and Keycloak settings from
+   `postgres-turvis-rw` to `<new-cluster>-rw`. The database secrets follow the cluster name (`<new-cluster>-app`),
+   so update the references too. Render with `flux build kustomization … --dry-run` and check it, then merge and
+   resume the suspended objects.
+6. **Verify health.** The Turvis health endpoint answers, the scheduler runs, Keycloak starts and its realm loads,
+   and the web log shows no migration running. Do this through the cluster service or a port-forward while public
+   sign-in is still closed.
+7. **Fix the access records, then reopen.** With the backup time from step 3:
+   - reset the password of every account whose password was changed since that time, and of every account whose
+     password may have leaked;
+   - re-check the identity provider links of the realm and remove the ones removed since the backup;
+   - re-check the group role mappings and remove the ones removed since the backup;
+   - end all sessions of the realm.
+   Only when this is done, reopen public sign-in.
+8. **Clean up.** When the new cluster has run well for as long as you judge needed, delete the old cluster and its
+   volume in a PR (the component's `prune` removes it). Until then, do not.
+
+### Rolling the rollback back
+
+Until step 8 the old cluster still exists, with its data up to the moment you scaled the app down. If the new
+cluster turns out to be wrong, repeat steps 1 and 2, revert the PR of step 5 (old image, old `POSTGRES_HOST`), and
+resume. The app then runs on the old cluster again, with the migration you wanted to leave. Anything written to the
+new cluster after step 5 stays on the new cluster and is not merged back. Export it first if it matters.
+After step 8 there is no old cluster. The only way back is another restore from the archive.
