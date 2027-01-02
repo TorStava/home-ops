@@ -52,6 +52,12 @@
       minimumReleaseAge: null,
     },
     {
+      description: "bgutil PO token provider: its version must match the bgutil-ytdlp-pot-provider yt-dlp plugin bundled in the TubeArchivist image (docs/bgutil-pot-provider.md), so never automerge; check the plugin version in the new TubeArchivist release first",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["/bgutil-ytdlp-pot-provider/"],
+      automerge: false,
+    },
+    {
       description: "Pre-1.0 minors are breaking by convention; leave them for manual review",
       matchDatasources: ["docker"],
       matchUpdateTypes: ["minor"],

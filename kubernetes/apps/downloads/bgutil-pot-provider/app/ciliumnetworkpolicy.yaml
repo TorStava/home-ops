@@ -1,0 +1,43 @@
+---
+# Only TubeArchivist may call the provider (the server is unauthenticated and mints tokens for anyone who can
+# reach it). Egress allows cluster DNS and the internet: the server fetches attestation data from Google.
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: bgutil-pot-provider
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: bgutil-pot-provider
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: downloads
+            app.kubernetes.io/name: tubearchivist-web
+      toPorts:
+        - ports:
+            - port: "4416"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEntities:
+        - world
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "80"
+              protocol: TCP

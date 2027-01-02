@@ -334,6 +334,7 @@ it was not changed; **-** nothing blocks it, left for a later batch.
 | `downloads/bazarr/bazarr` | nonroot 568 | yes | ALL | ro | done earlier (hardened); NFS mount, git-sync sidecar |
 | `downloads/bazarr/bazarr-4k` | nonroot 568 | yes | ALL | ro | done earlier (hardened); NFS mount, git-sync sidecar |
 | `downloads/bazarr/subgen` | unset | yes | no | rw | RuntimeDefault; startup creates the PUID/PGID account, chowns paths, and switches user with gosu. |
+| `downloads/bgutil-pot-provider` | nonroot 1000 | yes | ALL | rw | RuntimeDefault and drop ALL; image runs as the `node` user. |
 | `downloads/flaresolverr` | unset | yes | ALL | rw | RuntimeDefault and drop ALL. |
 | `downloads/jellyseerr` | unset | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
 | `downloads/lidarr` | nonroot 568 | yes | ALL | ro | RuntimeDefault; existing container restrictions retained. |
