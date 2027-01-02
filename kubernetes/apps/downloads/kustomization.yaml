@@ -13,6 +13,7 @@ resources:
   - ./lidarr/ks.yaml
   - ./maintainerr/ks.yaml
   - ./plex-courses/ks.yaml
+  - ./plex-music-videos/ks.yaml
   - ./prowlarr/ks.yaml
   - ./qbittorrent/ks.yaml
   - ./radarr/ks.yaml
@@ -25,6 +26,7 @@ resources:
   - ./tdarr/ks.yaml
   - ./tubearchivist/ks.yaml
   - ./unpackerr/ks.yaml
+  - ./whisparr/ks.yaml
 patches:
   - target:
       kind: Namespace

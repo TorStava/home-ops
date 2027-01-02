@@ -15,6 +15,7 @@ on:
       - '.github/workflows/kubeconform.yaml'
       # The fixture is read from this workflow.
       - '.github/workflows/flux-local.yaml'
+      - 'scripts/flux-local-retry.sh'
 
 permissions:
   contents: read
@@ -54,12 +55,11 @@ jobs:
         run: python3 scripts/check-kubeconform.py fixture
 
       - name: Render with flux-local
-        uses: docker://ghcr.io/allenporter/flux-local:v8.4.0
-        with:
-          args: >-
-            build all /github/workspace/kubernetes/flux/cluster
-            --enable-helm
-            --output-file /github/workspace/rendered.yaml
+        env:
+          FLUX_LOCAL_IMAGE: ghcr.io/allenporter/flux-local:v8.4.0
+        run: |
+          scripts/flux-local-retry.sh build all /github/workspace/kubernetes/flux/cluster \
+            --enable-helm --output-file /github/workspace/rendered.yaml
 
       - name: Validate against schemas
         run: python3 scripts/check-kubeconform.py check rendered.yaml

@@ -15,15 +15,18 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Runner image cache](runbooks/runner-cache.md) covers NFS setup, prefixed public pulls, isolation, the MCR mirror and the [manual daemon probe](runbooks/runner-cache-probe.sh).
 - [Builder namespace](builders.md): quota, access, scheduling and egress for cluster Jobs.
 - [Container memory limits](memory-limits.md): the rule for `limits.memory`, every limit, the post-merge checklist and the OOM check.
+- [Music videos for Plex](plex-music-videos.md): the mirror, the Plex clicks, the run-now command, the report and the override file.
 - [Backups](backups.md): which volumes are backed up, and why the others are not.
 - [Talos etcd recovery](runbooks/restore-etcd.md): provision, verify, and restore encrypted control-plane backups.
 - [Talos and Kubernetes upgrade](runbooks/upgrade-talos-kubernetes.md): pause, preflight, Talos then Kubernetes, checks after each step, resume and rollback.
-- [Radarr import guard](runbooks/radarr-import-guard.md): delete and blocklist fake releases on import, how to flip dry run and undo.
+- [Radarr import guard](runbooks/radarr-import-guard.md): delete and blocklist fake releases on import, how to flip dry run and undo, plus the daily and weekly runtime sweep CronJobs.
+- [Sonarr queue guard](runbooks/sonarr-queue-guard.md): the hourly Jobs (Sonarr and Sonarr 4K) that remove and blocklist fake releases Sonarr blocked at import and sweep seeded blocked torrents; dry run, going live, undo.
 - [CNPG scratch restore](runbooks/restore-cnpg.md): restore one Postgres cluster from its Barman Cloud backup into a throwaway namespace, compare row counts, delete it.
 - [VolSync app restore](runbooks/restore-volsync.md): restore one app's volume from its local or remote restic backup, with `task volsync:restore` or by hand.
 - [Certificate expiry alerts](cert-expiry.md): blackbox-exporter probes of the certificate each gateway serves.
 - [changedetection.io](changedetection.md): Playwright proxy, credential handling and first-run checks.
 - [Cluster upgrades](cluster-upgrades.md) covers planning and the dry run for Talos and Kubernetes upgrades.
+- [Whisparr library](runbooks/whisparr-library.md): where the protected library lives, who can open it, copy instead of hard-link, and the `whisparr-setup` Job that sets up root folder, download clients and the Prowlarr entry.
 - [Downloads host allow-lists](downloads-hosts.md) covers route verification and Prowlarr indexer cleanup.
 - [Cluster secret keys check](cluster-secret-keys.md): the CI check that a `${SECRET_*}` variable exists in the store, and how to add a key.
 - [App pin cleanup](app-pin-cleanup.md): eligibility, rollout, and dry-run instructions for superseded image pins.
@@ -32,7 +35,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [CI lint checks](ci-lint.md): YAML and shell checks and their limits.
 - [Scripts index](../scripts/README.md): every script in `scripts/`, the workflow that runs it and the command to run it locally.
 - [Image version pins](image-pins.md) covers digest verification and the `latest@sha256` audit.
-- [Kubeconform schema check](kubeconform.md): CRD-aware schema validation of the rendered cluster, its allow-list and known real findings.
+- [Kubeconform schema check](kubeconform.md): CRD-aware schema validation of the rendered cluster, its fixture types and allow-list.
 - [Alert rule tests](alert-rule-tests.md): promtool unit tests for the custom PrometheusRules, and how to add one.
 - [Scrutiny disk health](scrutiny.md): SMART coverage, alerts and first-reconcile checks.
 - [Flux Kustomization audit](flux-reconcile-audit.md): timeouts, health checks and dependsOn per Kustomization, and what was left.
@@ -83,3 +86,4 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [ADR 0011](adr/0011-downloads-host-allow-lists.md) records how the downloads apps receive their host allow-lists.
 - [ADR 0012](adr/0012-back-up-existing-app-claims.md) covers attaching VolSync backups to bound application claims.
 - [ADR 0013](adr/0013-runner-dockerhub-mirror.md): Docker runners pull unprefixed Hub images through a mirror without the runner cache's per-read check.
+- [ADR 0014](adr/0014-sonarr-queue-guard.md): a queue-polling Job, not an import hook, clears downloads Sonarr blocked at import.

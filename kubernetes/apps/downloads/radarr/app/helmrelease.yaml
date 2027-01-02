@@ -82,8 +82,8 @@ spec:
               RADARR__SERVER__PORT: &port 80
               RADARR__SERVER__URLBASE: ""
               RADARR__UPDATE__BRANCH: develop
-              # Import guard (docs/runbooks/radarr-import-guard.md): "0" turns deleting on.
-              RADARR_GUARD_DRYRUN: "1"
+              # Import guard (docs/runbooks/radarr-import-guard.md): "0" is live (deletes fakes), "1" is a dry run.
+              RADARR_GUARD_DRYRUN: "0"
               TZ: ${TIMEZONE}
             envFrom:
               - secretRef:

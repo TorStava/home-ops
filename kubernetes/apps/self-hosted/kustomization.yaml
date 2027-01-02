@@ -8,7 +8,6 @@ components:
   - ../../components/common
 resources:
   - ./actual/ks.yaml
-  - ./affine/ks.yaml
   - ./afterword/ks.yaml
   - ./audiobookshelf/ks.yaml
   - ./bambu-studio/ks.yaml
@@ -17,7 +16,6 @@ resources:
   - ./browserless/ks.yaml
   - ./changedetection/ks.yaml
   - ./collabora/ks.yaml
-  - ./docmost/ks.yaml
   - ./drawio/ks.yaml
   - ./excalidraw/ks.yaml
   - ./firefly-iii/ks.yaml
@@ -32,7 +30,6 @@ resources:
   - ./homepage/ks.yaml
   - ./immich/ks.yaml
   - ./it-tools/ks.yaml
-  - ./jellyfin/ks.yaml
   - ./joplin/ks.yaml
   - ./karakeep/ks.yaml
   - ./localai/ks.yaml

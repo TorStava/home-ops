@@ -10,7 +10,9 @@ export ROOT_DIR="$(git rev-parse --show-toplevel)"
 function wait_for_nodes() {
     log debug "Waiting for nodes to be available"
 
-    # Skip waiting if all nodes are 'Ready=True'
+    # Skip waiting if all nodes are 'Ready=True' (a re-run on a working cluster).
+    # The loop below must wait for 'Ready=False', not 'True': no CNI is installed yet,
+    # so a fresh node never becomes Ready before the Helm releases are synced.
     if kubectl wait nodes --for=condition=Ready=True --all --timeout=10s &>/dev/null; then
         log info "Nodes are available and ready, skipping wait for nodes"
         return
@@ -91,11 +93,11 @@ function apply_crds() {
     local -r helmfile_file="${ROOT_DIR}/bootstrap/helmfile.d/00-crds.yaml"
 
     if [[ ! -f "${helmfile_file}" ]]; then
-        log fatal "File does not exist" "file" "${helmfile_file}"
+        log error "File does not exist" "file=${helmfile_file}"
     fi
 
     if ! crds=$(helmfile --file "${helmfile_file}" template --quiet | yq eval-all --exit-status 'select(.kind == "CustomResourceDefinition")') || [[ -z "${crds}" ]]; then
-        log fatal "Failed to render CRDs from Helmfile" "file" "${helmfile_file}"
+        log error "Failed to render CRDs from Helmfile" "file=${helmfile_file}"
     fi
 
     if echo "${crds}" | kubectl diff --filename - &>/dev/null; then
@@ -104,7 +106,7 @@ function apply_crds() {
     fi
 
     if ! echo "${crds}" | kubectl apply --server-side --filename - &>/dev/null; then
-        log fatal "Failed to apply crds from Helmfile" "file" "${helmfile_file}"
+        log error "Failed to apply crds from Helmfile" "file=${helmfile_file}"
     fi
 
     log info "CRDs applied successfully"

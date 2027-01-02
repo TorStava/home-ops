@@ -63,7 +63,7 @@ spec:
               - exporter
             image:
               repository: penpotapp/frontend
-              tag: 2.20.0@sha256:5b4669098f62e3d4dffc1fb692322bb3a2e9ba2c9c8f314ae093e45841e2306e
+              tag: 2.20.2@sha256:abd8ecadae9cb2b57c774fb05ab0afed2dc06ee3a0556783bfdab78f4d82b295
             env:
               PENPOT_PUBLIC_URI: https://penpot.${SECRET_DOMAIN}
               PENPOT_BACKEND_URI: http://penpot-backend.self-hosted.svc.cluster.local:6060
@@ -102,7 +102,7 @@ spec:
                   failureThreshold: 60
             image:
               repository: penpotapp/backend
-              tag: 2.20.0@sha256:0a851b670861bc58386c352bfa3b951af3b55842510951cb44a2c8019f7e5291
+              tag: 2.20.2@sha256:f5cf865fdcadc41bc7483cff17ac4a82af25928d0745a5f7f339256e5400d12d
             env:
               PENPOT_PUBLIC_URI: https://penpot.${SECRET_DOMAIN}
               # Since 2.19.3 the backend refuses outgoing requests to private
@@ -145,7 +145,7 @@ spec:
                   failureThreshold: 30
             image:
               repository: penpotapp/exporter
-              tag: 2.20.0@sha256:0f9594701fbdf085a1c143baf3660ff0c17db864201b4c2a7657651a29a5fe75
+              tag: 2.20.2@sha256:796a7808a2345dd03bb5fc8a624a8f59987910c6a70be6c9bf9129b54183eb78
             env:
               PENPOT_PUBLIC_URI: https://penpot.${SECRET_DOMAIN}
               PENPOT_REDIS_URI:

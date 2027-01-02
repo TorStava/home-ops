@@ -50,9 +50,20 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["create", "get", "list", "watch"]
+  # Reads are limited to the operator's own configuration Secrets, so the operator cannot read
+  # other apps' Secrets in this namespace.
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["create", "get", "update", "delete"]
+    resourceNames: ["trivy-operator", "trivy-operator-trivy-config"]
+    verbs: ["get"]
+  # Scan Jobs get a per-job Secret with a generated name (scan-vulnerabilityreport-<hash>-regcred,
+  # created only for workloads with image pull credentials), so Kubernetes cannot restrict
+  # create by name (create never honours resourceNames). No delete: the Secret is owned by its
+  # Job and the garbage collector removes it with the Job. Setting OPERATOR_SCAN_SECRET_TTL would
+  # need delete (plus list, watch and get) back; see docs/trivy-operator.md.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "update"]
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get", "list"]

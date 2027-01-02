@@ -71,3 +71,27 @@ tasks:
       vars: [SET]
     preconditions:
       - which kubectl xargs
+
+  plex-music-videos:
+    desc: Run the music video mirror now, wait, print its log [MODE=dry-run|pilot|apply, default dry-run; PRUNE_SHARE=0..1 lifts the apply prune guard once]
+    cmds:
+      - |
+        kubectl --namespace downloads create job {{.JOB}} --from=cronjob/plex-music-videos --dry-run=client --output=json \
+          | jq --arg m {{.MODE}} --arg p '{{.PRUNE_SHARE}}' '.spec.template.spec.containers[0].env = ((.spec.template.spec.containers[0].env // []) | map(select(.name != "MV_MODE" and .name != "MV_MAX_PRUNE_SHARE")) + [{name: "MV_MODE", value: $m}] + (if $p == "" then [] else [{name: "MV_MAX_PRUNE_SHARE", value: $p}] end))' \
+          | kubectl --namespace downloads create -f -
+      - |
+        rc=0
+        sh {{.ROOT_DIR}}/scripts/wait-job.sh downloads {{.JOB}} 1800 10 || rc=$?
+        kubectl --namespace downloads logs job/{{.JOB}} || true
+        exit $rc
+    vars:
+      MODE: '{{.MODE | default "dry-run"}}'
+      PRUNE_SHARE: '{{.PRUNE_SHARE | default ""}}'
+      JOB:
+        sh: echo plex-music-videos-manual-$(date +%s)
+    preconditions:
+      - sh: 'case "{{.MODE}}" in dry-run|pilot|apply) true ;; *) false ;; esac'
+        msg: MODE must be dry-run, pilot or apply
+      - sh: 'case "{{.PRUNE_SHARE}}" in "" | 0 | 1 | 0.[0-9]* | 1.0) true ;; *) false ;; esac'
+        msg: PRUNE_SHARE must be a number from 0 to 1
+      - which kubectl jq
