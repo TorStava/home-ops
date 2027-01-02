@@ -11,6 +11,8 @@ spec:
   dependsOn:
     - name: kube-prometheus-stack
       namespace: observability
+    - name: trivy-operator-scratch
+      namespace: security
   interval: 1h
   path: ./kubernetes/apps/security/trivy-operator/app
   postBuild:
@@ -24,4 +26,25 @@ spec:
     name: flux-system
     namespace: flux-system
   targetNamespace: *namespace
+  timeout: 10m
+---
+# The admission policy and binding are cluster-scoped. Kustomize 5.7.1 does not recognize
+# these Kubernetes 1.36 types as cluster-scoped, so build them without targetNamespace.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: trivy-operator-scratch
+  namespace: security
+spec:
+  dependsOn:
+    - name: openebs
+      namespace: openebs-system
+  interval: 1h
+  path: ./kubernetes/apps/security/trivy-operator/scratch
+  prune: true
+  retryInterval: 2m
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
   timeout: 10m
