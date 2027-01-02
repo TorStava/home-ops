@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
 # Rehearse docs/runbooks/turvis-cnpg-rollback.md end to end in a throwaway kind cluster. It never reads or changes the
-# live cluster: it makes its own kubeconfig and points every command at the kind cluster.
+# live cluster: it makes its own kubeconfig and pins every cluster client to it.
 #
 # What runs: CNPG and the Barman Cloud plugin at the repo's versions, Flux 2.10.2 reading a Bucket (a scratch Garage)
 # instead of Git, the real postgres-turvis Kustomization (from turvis/ks.yaml) and db/ folder, and two app-template
 # stand-ins for the turvis and turvis-keycloak HelmReleases. The runbook's `rehearse=<name>` blocks run as written,
 # after its `vars` block (the suspend block pasted into an interactive bash); the Git steps (PR 1 to 4) are edits of
-# the local tree, uploaded to the bucket. A stale public route checks that resume-keycloak keeps Keycloak at 0.
+# the local tree, uploaded to the bucket. The start is always backup + initdb, even when the PR under test carries
+# PR 2's recovery patch. A hand-made public route (no Helm label) checks that resume-keycloak keeps Keycloak at 0;
+# Keycloak access changed after the target checks that access-check finds what the restore brought back.
 #
 # The run: prove the target with the scratch restore (restore-cnpg.md), stop the apps, PR 1, PR 2 with an injected
-# wrong target, fresh backup, WAL check, delete, a recovery that fails, section 7 back to the fresh backup and the
-# original timeline, a second rollback with the right target, PR 3, resume, PR 4. Each step checks its result.
+# wrong target, fresh backup, WAL check, access export, delete, a recovery that fails, section 7 back to the fresh
+# backup and the original timeline, a second rollback with the right target, PR 3, resume with the access check,
+# PR 4. Each step checks its result, and every block must exit 0 within BLOCK_TIMEOUT.
 #
 # Needs docker, kind, kubectl, helm, flux, jq, yq (v4), aws (CLI) and openssl. KEEP=1 keeps the kind cluster.
+# kubectl, flux and helm run through wrappers pinned to the kind kubeconfig (--kubeconfig, past any mise shim), and
+# the run stops before its first change unless the context is the kind cluster it created. A kind cluster of the
+# same name that already exists is never used or deleted. Helpers: scripts/lib/cnpg-rehearsal.sh; stub tests:
+# scripts/tests/test_cnpg_rehearsal.py.
 # CI: .github/workflows/cnpg-rollback-rehearsal.yaml.
 set -Eeuo pipefail
 
@@ -25,7 +32,7 @@ src="$tmp/src"       # the "main checkout" Flux reads, through the bucket
 home="$tmp/home"     # HOME of the operator shell: the runbook keeps its state in $HOME/turvis-rollback
 logs="${REHEARSAL_LOGS:-$tmp/logs}"
 mkdir -p "$src" "$home" "$logs"
-export KUBECONFIG="$tmp/kubeconfig"
+kubeconfig="$tmp/kubeconfig" # made by kind create; kubectl, flux and helm are pinned to it (pin_clients)
 exec > >(tee -a "$logs/all.log") 2>&1
 
 # Versions from the repo, so the rehearsal follows Renovate.
@@ -44,79 +51,21 @@ s3_key="GK$(openssl rand -hex 12)"
 s3_secret="$(openssl rand -hex 32)"
 s3_host=http://localhost:30900
 
-log() { printf '\n=== %s\n' "$*"; }
-# annotate LEVEL TITLE FILE: a GitHub Actions annotation with the file's text (readable through the API), on CI only.
-annotate() {
-  [ -n "${GITHUB_ACTIONS:-}" ] || return 0
-  local text
-  text="$(sed 's/\x1b\[[0-9;]*m//g' "$3" | tail -c 3900 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')"
-  printf '::%s title=%s::%s\n' "$1" "$2" "$text"
-}
-die() {
-  trap - ERR
-  printf '\nREHEARSAL FAILED: %s\n' "$*" >&2
-  kubectl get clusters.postgresql.cnpg.io,backups.postgresql.cnpg.io,jobs,pods -A 2>/dev/null | grep -v kube-system || true
-  kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -A 2>/dev/null || true
-  kubectl -n self-hosted get events --sort-by=.lastTimestamp 2>/dev/null | tail -n 30 || true
-  sleep 1
-  tail -n 150 "$logs/all.log" > "$logs/failure.txt"
-  annotate error "Rehearsal failed: $*" "$logs/failure.txt"
-  exit 1
-}
+# shellcheck source=lib/cnpg-rehearsal.sh
+. "$repo/scripts/lib/cnpg-rehearsal.sh"
 trap 'die "line $LINENO: $BASH_COMMAND"' ERR
+kind_owned='' # set once this run creates the kind cluster: cleanup deletes only a cluster it made
 cleanup() {
-  if [ "${KEEP:-}" = 1 ]; then
-    echo "kept kind cluster $kind_name (KUBECONFIG=$KUBECONFIG)"
+  if [ -z "$kind_owned" ]; then
+    rm -rf "$tmp"
+  elif [ "${KEEP:-}" = 1 ]; then
+    echo "kept kind cluster $kind_name (KUBECONFIG=$kubeconfig)"
   else
-    kind delete cluster --name "$kind_name" >/dev/null 2>&1 || true
+    kind delete cluster --name "$kind_name" --kubeconfig "$kubeconfig" >/dev/null 2>&1 || true
     rm -rf "$tmp"
   fi
 }
 trap cleanup EXIT
-
-# block FILE NAME: the body of the fenced block "```sh rehearse=NAME" (indented fences too).
-block() {
-  awk -v want="rehearse=$2" '
-    !on && $1 == "```sh" && $2 == want { on = 1; match($0, /^ */); pad = RLENGTH; next }
-    on && $1 == "```" { found = 1; exit }
-    on { print substr($0, pad + 1) }
-    END { exit found ? 0 : 1 }' "$1"
-}
-
-# run NAME [EXPECT] [FILE]: the runbook's vars block, the overrides, then block NAME, in a fresh bash in $src (the
-# operator's shell). Every "!!" line fails the rehearsal, except when it matches EXPECT, which must then appear.
-# INTERACTIVE=1 run NAME ...: the same, pasted into an interactive bash (history expansion on, as in a terminal).
-overrides="first_bad='0004_one_way.sql'"
-run() {
-  local name=$1 expect=${2:-} file=${3:-$runbook} body
-  body="$(block "$file" "$name")" || die "no block rehearse=$name in $file"
-  run_script "$name" "$expect" "$(block "$runbook" vars)
-$overrides
-$body"
-}
-steps=0
-run_script() {
-  local name=$1 expect=$2 script=$3 out
-  steps=$((steps + 1))
-  out="$logs/$(printf '%02d' "$steps")-$name.log"
-  log "runbook block: $name${INTERACTIVE:+ (interactive bash)}"
-  if [ -n "${INTERACTIVE:-}" ]; then
-    # A block on stdin must not read stdin itself (kubectl exec -i, read): that would eat the lines after it.
-    (cd "$src" && HOME="$home" PS1='$ ' PS2='> ' timeout "${BLOCK_TIMEOUT:-1500}" bash --norc -i <<< "$script") 2>&1 \
-      | grep -v -e 'cannot set terminal process group' -e 'no job control in this shell' | tee "$out" || true
-  else
-    (cd "$src" && HOME="$home" timeout "${BLOCK_TIMEOUT:-1500}" bash -c "$script") 2>&1 | tee "$out" || true
-  fi
-  { printf '\n### %s\n' "$(basename "$out" .log)"; cat "$out"; } >> "$logs/proof.txt"
-  if [ -n "$expect" ]; then
-    grep -qE "$expect" "$out" || die "block $name: expected a line matching '$expect'"
-    if grep '^!!' "$out" | grep -vqE "$expect"; then die "block $name stopped"; fi
-  elif grep -q '^!!' "$out"; then
-    die "block $name stopped"
-  fi
-  command cp -f "$out" "$logs/$name.log"
-}
-expect_in() { grep -qE "$2" "$logs/$1.log" || die "block $1: expected '$2'"; }
 
 state() { (set +u; . "$home/turvis-rollback/state.env"; eval "printf '%s' \"\$$1\""); }
 primary() { kubectl -n self-hosted get clusters.postgresql.cnpg.io postgres-turvis -o jsonpath='{.status.currentPrimary}'; }
@@ -139,7 +88,17 @@ nodes:
       - containerPort: 30900
         hostPort: 30900
 EOF
-kind create cluster --name "$kind_name" --config "$tmp/kind.yaml" --kubeconfig "$KUBECONFIG" --wait 3m
+# Every cluster client goes through a wrapper with --kubeconfig: a mise shim would otherwise point it at the live
+# cluster, whatever KUBECONFIG says here.
+pin_clients "$tmp/bin" "$kubeconfig"
+existing="$(kind get clusters 2>/dev/null)" || die "kind get clusters failed (is Docker running?)"
+if printf '%s\n' "$existing" | grep -qxF "$kind_name"; then
+  die "a kind cluster named $kind_name already exists: it is not this run's, so it stays; delete it or set KIND_NAME"
+fi
+kind_owned=1 # from here on the cluster (or what a failed create left) is this run's
+kind create cluster --name "$kind_name" --config "$tmp/kind.yaml" --kubeconfig "$kubeconfig" --wait 3m
+assert_kind_context "$kind_name" "$tmp/bin"
+[ -z "${PREFLIGHT_ONLY:-}" ] || { echo "preflight ok"; exit 0; } # the stub tests stop here (test_cnpg_rehearsal.py)
 
 kubectl apply --server-side -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/$gateway_api/standard-install.yaml" >/dev/null
 # Only the CRDs: the ExternalSecrets in db/ apply, and the rehearsal makes their Secrets by hand.
@@ -221,23 +180,11 @@ printf 'resources:\n  - ./self-hosted\n' > "$src/kubernetes/apps/kustomization.y
 printf 'namespace: self-hosted\nresources:\n  - ./app-template.yaml\n  - ./turvis/ks.yaml\n' \
   > "$src/kubernetes/apps/self-hosted/kustomization.yaml"
 
-# cluster-apps as in kubernetes/flux/cluster/ks.yaml, with its substituteFrom patch only and the bucket as source.
-yq 'select(.metadata.name == "cluster-apps") | .spec.sourceRef.kind = "Bucket" | .spec.patches = [.spec.patches[0]]' \
-  "$repo/kubernetes/flux/cluster/ks.yaml" > "$src/kubernetes/flux/cluster/ks.yaml"
-
-# The three Turvis Kustomizations from turvis/ks.yaml: the bucket as source, dependsOn only what exists here, and for
-# the Cluster one kind-only patch (storage class, no hugepages, no PodMonitor). The initdb patch is untouched.
-# shellcheck disable=SC2016 # yq expressions, not shell
-yq '
-  select(.metadata.name == "postgres-turvis" or .metadata.name == "turvis-keycloak" or .metadata.name == "turvis")
-  | .spec.sourceRef.kind = "Bucket"
-  | .spec.dependsOn |= ((. // []) | map(select(.name == "postgres-turvis" or .name == "turvis-keycloak")))
-  | with(select(.metadata.name == "postgres-turvis"); del(.spec.dependsOn) | .spec.patches += [{
-      "target": {"kind": "Cluster"},
-      "patch": "- op: replace\n  path: /spec/storage/storageClass\n  value: standard\n- op: remove\n  path: /spec/resources/limits/hugepages-2Mi\n- op: replace\n  path: /spec/monitoring/enablePodMonitor\n  value: false\n"}])
-' "$repo/kubernetes/apps/self-hosted/turvis/ks.yaml" > "$src/kubernetes/apps/self-hosted/turvis/ks.yaml"
-[ "$(yq ea '[select(.kind == "Kustomization")] | length' "$src/kubernetes/apps/self-hosted/turvis/ks.yaml")" = 3 ] \
-  || die "expected three Kustomizations from turvis/ks.yaml"
+# cluster-apps as in kubernetes/flux/cluster/ks.yaml, with its substituteFrom patch only and the bucket as source; the
+# three Turvis Kustomizations from turvis/ks.yaml, with postgres-turvis on backup + initdb even when this runs on PR 2
+# or a section 7 PR (initial_cluster_ks and initial_ks in the lib).
+initial_cluster_ks "$repo/kubernetes/flux/cluster/ks.yaml" "$src/kubernetes/flux/cluster/ks.yaml"
+initial_ks "$repo/kubernetes/apps/self-hosted/turvis/ks.yaml" "$src/kubernetes/apps/self-hosted/turvis/ks.yaml"
 command cp -f "$src/kubernetes/apps/self-hosted/turvis/ks.yaml" "$tmp/ks.main.yaml"
 command cp -f "$src/kubernetes/flux/cluster/ks.yaml" "$tmp/cluster-ks.main.yaml"
 
@@ -367,8 +314,9 @@ flux -n flux-system reconcile kustomization turvis; rc_reconcile=$?
 set -e
 trap 'die "line $LINENO: $BASH_COMMAND"' ERR
 echo "wrong -n: suspend exit $rc_suspend, resume exit $rc_resume, reconcile exit $rc_reconcile" | tee -a "$logs/proof.txt"
-[ "$rc_suspend" = 0 ] && [ "$rc_resume" = 0 ] && [ "$rc_reconcile" != 0 ] \
-  || die "flux exit codes differ from the runbook (suspend/resume 0, reconcile non-zero)"
+if [ "$rc_suspend" != 0 ] || [ "$rc_resume" != 0 ] || [ "$rc_reconcile" = 0 ]; then
+  die "flux exit codes differ from the runbook (suspend/resume 0, reconcile non-zero)"
+fi
 
 # --- Data: a Turvis history with a one-way migration -----------------------------------------------------------------
 
@@ -383,7 +331,18 @@ INSERT INTO schema_migrations (name) VALUES ('0001_init.sql'), ('0002_sessions.s
 INSERT INTO notes (body) SELECT 'before ' || g FROM generate_series(1, 100) g;
 INSERT INTO sessions VALUES ('signed-out-later', now() + interval '8 hours');
 SQL
-sql -d keycloak -c "CREATE TABLE user_entity (id text PRIMARY KEY); INSERT INTO user_entity VALUES ('a'), ('b'), ('c')"
+# The Keycloak tables (and columns) the runbook's access export reads, a small subset of Keycloak's schema.
+sql -d keycloak <<'SQL'
+CREATE TABLE user_entity (id text PRIMARY KEY, username text, enabled boolean NOT NULL DEFAULT true, realm_id text DEFAULT 'turvis');
+CREATE TABLE credential (id text PRIMARY KEY, user_id text NOT NULL, type text, created_date bigint, secret_data text);
+CREATE TABLE user_role_mapping (role_id text, user_id text, PRIMARY KEY (role_id, user_id));
+CREATE TABLE user_group_membership (group_id text, user_id text, PRIMARY KEY (group_id, user_id));
+CREATE TABLE client (id text PRIMARY KEY, client_id text, enabled boolean, secret text);
+INSERT INTO user_entity (id, username) VALUES ('a', 'user-a'), ('b', 'user-b'), ('c', 'user-c');
+INSERT INTO credential VALUES ('cred-a1', 'a', 'password', (extract(epoch FROM now()) * 1000)::bigint, 'old-hash');
+INSERT INTO user_role_mapping VALUES ('role-admin', 'b');
+INSERT INTO client VALUES ('client-web', 'turvis-web', true, 'secret-1');
+SQL
 sleep 3
 sql -d turvis <<'SQL'
 BEGIN;
@@ -393,23 +352,35 @@ INSERT INTO notes (body) VALUES ('written by the one-way release');
 COMMIT;
 DELETE FROM sessions;
 SQL
-sql -d keycloak -c "INSERT INTO user_entity VALUES ('signed-up-after-target')"
+# Access changes after the target, which the rollback undoes and step 9 must find: a sign-up, a disabled account, a
+# password change, a removed admin role, a rotated client secret.
+sql -d keycloak <<'SQL'
+INSERT INTO user_entity (id, username) VALUES ('signed-up-after-target', 'user-new');
+UPDATE user_entity SET enabled = false WHERE id = 'b';
+DELETE FROM credential WHERE id = 'cred-a1';
+INSERT INTO credential VALUES ('cred-a2', 'a', 'password', (extract(epoch FROM now()) * 1000)::bigint, 'new-hash');
+DELETE FROM user_role_mapping WHERE role_id = 'role-admin' AND user_id = 'b';
+UPDATE client SET secret = 'secret-2' WHERE id = 'client-web';
+SQL
 # Close the segment with the migration and wait until it is archived, as five minutes of normal traffic would.
 sql -c "SELECT pg_switch_wal()" >/dev/null
-wait_for 300 "the migration's WAL in the archive" sh -c "! kubectl -n self-hosted exec $(primary) -c postgres -- \
-  ls /var/lib/postgresql/data/pgdata/pg_wal/archive_status/ | grep -q '[.]ready$'"
+# shellcheck disable=SC2016 # expanded by the inner bash
+wait_for 300 "the migration's WAL in the archive" bash -c 'out="$(kubectl -n self-hosted exec "$1" -c postgres -- \
+  ls /var/lib/postgresql/data/pgdata/pg_wal/archive_status/)" && ! grep -q "[.]ready$" <<< "$out"' _ "$(primary)"
 wait_for 600 "a recovery window on the ObjectStore" sh -c "kubectl -n self-hosted get objectstores.barmancloud.cnpg.io postgres-turvis \
   -o json | jq -e '.status.serverRecoveryWindow[\"postgres-turvis\"].firstRecoverabilityPoint'"
 
 # --- Steps 1 to 3 -----------------------------------------------------------------------------------------------------
 
-run target
+# first_bad is set once, for the target block, as an operator does after the vars block; every later block (a new
+# shell each) gets it back from the state file.
+overrides="first_bad='0004_one_way.sql'" run target
+[ "$(state first_bad)" = 0004_one_way.sql ] || die "the target block did not save first_bad in the state file"
 target="$(state target)"
 run window
 # The scratch proof as the runbook says: restore-cnpg.md steps 2 to 5, the prove block, its step 7, in a subshell.
 scratch_script="$(block "$runbook" vars)
-$overrides
-src_ns=\"\$ns\" src=\"\$cluster\" scratch=cnpg-restore-check work=\"\$(mktemp -d)\""
+src_ns=\"\$ns\" src=\"\$cluster\" scratch=cnpg-restore-check target_backup='' work=\"\$(mktemp -d)\""
 for b in settings namespace keys objectstore cluster follow; do
   scratch_script="$scratch_script
 $(block "$scratch_runbook" "$b")" || die "no block $b in restore-cnpg.md"
@@ -486,6 +457,8 @@ first_backup="$(state backup)"
 run wal
 expect_in wal 'is in the archive'
 run counts-before
+run access-export
+expect_in access-export 'access records of keycloak saved'
 run delete
 run recover '^!! the recovery Job failed'
 expect_in recover 'recovery ended before configured recovery target was reached'
@@ -520,6 +493,7 @@ run fresh-backup
 run wal
 expect_in wal 'is in the archive'
 run counts-before
+run access-export
 run delete
 run recover
 expect_in recover 'recovery stopping before commit'
@@ -537,28 +511,46 @@ kubectl -n self-hosted get configmap postgres-turvis-recovery >/dev/null 2>&1 &&
 
 # --- Step 9: resume ----------------------------------------------------------------------------------------------------
 
-# A public route left on the external gateway (here a stale one, not Helm's): Keycloak must stay at 0.
+# A route to Keycloak on the public gateway that Helm does not manage (no Helm label, another name): Keycloak must stay
+# at 0 until it is gone.
 kubectl -n self-hosted apply -f - <<'EOF'
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: turvis-keycloak-stale
-  labels: {helm.toolkit.fluxcd.io/name: turvis-keycloak}
+  name: keycloak-by-hand
 spec:
   parentRefs: [{name: external, namespace: kube-system, sectionName: https-turvis}]
   hostnames: ["auth.turvis.example.com"]
   rules: [{backendRefs: [{name: turvis-keycloak, port: 8080}]}]
 EOF
-run resume-keycloak '^!! (public route still there: turvis-keycloak-stale|turvis-keycloak stays at 0)'
+run resume-keycloak '^!! (a route to Keycloak on a public gateway: self-hosted/keycloak-by-hand|turvis-keycloak stays at 0)'
 expect_in resume-keycloak 'turvis-keycloak stays at 0'
 expect_in resume-keycloak '^turvis-keycloak replicas=0$'
 [ "$(kubectl -n self-hosted get deploy turvis-keycloak -o jsonpath='{.spec.replicas}')" = 0 ] \
   || die "Keycloak started with a public route left"
-kubectl -n self-hosted delete httproute turvis-keycloak-stale
+kubectl -n self-hosted delete httproute keycloak-by-hand
 run resume-keycloak
 expect_in resume-keycloak '^turvis-keycloak replicas=1$'
+[ "$(kubectl -n self-hosted get deploy turvis-keycloak -o jsonpath='{.status.readyReplicas}')" = 1 ] || die "Keycloak is not ready"
 [ -n "$(kubectl -n self-hosted get httproutes.gateway.networking.k8s.io -l helm.toolkit.fluxcd.io/name=turvis-keycloak -o name)" ] \
-  || die "no Keycloak route at all: the label selector in resume-keycloak finds nothing"
+  || die "no Keycloak route at all: the admin route should be there"
+
+# Access: the restored keycloak database has the five changes after the target undone; access-check must name the
+# four that bring back removed access, and the sign-up that is lost.
+run access-check '^!! (user user-b .* is enabled again|credential cred-a1 .* is back|role role-admin of user b .* is back|client turvis-web .* changed|[0-9]+ access record)'
+for want in 'user user-b' 'credential cred-a1' 'role role-admin of user b' 'client turvis-web' '^lost: user user-new'; do
+  expect_in access-check "$want"
+done
+log "the operator's fixes on the admin console, as SQL: disable b, reset a's password, remove the role, set the secret"
+sql -d keycloak <<'SQL'
+UPDATE user_entity SET enabled = false WHERE id = 'b';
+DELETE FROM credential WHERE id = 'cred-a1';
+INSERT INTO credential VALUES ('cred-a3', 'a', 'password', (extract(epoch FROM now()) * 1000)::bigint, 'reset-hash');
+DELETE FROM user_role_mapping WHERE role_id = 'role-admin' AND user_id = 'b';
+UPDATE client SET secret = 'secret-2' WHERE id = 'client-web';
+SQL
+run access-check
+expect_in access-check 'no access removed after the target is back'
 run sessions
 [ "$(sql -d turvis -c 'SELECT count(*) FROM sessions')" = 0 ] || die "Turvis sessions left"
 run resume-turvis
@@ -567,6 +559,9 @@ expect_in resume-turvis 'turvis-scheduler replicas=0'
 grep -q "$one_way_image" "$logs/resume-turvis.log" && die "a one-way image is left after PR 1"
 expect_in resume-turvis "app $previous_image"
 run start-turvis
+for d in turvis-web turvis-scheduler; do
+  [ "$(kubectl -n self-hosted get deploy "$d" -o jsonpath='{.status.readyReplicas}')" = 1 ] || die "$d is not ready after start-turvis"
+done
 
 # --- Step 10: PR 4 -------------------------------------------------------------------------------------------------------
 

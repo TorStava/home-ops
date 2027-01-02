@@ -12,6 +12,7 @@ on:
       - docs/runbooks/turvis-cnpg-rollback.md
       - docs/runbooks/restore-cnpg.md
       - scripts/cnpg-rollback-rehearsal.sh
+      - scripts/lib/cnpg-rehearsal.sh
       - .github/workflows/cnpg-rollback-rehearsal.yaml
       - kubernetes/components/cnpg/**
       - kubernetes/apps/self-hosted/turvis/ks.yaml

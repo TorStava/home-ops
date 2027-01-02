@@ -52,6 +52,7 @@ src=postgres-cluster          # the source Cluster
 scratch=cnpg-restore-check    # throwaway namespace, must not exist yet
 work="$(mktemp -d)"           # local folder for row counts and the recovery log
 target=''                     # optional: a recoveryTarget.targetTime (UTC, RFC 3339); empty means the latest point
+target_backup=''              # optional, instead of target: stop at the end of this base backup (BACKUP_ID, step 1)
 ```
 
 ## 1. Check the backups
@@ -166,7 +167,8 @@ storage and resources (including the hugepages limit this node needs). It recove
 
 ```sh rehearse=cluster
 kubectl -n "$src_ns" get clusters.postgresql.cnpg.io "$src" -o json \
-  | jq --arg ns "$scratch" --arg server "$server" --arg db "$db" --arg owner "$owner" --arg target "$target" '{
+  | jq --arg ns "$scratch" --arg server "$server" --arg db "$db" --arg owner "$owner" --arg target "$target" \
+    --arg backup "${target_backup:-}" '{
       apiVersion, kind,
       metadata: {name: "restore-check", namespace: $ns},
       spec: {
@@ -176,21 +178,31 @@ kubectl -n "$src_ns" get clusters.postgresql.cnpg.io "$src" -o json \
         storage: .spec.storage,
         resources: .spec.resources,
         bootstrap: {recovery: ({source: "source", database: $db, owner: $owner}
-          + if $target != "" then {recoveryTarget: {targetTime: $target}} else {} end)},
+          + if $target != "" then {recoveryTarget: {targetTime: $target}}
+            elif $backup != "" then {recoveryTarget: {backupID: $backup, targetImmediate: true}} else {} end)},
         externalClusters: [{
           name: "source",
           plugin: {
             name: "barman-cloud.cloudnative-pg.io",
             parameters: {barmanObjectName: "restore-source", serverName: $server}}}]}}' \
   > "$work/cluster.json"
-kubectl apply --dry-run=server -f "$work/cluster.json" && kubectl apply -f "$work/cluster.json"
+if [ -n "$target" ] && [ -n "${target_backup:-}" ]; then
+  echo "!! set target or target_backup, not both: nothing applied"
+elif kubectl -n "$scratch" get clusters.postgresql.cnpg.io restore-check >/dev/null 2>&1; then
+  echo "!! restore-check already exists and will not bootstrap again: delete the namespace (step 7) and start over"
+else
+  kubectl apply --dry-run=server -f "$work/cluster.json" && kubectl create -f "$work/cluster.json"
+fi
 ```
 
 By default, recovery uses the latest base backup and replays all archived WAL. For an earlier point, set `target`
 before running the block: it becomes `"recoveryTarget": {"targetTime": "…"}`, and the time must be after
-`firstRecoverabilityPoint`. To stop at the end of one base backup instead, leave `target` empty, set
-`"recoveryTarget": {"backupID": "<BACKUP_ID from step 1>", "targetImmediate": true}` in `bootstrap.recovery` of
-`$work/cluster.json`, and apply it again.
+`firstRecoverabilityPoint`. To stop at the end of one base backup instead, leave `target` empty and set
+`target_backup` to its `BACKUP_ID` from step 1: it becomes `"recoveryTarget": {"backupID": "…", "targetImmediate":
+true}`. Set either one **before** the block's first run. CNPG reads `bootstrap` only when it creates the first
+instance, so editing `$work/cluster.json` and applying it to an existing `restore-check` changes nothing; the block
+refuses to touch an existing one. To change the target afterwards, delete the namespace (step 7), then start again
+from step 3.
 
 Follow the restore. The recovery job is `restore-check-1-full-recovery`. It retries a failed pod, and CNPG deletes it
 once the cluster is up, so the block streams the `full-recovery` container of every pod to its own file while it runs,

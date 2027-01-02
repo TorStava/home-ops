@@ -19,6 +19,8 @@ on:
       - kubernetes/apps/runner-cache/**
       - kubernetes/apps/security/trivy-operator/**
       - docs/runbooks/runner-cache.md
+      # test_cnpg_rehearsal.py runs this runbook's blocks against a fake kubectl.
+      - docs/runbooks/turvis-cnpg-rollback.md
       - kubernetes/apps/observability/scrutiny/app/metrics.py
       - talos/scripts/onvif-set-bitrate.sh
       - .github/workflows/check-script-tests.yaml

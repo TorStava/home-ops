@@ -13,7 +13,8 @@ rehearsal at the end of this page.
 
 - **Two databases roll back together.** `postgres-turvis` holds `turvis` and `keycloak`. Keycloak users, password
   changes, role changes and sessions made after the recovery point are lost, and access removed after it comes back.
-  So public sign-in stays closed until step 9 has reconciled access and ended every session.
+  So step 6 saves Keycloak's access records before anything is deleted, and public sign-in stays closed until step 9
+  has reconciled the restored database against them and ended every session.
 - **A running Cluster does not re-bootstrap.** CNPG reads `spec.bootstrap` only when it creates the first instance.
   Switching the component in Git changes nothing on a running cluster: step 6 deletes the Cluster and its volume by
   hand, and Flux then creates it from the backup.
@@ -41,12 +42,16 @@ ks_apps="turvis-keycloak turvis"        # Kustomizations and HelmReleases of the
 deploys="turvis-web turvis-scheduler turvis-keycloak"
 ks_file=kubernetes/apps/self-hosted/turvis/ks.yaml
 db_path=kubernetes/apps/self-hosted/turvis/db
-first_bad=''                            # the one-way release's first migration file, for example 0234_example.sql
+first_bad=''                            # set after this block before step 1; step 1 saves it in the state file
 work="$HOME/turvis-rollback"            # private: never inside the repo
-state="$work/state.env"                 # what the steps record (target, backup, timeline)
-mkdir -p "$work"
+state="$work/state.env"                 # what the steps record (first_bad, target, backup, timeline, checks)
+mkdir -p "$work"; chmod 700 "$work"
 [ -f "$state" ] && . "$state"
 ```
+
+The state file is appended to, never edited: the last line for a name wins when it is loaded, and the earlier ones
+stay as a record. In the first shell, set `first_bad` (the one-way release's first migration file, for example
+`first_bad=0234_example.sql`) after this block; step 1 saves it with the target, so a new shell gets both back.
 
 Run the repo commands (`flux build`) from an up-to-date checkout of `main`.
 
@@ -64,9 +69,12 @@ SELECT to_char((applied_at - interval '1 second') AT TIME ZONE 'UTC', 'YYYY-MM-D
 FROM schema_migrations WHERE name = :'m';
 SQL
 )"
-case "$target" in
-  ????-??-??T??:??:??Z) echo "target=$target" >> "$state"; echo "target=$target" ;;
-  *) echo "!! no migration named '$first_bad': set first_bad and run this block again" ;;
+case "$first_bad" in
+  '' | *[!A-Za-z0-9_.-]*) echo "!! first_bad '$first_bad' is not a migration file name: set it and run this block again" ;;
+  *) case "$target" in
+       ????-??-??T??:??:??Z) printf 'first_bad=%s\ntarget=%s\n' "$first_bad" "$target" >> "$state"; echo "target=$target" ;;
+       *) echo "!! no migration named '$first_bad': set first_bad and run this block again" ;;
+     esac ;;
 esac
 ```
 
@@ -92,7 +100,7 @@ Both are needed, neither is proof: they do not show that archived WAL reaches th
 [CNPG scratch restore](restore-cnpg.md), in a **subshell** so its variables and its `rm -rf "$work"` stay there:
 
 ```sh
-( src_ns="$ns" src="$cluster" scratch=cnpg-restore-check target="$target" work="$(mktemp -d)"
+( src_ns="$ns" src="$cluster" scratch=cnpg-restore-check target="$target" target_backup='' work="$(mktemp -d)"
   # run restore-cnpg.md steps 2 to 5 here, then the prove block below, then its step 7
 )
 ```
@@ -146,17 +154,27 @@ done
 Suspending does not cancel a Helm operation already running. Each release must say `deployed` (or `failed`); while
 one says `pending-upgrade`, `pending-install` or `pending-rollback`, wait and run the block again.
 
-Scale the Deployments to zero and check that no pod and no client connection is left:
+Scale the Deployments to zero and check that no pod and no client connection is left. A pod list or a connection
+query that fails is a stop, not "nothing left":
 
 ```sh rehearse=scale-down
 for d in $deploys; do kubectl -n "$ns" scale deploy "$d" --replicas=0; done
 kubectl -n "$ns" wait --for=delete pods -l 'app.kubernetes.io/instance in (turvis,turvis-keycloak)' --timeout=5m 2>/dev/null
-left="$(kubectl -n "$ns" get pods -l 'app.kubernetes.io/instance in (turvis,turvis-keycloak)' -o name)"
-[ -z "$left" ] || echo "!! pods still running: $left"
+stopped=yes
+if left="$(kubectl -n "$ns" get pods -l 'app.kubernetes.io/instance in (turvis,turvis-keycloak)' -o name)"; then
+  [ -z "$left" ] || { stopped=''; echo "!! pods still running: $left"; }
+else
+  stopped=''; echo "!! the pods could not be listed: stop"
+fi
 primary="$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" -o jsonpath='{.status.currentPrimary}')"
-conns="$(kubectl -n "$ns" exec "$primary" -c postgres -- psql -qAtX -c "SELECT datname, usename, application_name
-  FROM pg_stat_activity WHERE datname IN ('turvis', 'keycloak') AND usename NOT IN ('postgres', 'streaming_replica')")"
-[ -z "$conns" ] && echo "no client connections" || echo "!! still connected: $conns"
+if [ -n "$primary" ] && conns="$(kubectl -n "$ns" exec "$primary" -c postgres -- psql -qAtX -v ON_ERROR_STOP=1 \
+  -c "SELECT datname, usename, application_name FROM pg_stat_activity
+      WHERE datname IN ('turvis', 'keycloak') AND usename NOT IN ('postgres', 'streaming_replica')")"; then
+  [ -z "$conns" ] || { stopped=''; echo "!! still connected: $conns"; }
+else
+  stopped=''; echo "!! the connections could not be read (primary '${primary:-none}'): stop"
+fi
+if [ -n "$stopped" ]; then echo "no pods and no client connections"; fi
 ```
 
 Neither HelmRelease sets `driftDetection`, so the scale holds while Helm does not upgrade. A Helm upgrade would scale
@@ -320,11 +338,18 @@ dry run checks the types, including the quoted strings. The running Cluster is n
 ## 6. Back up, delete and recover
 
 Record the timeline and take a **fresh** base backup of the current state. `generateName` gives every run its own
-name, and the block waits for exactly that Backup:
+name, and the block waits for exactly that Backup. It runs only on a `Ready` cluster, and first voids what an earlier
+attempt recorded (backup, timeline, WAL check, access export): the delete block then needs all of it again, from this
+attempt.
 
 ```sh rehearse=fresh-backup
+ready="$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')"
 tli="$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" -o jsonpath='{.status.timelineID}')"
-backup="$(kubectl -n "$ns" create -o jsonpath='{.metadata.name}' -f - <<EOF
+if [ "$ready" != True ] || [ -z "$tli" ]; then
+  echo "!! $cluster is not Ready (or has no timeline): no backup taken, the state file is unchanged"
+else
+  printf 'orig_tli=\nbackup=\nbackup_id=\nwal_ok=\naccess_ok=\n' >> "$state"
+  backup="$(kubectl -n "$ns" create -o jsonpath='{.metadata.name}' -f - <<EOF
 apiVersion: postgresql.cnpg.io/v1
 kind: Backup
 metadata:
@@ -336,42 +361,59 @@ spec:
   pluginConfiguration:
     name: barman-cloud.cloudnative-pg.io
 EOF
-)"
-echo "backup $backup, timeline $tli"
-phase=''
-for _ in $(seq 1 180); do
-  phase="$(kubectl -n "$ns" get backups.postgresql.cnpg.io "$backup" -o jsonpath='{.status.phase}')"
-  case "$phase" in completed|failed) break ;; esac
-  sleep 10
-done
-backup_id="$(kubectl -n "$ns" get backups.postgresql.cnpg.io "$backup" -o jsonpath='{.status.backupId}')"
-if [ "$phase" = completed ] && [ -n "$backup_id" ] && [ -n "$tli" ]; then
-  printf 'orig_tli=%s\nbackup=%s\nbackup_id=%s\nwal_ok=\n' "$tli" "$backup" "$backup_id" >> "$state"
-  echo "$backup completed"
-else
-  echo "!! $backup is '${phase:-unknown}': stop, the old volume is still there"
+  )"
+  echo "backup ${backup:-(not created)}, timeline $tli"
+  phase='' backup_id=''
+  for _ in $(seq 1 180); do
+    [ -n "$backup" ] || break
+    phase="$(kubectl -n "$ns" get backups.postgresql.cnpg.io "$backup" -o jsonpath='{.status.phase}')"
+    case "$phase" in completed|failed) break ;; esac
+    sleep 10
+  done
+  [ "$phase" = completed ] \
+    && backup_id="$(kubectl -n "$ns" get backups.postgresql.cnpg.io "$backup" -o jsonpath='{.status.backupId}')"
+  if [ -n "$backup_id" ]; then
+    printf 'orig_tli=%s\nbackup=%s\nbackup_id=%s\n' "$tli" "$backup" "$backup_id" >> "$state"
+    echo "$backup completed"
+  else
+    echo "!! ${backup:-the backup} is '${phase:-unknown}': stop, the old volume is still there"
+  fi
 fi
 ```
 
 Then close the current WAL segment and prove that **this** segment is in the archive. `pg_stat_archiver` alone does
 not prove it: the plugin archives several segments in parallel. The block also waits until Postgres has nothing left
-to archive, then lists the segment in the bucket from a short-lived pod with the cluster's own R2 keys:
+to archive (a failed read of `archive_status` is a stop, not "nothing left"), then lists the segment in the bucket
+from a short-lived pod with the cluster's own R2 keys. The segment's archived name is exact (its name plus the
+ObjectStore's WAL compression suffix): a backup history file (`<segment>.<offset>.backup`) starts with the same name
+and is not the segment. The check is recorded against the fresh backup's name:
 
 ```sh rehearse=wal
+. "$state"
+printf 'wal_ok=\n' >> "$state"
+bphase="$([ -n "$backup" ] && kubectl -n "$ns" get backups.postgresql.cnpg.io "$backup" -o jsonpath='{.status.phase}')"
 primary="$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" -o jsonpath='{.status.currentPrimary}')"
 seg="$(kubectl -n "$ns" exec "$primary" -c postgres -- psql -qAtX -c "SELECT pg_walfile_name(pg_switch_wal())")"
 echo "switched segment: $seg"
-ready=x
+listed='' ready='(archive_status not read)'
 for _ in $(seq 1 60); do
-  ready="$(kubectl -n "$ns" exec "$primary" -c postgres -- sh -c 'ls /var/lib/postgresql/data/pgdata/pg_wal/archive_status/ | grep "\.ready$" || true')"
-  [ -z "$ready" ] && break
+  if status="$(kubectl -n "$ns" exec "$primary" -c postgres -- ls -1 /var/lib/postgresql/data/pgdata/pg_wal/archive_status/)"; then
+    listed=yes ready="$(grep '\.ready$' <<< "$status")"
+    [ -z "$ready" ] && break
+  else
+    listed='' ready='(archive_status could not be read)'
+  fi
   sleep 5
 done
-[ -z "$ready" ] || echo "!! segments still waiting for the archive: $ready"
-store="$(kubectl -n "$ns" get objectstores.barmancloud.cnpg.io "$cluster" -o json)"
+[ -n "$listed" ] && [ -z "$ready" ] || echo "!! segments still waiting for the archive: $ready"
+store="$(kubectl -n "$ns" get objectstores.barmancloud.cnpg.io "$cluster" -o json)" || store='{}'
+case "$(jq -r '.spec.configuration.wal.compression // ""' <<< "$store")" in
+  '') suffix='' ;; gzip) suffix=.gz ;; bzip2) suffix=.bz2 ;; snappy) suffix=.snappy ;;
+  xz) suffix=.xz ;; lz4) suffix=.lz4 ;; zstd) suffix=.zst ;; *) suffix='(unknown compression)' ;;
+esac
 server="$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" \
   -o jsonpath='{.spec.plugins[?(@.name=="barman-cloud.cloudnative-pg.io")].parameters.serverName}')"
-dest="$(jq -r '.spec.configuration.destinationPath | sub("^s3://"; "") | sub("/$"; "")' <<< "$store")"
+dest="$(jq -r '.spec.configuration.destinationPath // "" | sub("^s3://"; "") | sub("/$"; "")' <<< "$store")"
 pod="$(jq -n --argjson s "$store" --arg path "$dest/$server/wals/${seg:0:16}/" --arg seg "$seg" '{
   apiVersion: "v1", kind: "Pod", metadata: {generateName: "wal-check-"},
   spec: {restartPolicy: "Never",
@@ -386,16 +428,22 @@ pod="$(jq -n --argjson s "$store" --arg path "$dest/$server/wals/${seg:0:16}/" -
         {name: "RCLONE_CONFIG_S_ACCESS_KEY_ID", valueFrom: {secretKeyRef: $s.spec.configuration.s3Credentials.accessKeyId}},
         {name: "RCLONE_CONFIG_S_SECRET_ACCESS_KEY", valueFrom: {secretKeyRef: $s.spec.configuration.s3Credentials.secretAccessKey}}]}]}}' \
   | kubectl -n "$ns" create -o jsonpath='{.metadata.name}' -f -)"
-for _ in $(seq 1 60); do
-  case "$(kubectl -n "$ns" get pod "$pod" -o jsonpath='{.status.phase}')" in Succeeded|Failed) break ;; esac
-  sleep 5
-done
-kubectl -n "$ns" logs "$pod" | tee "$work/wal-check.txt"
-kubectl -n "$ns" delete pod "$pod" --wait=false
-if [ -n "$seg" ] && [ -z "$ready" ] && grep -q "^$seg" "$work/wal-check.txt"; then
-  sed -i 's/^wal_ok=.*/wal_ok=yes/' "$state"; echo "segment $seg is in the archive"
+pphase=''
+: > "$work/wal-check.txt"
+if [ -n "$pod" ]; then
+  for _ in $(seq 1 60); do
+    pphase="$(kubectl -n "$ns" get pod "$pod" -o jsonpath='{.status.phase}')"
+    case "$pphase" in Succeeded|Failed) break ;; esac
+    sleep 5
+  done
+  kubectl -n "$ns" logs "$pod" > "$work/wal-check.txt"; cat "$work/wal-check.txt"
+  kubectl -n "$ns" delete pod "$pod" --wait=false
+fi
+if [ "$bphase" = completed ] && [ -n "$seg" ] && [ -n "$listed" ] && [ -z "$ready" ] && [ "$pphase" = Succeeded ] \
+  && grep -qxF "$seg$suffix" "$work/wal-check.txt"; then
+  printf 'wal_ok=%s\n' "$backup" >> "$state"; echo "segment $seg$suffix is in the archive"
 else
-  echo "!! segment '$seg' is not in the archive: stop, the old volume is still there"
+  echo "!! segment '$seg$suffix' is not in the archive (fresh backup: ${bphase:-none}, list pod: ${pphase:-not run}): stop, the old volume is still there"
 fi
 ```
 
@@ -416,17 +464,62 @@ for d in turvis keycloak; do
 done
 ```
 
-Now the point of no return. The block refuses unless the state file has a completed backup and the segment check:
+Save Keycloak's access records as they are now, the authoritative state that step 9 reconciles the restored
+database against: every account (enabled or not), credential (id and date, no secret), role mapping, group
+membership and client (a hash of its secret), plus a full `pg_dump` of both databases. Loki is no record of this: the
+Keycloak event logger logs no success events at the cluster's log level ([logs](../logs.md)), so a password change or a
+disabled account leaves no line there. The files stay in the private state folder; they hold account names and
+password hashes, so they never go anywhere else:
+
+```sh rehearse=access-export
+. "$state"
+printf 'access_ok=\n' >> "$state"
+primary="$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" -o jsonpath='{.status.currentPrimary}')"
+cat > "$work/access.sql" <<'SQL'
+SELECT 'time ' || (extract(epoch FROM now()) * 1000)::bigint
+UNION ALL SELECT 'user ' || id || ' ' || enabled || ' ' || coalesce(username, '-') FROM user_entity
+UNION ALL SELECT 'cred ' || id || ' ' || user_id || ' ' || coalesce(created_date, 0) || ' ' || coalesce(type, '-')
+  FROM credential
+UNION ALL SELECT 'role ' || user_id || ' ' || role_id FROM user_role_mapping
+UNION ALL SELECT 'group ' || user_id || ' ' || group_id FROM user_group_membership
+UNION ALL SELECT 'client ' || id || ' ' || enabled || ' ' || md5(coalesce(secret, '')) || ' ' || client_id FROM client
+ORDER BY 1;
+SQL
+out="$work/access-${backup:-none}"
+if [ -n "$backup" ] && [ -n "$primary" ] \
+  && kubectl -n "$ns" exec -i "$primary" -c postgres -- psql -d keycloak -qAtX -v ON_ERROR_STOP=1 -f - \
+    < "$work/access.sql" > "$out.txt" \
+  && kubectl -n "$ns" exec "$primary" -c postgres -- pg_dump -Fc -d keycloak > "$out.keycloak.dump" \
+  && kubectl -n "$ns" exec "$primary" -c postgres -- pg_dump -Fc -d turvis > "$out.turvis.dump" \
+  && grep -q '^time ' "$out.txt" && [ -s "$out.keycloak.dump" ] && [ -s "$out.turvis.dump" ]; then
+  chmod 600 "$out".*
+  printf 'access_file=%s\naccess_ok=%s\n' "$out.txt" "$backup" >> "$state"
+  echo "access records of keycloak saved: $(grep -c '^user ' "$out.txt") users, $(grep -c '^cred ' "$out.txt") credentials, $(grep -c '^client ' "$out.txt") clients; dumps in $work"
+else
+  echo "!! the access records could not be saved (fresh backup '${backup:-none}'): stop, nothing is deleted without them"
+fi
+```
+
+Now the point of no return. The block refuses unless the state file has, all from the same attempt: a fresh backup
+that is `completed` with the recorded backup id, the segment check and the access export of that backup. It deletes
+the volumes only once the Cluster is confirmed gone:
 
 ```sh rehearse=delete
 . "$state"
-if [ -n "$backup_id" ] && [ -n "$orig_tli" ] && [ "$wal_ok" = yes ] \
-  && [ "$(kubectl -n "$ns" get backups.postgresql.cnpg.io "$backup" -o jsonpath='{.status.phase}')" = completed ]; then
-  kubectl -n "$ns" delete clusters.postgresql.cnpg.io "$cluster" --wait=true --timeout=10m
-  kubectl -n "$ns" delete pvc -l cnpg.io/cluster="$cluster" --wait=true --timeout=10m
-  [ -z "$(kubectl -n "$ns" get pvc -l cnpg.io/cluster="$cluster" -o name)" ] || echo "!! a PVC of $cluster is left"
+live="$(kubectl -n "$ns" get backups.postgresql.cnpg.io "${backup:-none}" -o json)" || live='{}'
+if [ -n "$backup" ] && [ -n "$backup_id" ] && [ -n "$orig_tli" ] && [ "$wal_ok" = "$backup" ] \
+  && [ "$access_ok" = "$backup" ] && jq -e --arg id "$backup_id" --arg c "$cluster" \
+    '.status.phase == "completed" and .status.backupId == $id and .spec.cluster.name == $c' <<< "$live" >/dev/null; then
+  if kubectl -n "$ns" delete clusters.postgresql.cnpg.io "$cluster" --ignore-not-found --wait=true --timeout=10m \
+    && gone="$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" --ignore-not-found -o name)" && [ -z "$gone" ]; then
+    kubectl -n "$ns" delete pvc -l cnpg.io/cluster="$cluster" --wait=true --timeout=10m
+    pvcs="$(kubectl -n "$ns" get pvc -l cnpg.io/cluster="$cluster" -o name)" && [ -z "$pvcs" ] \
+      || echo "!! a PVC of $cluster is left (or the PVCs could not be listed): $pvcs"
+  else
+    echo "!! the Cluster $cluster is not confirmed gone: its PVCs are untouched; run this block again"
+  fi
 else
-  echo "!! no completed fresh backup or no segment check in $state: nothing deleted"
+  echo "!! no completed fresh backup with its segment check and access export in $state: nothing deleted"
 fi
 ```
 
@@ -506,14 +599,22 @@ timeline step 6 recorded. The apps stay suspended and at zero the whole time; no
    Then delete the failed Cluster and its PVC:
 
    ```sh rehearse=failed-delete
-   kubectl -n "$ns" delete clusters.postgresql.cnpg.io "$cluster" --wait=true --timeout=10m
-   kubectl -n "$ns" wait --for=delete "job/${cluster}-1-full-recovery" --timeout=5m 2>/dev/null
-   kubectl -n "$ns" delete pvc -l cnpg.io/cluster="$cluster" --wait=true --timeout=10m
-   [ -z "$(kubectl -n "$ns" get pvc -l cnpg.io/cluster="$cluster" -o name)" ] || echo "!! a PVC of $cluster is left"
-   [ -z "$(kubectl -n "$ns" get job "${cluster}-1-full-recovery" -o name 2>/dev/null)" ] || echo "!! the old recovery Job is left"
+   if kubectl -n "$ns" delete clusters.postgresql.cnpg.io "$cluster" --ignore-not-found --wait=true --timeout=10m \
+     && gone="$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" --ignore-not-found -o name)" && [ -z "$gone" ]; then
+     kubectl -n "$ns" wait --for=delete "job/${cluster}-1-full-recovery" --timeout=5m 2>/dev/null
+     kubectl -n "$ns" delete pvc -l cnpg.io/cluster="$cluster" --wait=true --timeout=10m
+     pvcs="$(kubectl -n "$ns" get pvc -l cnpg.io/cluster="$cluster" -o name)" && [ -z "$pvcs" ] \
+       || echo "!! a PVC of $cluster is left (or the PVCs could not be listed): $pvcs"
+     jobs="$(kubectl -n "$ns" get job "${cluster}-1-full-recovery" --ignore-not-found -o name)" && [ -z "$jobs" ] \
+       || echo "!! the old recovery Job is left (or could not be read)"
+   else
+     echo "!! the failed Cluster $cluster is not confirmed gone: its PVCs are untouched; run this block again"
+   fi
    ```
 
-   The old Job goes with the Cluster. The `recover` block would otherwise find it and report the old failure.
+   The old Job goes with the Cluster. The `recover` block would otherwise find it and report the old failure. The
+   volumes go only once the Cluster is confirmed gone: a PVC deleted under a Cluster that is still there is recreated
+   or left half-deleted.
 
 2. Put the original backup and timeline in the ConfigMap (the quotes inside keep both strings):
 
@@ -554,8 +655,9 @@ timeline step 6 recorded. The apps stay suspended and at zero the whole time; no
 The database is back where it was before step 6, on the one-way schema. Then either:
 
 - **Try the rollback again.** Fix the cause, suspend the database Kustomization (`suspend-db` above), then step 5
-  (ConfigMap with the target, the recovery patch back to `targetTime`) and step 6 from the start. Step 6 takes a new fresh backup with a new name; record it, it replaces
-  the earlier one in the state file.
+  (ConfigMap with the target, the recovery patch back to `targetTime`) and step 6 from the start: a new fresh backup
+  with a new name, its WAL check and access export. `fresh-backup` voids the earlier attempt's records first, so the
+  delete block accepts only the new ones.
 - **Stay on the one-way release.** A PR that puts the one-way images back and keeps `replicas: 0`, `retries: 0` and
   the closed route (step 4). Then steps 8 to 10.
 
@@ -599,26 +701,35 @@ Resume and reconcile each Kustomization first, so it applies PR 1 to the still s
 resumed before its new spec arrives would run the old values. Then resume the HelmRelease.
 
 Keycloak first. Its upgrade to the PR 1 values removes the public route and keeps Keycloak at 0. The block starts
-Keycloak only when the Kustomization reconciled, the HelmRelease has the closed route and `replicas: 0`, its upgrade
-succeeded and no route on the external gateway is left. Anything else leaves it at 0: Keycloak on the restored database behind the public route would bring
-back access removed after the target.
+Keycloak only when the Kustomization reconciled, the HelmRelease has the closed route, `replicas: 0` and
+`upgrade.remediation.retries: 0`, its upgrade succeeded, and no HTTPRoute in any namespace sends traffic to the
+Keycloak Service through a gateway other than the internal one. That last check reads every route by its backend and
+its parents, not by label, so a route made by hand or by another release counts too. Anything else leaves it at 0:
+Keycloak on the restored database behind a public route would bring back access removed after the target.
 
 ```sh rehearse=resume-keycloak
 ok=yes
 flux -n "$ns" resume kustomization turvis-keycloak
 flux -n "$ns" reconcile kustomization turvis-keycloak || { ok=''; echo "!! turvis-keycloak did not reconcile: stop"; }
 if [ -n "$ok" ] && kubectl -n "$ns" get helmreleases.helm.toolkit.fluxcd.io turvis-keycloak -o json \
-  | jq -e '.spec.values.route.app.enabled == false and .spec.values.controllers["turvis-keycloak"].replicas == 0' >/dev/null; then
+  | jq -e '.spec.values.route.app.enabled == false and .spec.values.controllers["turvis-keycloak"].replicas == 0
+      and .spec.upgrade.remediation.retries == 0' >/dev/null; then
   flux -n "$ns" resume helmrelease turvis-keycloak
   flux -n "$ns" reconcile helmrelease turvis-keycloak --timeout=20m \
     || { ok=''; echo "!! turvis-keycloak did not upgrade: stop"; }
 elif [ -n "$ok" ]; then
-  ok=''; echo "!! the turvis-keycloak HelmRelease does not have PR 1's closed route and replicas: 0: left suspended"
+  ok=''; echo "!! the turvis-keycloak HelmRelease does not have PR 1's closed route, replicas: 0 and retries: 0: left suspended"
 fi
-routes="$(kubectl -n "$ns" get httproutes.gateway.networking.k8s.io -l helm.toolkit.fluxcd.io/name=turvis-keycloak -o json)" \
-  && public="$(jq -er '[.items[] | select(any(.spec.parentRefs[]; .name == "external")) | .metadata.name] | join(" ")' \
-    <<< "$routes")" || { ok=''; public='(the routes could not be read)'; }
-[ -z "$public" ] || { ok=''; echo "!! public route still there: $public"; }
+# Every HTTPRoute with a backend on the Keycloak Service, in any namespace and whoever made it, and any parent but
+# the internal gateway.
+routes="$(kubectl get httproutes.gateway.networking.k8s.io -A -o json)" \
+  && public="$(jq -er --arg ns "$ns" --arg svc turvis-keycloak '[.items[] | .metadata.namespace as $rns
+      | select(any(.spec.rules[]?.backendRefs[]?; (.group // "") == "" and (.kind // "Service") == "Service"
+          and .name == $svc and (.namespace // $rns) == $ns))
+      | select(any(.spec.parentRefs[]?; (.kind // "Gateway") != "Gateway" or .name != "internal"
+          or (.namespace // $rns) != "kube-system"))
+      | "\($rns)/\(.metadata.name)"] | join(" ")' <<< "$routes")" || { ok=''; public='(the routes could not be read)'; }
+[ -z "$public" ] || { ok=''; echo "!! a route to Keycloak on a public gateway: $public"; }
 if [ -n "$ok" ]; then
   kubectl -n "$ns" scale deploy turvis-keycloak --replicas=1
   kubectl -n "$ns" rollout status deploy turvis-keycloak --timeout=15m
@@ -628,13 +739,55 @@ fi
 echo "turvis-keycloak replicas=$(kubectl -n "$ns" get deploy turvis-keycloak -o jsonpath='{.spec.replicas}')"
 ```
 
-Then, on the LAN-only admin console (master realm):
+Then reconcile access against the export of step 6 (`access-export`), before public sign-in opens. The block reads
+the same records from the restored `keycloak` database and names every one that brings back access removed after the
+target: an account deleted or disabled since, a credential replaced since (the old password works again), a role or
+group membership removed since, a client whose secret or state changed since. It also lists, as `lost:`, what was
+added after the target and is gone (sign-ups, new credentials): tell those users.
 
-- Reconcile access with what changed after the target: accounts disabled or deleted, password or two-factor resets,
-  group and role changes, client secrets rotated. Keycloak's event lines in Loki (the `jboss-logging` listener) for the
-  time between the target and step 6 are the record; the restored database holds none of it.
-- End every session of the `turvis` realm: **Sessions**, then **Sign out all active sessions**, then under
-  **Revocation** set not-before to now and push it to the clients.
+```sh rehearse=access-check
+. "$state"
+primary="$(kubectl -n "$ns" get clusters.postgresql.cnpg.io "$cluster" -o jsonpath='{.status.currentPrimary}')"
+if [ -s "${access_file:-}" ] && [ -n "$primary" ] \
+  && kubectl -n "$ns" exec -i "$primary" -c postgres -- psql -d keycloak -qAtX -v ON_ERROR_STOP=1 -f - \
+    < "$work/access.sql" > "$work/access-now.txt"; then
+  awk '
+    function bad(m) { n++; print "!! " m }
+    FNR == NR {
+      if ($1 == "time") t = $2
+      else if ($1 == "user") { user[$2] = $3; uname[$2] = $4 }
+      else if ($1 == "cred") { cred[$2] = $3 }
+      else if ($1 == "role" || $1 == "group") pair[$1 " " $2 " " $3] = 1
+      else if ($1 == "client") client[$2] = $3 " " $4
+      next
+    }
+    $1 == "user" { seen[$2] = 1
+      if (!($2 in user)) { if ($3 == "true") bad("user " $4 " (" $2 ") was deleted after the target and is back: delete it") }
+      else if (user[$2] == "false" && $3 == "true") bad("user " $4 " (" $2 ") was disabled after the target and is enabled again: disable it") }
+    $1 == "cred" { seen["cred " $2] = 1
+      if (!($2 in cred) && $4 + 0 <= t + 0) bad("credential " $2 " (" $5 ") of user " $3 " was replaced or removed after the target and is back: reset it") }
+    ($1 == "role" || $1 == "group") && !(($1 " " $2 " " $3) in pair) {
+      bad($1 " " $3 " of user " $2 " was removed after the target and is back: remove it") }
+    $1 == "client" && (!($2 in client) || client[$2] != $3 " " $4) {
+      bad("client " $5 " (" $2 ") was removed or changed after the target: set its secret and state as before step 6") }
+    END {
+      if (t == "") { print "!! the export has no time line: run access-export on a copy of the fresh backup"; exit }
+      for (u in user) if (!(u in seen)) print "lost: user " uname[u] " (" u ") signed up after the target: tell them"
+      for (c in cred) if (!(("cred " c) in seen)) print "lost: credential " c " of user " cred[c] " set after the target: that user sets it again"
+      if (n) print "!! " n " access record(s) removed after the target are back: fix them on the admin console, then run this block again"
+      else print "no access removed after the target is back"
+    }' "$access_file" "$work/access-now.txt"
+else
+  echo "!! the access export or the restored keycloak database could not be read: public sign-in stays closed"
+fi
+```
+
+Fix every `!!` line on the LAN-only admin console (master realm, then the `turvis` realm): delete or disable the
+account, reset the credential (a new one is created after the export, so it passes), remove the role or group, set
+the client's secret to the one in its Kubernetes Secret. Run the block again until its last line is `no access removed
+after the target is back`. The export's `pg_dump` files hold anything else you need to compare by hand (for example
+Keycloak's own event store, if it is on). Then end every session of the `turvis` realm: **Sessions**, then **Sign out
+all active sessions**, then under **Revocation** set not-before to now and push it to the clients.
 
 Turvis keeps its own sessions in the `turvis` database (8 hours; 2 for platform admins), so a session signed out after
 the target is valid again. End them all before the web pod starts:
@@ -688,7 +841,7 @@ scale them again as above (Keycloak with the `resume-keycloak` block).
 
 ## 10. PR 4: open sign-in, normal safeguards
 
-Only once access is reconciled and the sessions are gone: set `route.app` of `turvis-keycloak` back (remove
+Only once `access-check` ends with `no access removed after the target is back` and the sessions are gone: set `route.app` of `turvis-keycloak` back (remove
 `enabled: false`), put `upgrade.remediation.retries` of `turvis` back to `3`, remove `replicas: 0` from the three
 controllers (the chart's default of 1 matches the live count), and put back Keycloak's `retries` if PR 1 changed it.
 After the merge, check that the public route is back and accepted, then sign in to Turvis once (the first sign-in
@@ -710,8 +863,17 @@ one-way images, where the image check expects them, and step 10.
 reading a scratch bucket instead of Git, the real `postgres-turvis` Kustomization and `db/` folder, and small stand-ins
 for the two HelmReleases. It does the Git steps as file edits, injects a wrong target into PR 2, follows section 7 to
 the fresh backup and timeline, then retries the rollback and finishes steps 8 to 10. It never reads the live cluster.
-It pastes the `suspend` block into an interactive bash, where history expansion would change the `!!` lines, and
-leaves a stale public route for `resume-keycloak` to find, which must keep Keycloak at 0. The
+It pastes the `suspend` block into an interactive bash, where history expansion would change the `!!` lines, leaves a
+hand-made route to Keycloak on the public gateway (no Helm label) for `resume-keycloak` to find, which must keep
+Keycloak at 0, and changes Keycloak access after the target (a disabled account, a password change, a removed role, a
+rotated client secret) for `access-check` to find after the restore. It sets `first_bad` only for step 1, so every
+later block reads it from the state file, and it starts from `initdb` even when the PR it runs on carries PR 2's
+recovery patch. kubectl, flux and helm run through wrappers pinned to the kind kubeconfig (a mise shim would point
+them at the live cluster), and the run stops before its first change unless the context is the kind cluster it
+created; a kind cluster of the same name that already exists is neither used nor deleted. The
+[block tests](../../scripts/tests/test_cnpg_rehearsal.py) run the stop checks (failed reads, stale evidence, a backup
+history file in the WAL listing, a Cluster that does not go, an unlabelled route, remediation retries) against a fake
+kubectl without a cluster. The
 [CNPG Rollback Rehearsal](../../.github/workflows/cnpg-rollback-rehearsal.yaml) workflow runs it on a change to this
 page, the script, the `cnpg` components, the CNPG operator and plugin (`kubernetes/apps/database/cnpg/`), the
 `cluster-apps` Kustomization or any other file the script reads its versions from.
