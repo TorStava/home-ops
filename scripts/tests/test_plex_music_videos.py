@@ -762,3 +762,33 @@ def test_state_keeps_links_round_trip(tmp_path):
     st.links[("M", "A\tb/x.mp4")] = ("music-videos/C/a\\b.mp4", 42)
     st.save(str(tmp_path / "s"))
     assert mv.State.load(str(tmp_path / "s")).links == st.links
+
+
+def test_same_key_rename_by_pilot_is_not_a_deletion_in_the_next_apply(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
+    run(data, "pilot", monkeypatch)  # renames the folder Madonna -> Madonna!
+    assert tv(data, "Madonna!").exists() and not tv(data, "Madonna").exists()
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert list(tv(data, "Madonna!").glob("Season */*.mkv"))
+
+
+def test_prune_refusal_after_an_artist_rename_records_nothing_later(tmp_path, monkeypatch):
+    data = many(tmp_path, monkeypatch)
+    off = tmp_path / "offline"
+    off.mkdir()
+    srcs = sorted((data / "music-videos" / C1).glob("Artist*.mp4"))[:20]
+    for s in srcs:
+        s.rename(off / s.name)  # a source that is partly offline
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
+    with pytest.raises(SystemExit, match="would prune"):
+        run(data, "apply", monkeypatch)
+    assert tv(data, "Madonna!").exists()  # renamed before the refusal
+    assert (data / mv.RUNNING).exists()  # so the next run must record nothing
+    for s in srcs:
+        (off / s.name).rename(s)
+    (data / mv.OVERRIDES).write_text("")
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert not (data / mv.RUNNING).exists()

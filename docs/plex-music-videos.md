@@ -57,8 +57,8 @@ file) is gone while its source is unchanged, and remembers the video as deleted 
   `all` or `global`, a TAB, the source path, a TAB, a note. **Delete a line to bring the video back** on the next
   run (same episode number). The report (`summary.txt`) counts and lists the hidden videos.
 - Episode numbers of hidden videos stay taken and are never given to another video.
-- Plex removing a sidecar `.nfo` alone is not a deletion: the file is written again. A video whose `.nfo` or
-  whole (empty) season or artist folder Plex removed counts as deleted; a leftover `.nfo` of a hidden video is pruned.
+- Plex removing a sidecar `.nfo` alone is not a deletion: the file is written again. A video Plex removed, with or
+  without its `.nfo`, season folder or artist folder, counts as deleted; a leftover `.nfo` of a hidden video is pruned.
 - `dry-run` and `pilot` only report what would be hidden; only `apply` records. A video deleted in Plex is not
   relinked by `pilot` either.
 
@@ -66,7 +66,8 @@ A link is never taken as deleted when the tool itself removed or moved it (prune
 override or name parsing: the planned target then differs), when its source was replaced (other inode) or renamed,
 when the mirror folder is missing, has no marker or holds no video (it is rebuilt as before), or when an earlier
 run did not finish (`_plex/.music-videos.running` is left behind by a crash; that run records nothing and removes
-the file at its end). An unreadable folder stops the run.
+the file at its end). Videos deleted in Plex since the last full `apply`
+are not recorded then: the run links them again, so they come back and must be deleted again. An unreadable folder stops the run.
 
 **Guard:** if more than 10 % of a mirror's recorded links (and more than 5) are gone at once, `apply` records
 nothing, changes nothing and fails with the list's first examples. That is a sign of a wrong mount or a bulk

@@ -992,6 +992,9 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
             sys.exit(f"{d} is on another filesystem than the sources; hardlinks need one dataset")
     wanted, texts = mirror_files(linked)
     gwanted = {t: s for t, (s, _k) in glinks.items()}
+    if a.mode in ("apply", "pilot"):
+        # before the first rename or link: a crash or a refusal later leaves it, the next run records no deletion
+        open(running, "w").close()
     prepare(mirror, MARKER)
     prepare(glob_, MARKER)
     renamed = rename_artist_dirs(mirror, state.names, plan["state"].names)
@@ -1003,8 +1006,6 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
                               prune_mirror(mirror, set(wanted) | set(texts) | {MARKER, STATE}, dry=True, videos_only=True), a.max_prune_share)
         if os.path.exists(os.path.join(glob_, MARKER)):
             check_prune_share("the global folder", glob_, prune(glob_, set(gwanted) | {MARKER}, dry=True, videos_only=True), a.max_prune_share)
-    if a.mode in ("apply", "pilot"):
-        open(running, "w").close()  # a crash leaves it: the next run records no deletion
     if a.mode == "apply" and newly:
         record_hidden(os.path.join(data, HIDDEN), newly, found["notes"])
     made, kept, _ = link_all(mirror, wanted, data)
