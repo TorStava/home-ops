@@ -85,7 +85,7 @@ spec:
             - name: ffmpeg
               # Kubernetes image volume: a static ffmpeg build (same reference as plex-courses; bump both by hand).
               image:
-                reference: docker.io/mwader/static-ffmpeg:7.1.1@sha256:11a44711684c0b9f754c047dcd64235b8b52deab251bd0e0a86f22faa160749c
+                reference: docker.io/mwader/static-ffmpeg:9.0.2@sha256:7d9bdaaf887f7e6ce6151f67325c344074b5ff1fb75316011c3376503e449a7b
                 pullPolicy: IfNotPresent
             - name: media
               nfs:
@@ -181,7 +181,7 @@ spec:
             - name: ffmpeg
               # Kubernetes image volume: a static ffmpeg build (same reference as plex-courses; bump both by hand).
               image:
-                reference: docker.io/mwader/static-ffmpeg:7.1.1@sha256:11a44711684c0b9f754c047dcd64235b8b52deab251bd0e0a86f22faa160749c
+                reference: docker.io/mwader/static-ffmpeg:9.0.2@sha256:7d9bdaaf887f7e6ce6151f67325c344074b5ff1fb75316011c3376503e449a7b
                 pullPolicy: IfNotPresent
             - name: media
               nfs:
