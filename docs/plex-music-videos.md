@@ -39,7 +39,7 @@ property the homepage uses for its TA token). A TA video is a music video when a
 
 The custom playlist `Not music` always excludes. The YouTube category `Music` never includes by itself: such
 videos are only listed as suggestions in the report (`suggestions.tsv`: video id, channel, title). The list file has one
-entry per line, `channel: <channel id or name>` or `playlist: <name>`; `#` starts a comment; names ignore case.
+entry per line, `channel: <channel id or name>` or `playlist: <name>`; `#` starts a comment; names ignore case (`Music Videos`, `MUSIC VIDEOS` and `mv:` all match; several playlists of one name all count).
 
 **Artist, title, year.** From the YouTube title: `Artist - Title`, with `(Official Video)`, `[HD]`, `| Official Music Video`
 and similar cut away. The channel name is the artist only where that is safe: an auto-generated `<Artist> - Topic` channel
@@ -48,8 +48,10 @@ when the title has no `Artist - `. Any other video that does not read as `Artist
 YouTube title in the reason; add an override for its path (`youtube/<channel id>/<video id>.mp4`), which works like for the
 folders. The year comes from the title (`(1984)`, a trailing year) or is unknown (season 9999); the upload date is never used.
 
-**If TA does not answer** (unreachable, HTTP error, bad reply, token missing, or a selection whose files are all missing
-on disk), the **whole run refuses** before changing anything, for every mode, and the job fails. It does not carry on
+**If TA does not answer** (unreachable, HTTP error, bad reply, token missing, a selected video record without the fields
+the job needs, no channels and no playlists at all, a selection whose files are all missing on disk, or, when the state
+already holds TA links, none of the listed channels found or a selection under a quarter of those links), the **whole run
+refuses** before changing anything, for every mode, and the job fails. It does not carry on
 with the other sources: the mirror is built from all sources together, so a run without the TA videos would prune their
 links and `.nfo` files. The next nightly run tries again. An empty selection is normal and does not fail. A selected video whose
 file is missing is skipped and listed in the report; a whole-mirror loss is caught by the prune guard.
