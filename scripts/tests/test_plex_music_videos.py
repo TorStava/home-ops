@@ -138,7 +138,8 @@ def run(data, mode, monkeypatch, **kw):
     monkeypatch.setenv("PLEX_TOKEN", "t")
     monkeypatch.setattr(mv, "Plex", FakePlex)
     mv.cmd_run(argparse.Namespace(data=str(data), plex="http://x", mode=mode, source=None,
-                                  max_prune_share=kw.get("max_prune_share", mv.MAX_PRUNE_SHARE)))
+                                  max_prune_share=kw.get("max_prune_share", mv.MAX_PRUNE_SHARE),
+                                  max_delete_share=kw.get("max_delete_share", mv.MAX_DELETE_SHARE)))
 
 
 def test_dry_run_writes_only_report_and_overrides(tmp_path, monkeypatch, capsys):
@@ -522,3 +523,341 @@ def test_partly_present_compilation_never_names_a_link(xml, video):
     p = mv.build_plan(["music-videos/C1/" + video + ".mp4"], SRCS, [], mv.State(), mv.parse_tracks(xml), {})
     e = p["entries"][0]
     assert e["tracks"] and e["global"] is None and "no artist page" in e["global_reason"]
+
+
+# --- a delete in Plex sticks ---------------------------------------------------------------------------
+
+VOGUE = "music-videos/Music Video Collection/Madonna - Vogue.mkv"
+THRILLER = "music-videos/Music Video Collection/Michael Jackson - Thriller (1983).mp4"
+
+
+def tv(data, *parts):
+    return data.joinpath(mv.MIRROR, *parts)
+
+
+def hidden_file(data):
+    return (data / mv.HIDDEN).read_text()
+
+
+def applied(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    run(data, "apply", monkeypatch)
+    return data
+
+
+def test_delete_in_tv_mirror_hides_the_video_everywhere(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    orig = data / VOGUE
+    tv(data, "Madonna", "Season 9999", "s9999e001.mkv").unlink()
+    run(data, "apply", monkeypatch)
+    assert not tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()
+    assert not (data / mv.GLOBAL / "Madonna - Vogue.mkv").exists()
+    assert orig.exists() and orig.read_bytes() == b"video Madonna - Vogue.mkv" and orig.stat().st_nlink == 1
+    assert f"all\t{VOGUE}\t" in hidden_file(data)
+    run(data, "apply", monkeypatch)  # stays hidden on the next nightly run
+    assert not tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()
+    assert "hidden (deleted in Plex): 1" in (data / mv.REPORT / "summary.txt").read_text()
+    assert VOGUE in (data / mv.REPORT / "summary.txt").read_text()
+    assert tv(data, "Michael Jackson", "Season 1983", "s1983e001.mp4").exists()
+
+
+def test_delete_from_global_only_drops_the_global_link(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.GLOBAL / "Madonna - Vogue.mkv").unlink()
+    run(data, "apply", monkeypatch)
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.GLOBAL / "Madonna - Vogue.mkv").exists()
+    assert tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()
+    assert f"global\t{VOGUE}\t" in hidden_file(data)
+    # the TV link going too upgrades the line to "all"
+    tv(data, "Madonna", "Season 9999", "s9999e001.mkv").unlink()
+    run(data, "apply", monkeypatch)
+    assert f"all\t{VOGUE}" in hidden_file(data) and f"global\t{VOGUE}" not in hidden_file(data)
+
+
+def test_removing_the_line_brings_the_video_back(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    tv(data, "Madonna", "Season 9999", "s9999e001.mkv").unlink()
+    run(data, "apply", monkeypatch)
+    lines = [ln for ln in hidden_file(data).splitlines() if VOGUE not in ln]
+    (data / mv.HIDDEN).write_text("\n".join(lines) + "\n")
+    run(data, "apply", monkeypatch)
+    assert tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()  # same episode number
+    assert (data / mv.GLOBAL / "Madonna - Vogue.mkv").exists()
+
+
+def test_hidden_episode_numbers_are_not_reused(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    tv(data, "Madonna", "Season 9999", "s9999e001.mkv").unlink()
+    run(data, "apply", monkeypatch)
+    (data / "music-videos" / C1 / "Madonna - Zed.mkv").write_bytes(b"z")
+    run(data, "apply", monkeypatch)
+    assert tv(data, "Madonna", "Season 9999", "s9999e002.mkv").exists()
+    assert not tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()
+
+
+def test_dry_run_and_pilot_report_but_never_record(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    tv(data, "Madonna", "Season 9999", "s9999e001.mkv").unlink()
+    for mode in ("dry-run", "pilot"):
+        run(data, mode, monkeypatch)
+        assert not (data / mv.HIDDEN).exists()
+        assert not tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()  # not recreated either
+    run(data, "apply", monkeypatch)
+    assert VOGUE in hidden_file(data)
+
+
+def test_plex_removing_sidecars_or_an_empty_folder(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    nfo = tv(data, "Madonna", "Season 9999", "s9999e001.nfo")
+    nfo.unlink()
+    tv(data, "Madonna", "tvshow.nfo").unlink()
+    run(data, "apply", monkeypatch)
+    assert nfo.exists() and tv(data, "Madonna", "tvshow.nfo").exists()  # regenerated, not a deletion
+    assert not (data / mv.HIDDEN).exists()
+    # Plex deletes the video and its whole season folder
+    import shutil
+    shutil.rmtree(tv(data, "Madonna", "Season 9999"))
+    run(data, "apply", monkeypatch)
+    assert VOGUE in hidden_file(data) and not tv(data, "Madonna", "Season 9999").exists()
+    # a leftover .nfo of a hidden video is removed (Plex deleted only the video file)
+    tv(data, "Madonna", "Season 1998", "s1998e001.mp4").unlink()
+    run(data, "apply", monkeypatch)
+    assert not tv(data, "Madonna", "Season 1998").exists()
+
+
+def test_leftover_nfo_of_a_hidden_video_is_removed(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    tv(data, "Michael Jackson", "Season 1983", "s1983e001.mp4").unlink()
+    run(data, "apply", monkeypatch)
+    assert not list((data / mv.MIRROR / "Michael Jackson").glob("Season 1983/*"))
+
+
+def test_our_own_prune_is_not_a_deletion(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(VOGUE + "\tskip\n")
+    run(data, "apply", monkeypatch)
+    (data / mv.OVERRIDES).write_text("")
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()
+
+
+def test_artist_rename_and_changed_override_are_not_deletions(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna Ciccone\n")
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tyear=1990\n")
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert list((data / mv.MIRROR).glob("*/Season 1990/*.mkv"))
+
+
+def test_replaced_or_renamed_source_is_not_a_deletion(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    src = data / VOGUE
+    tv(data, "Madonna", "Season 9999", "s9999e001.mkv").unlink()
+    src.unlink()
+    src.write_bytes(b"a new encode")  # another file at the same path
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert tv(data, "Madonna", "Season 9999", "s9999e001.mkv").read_bytes() == b"a new encode"
+    tv(data, "Madonna", "Season 9999", "s9999e001.mkv").unlink()
+    src.rename(src.with_name("Madonna - Vogue (1990).mkv"))
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+
+
+def test_missing_or_empty_mirror_records_nothing(tmp_path, monkeypatch):
+    import shutil
+    data = applied(tmp_path, monkeypatch)
+    for f in list(tv(data).glob("*/Season */*.m*")):
+        f.unlink()
+    run(data, "apply", monkeypatch)  # an empty mirror: everything is linked again
+    assert not (data / mv.HIDDEN).exists() and tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()
+    shutil.rmtree(data / mv.GLOBAL)
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists() and (data / mv.GLOBAL / "Madonna - Vogue.mkv").exists()
+
+
+def test_unreadable_mirror_folder_refuses(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    real = os.lstat
+    bad = str(tv(data, "Madonna"))
+
+    def lstat(p, *a, **k):
+        if str(p).startswith(bad):
+            raise OSError(5, "Input/output error", str(p))
+        return real(p, *a, **k)
+
+    monkeypatch.setattr(mv.os, "lstat", lstat)
+    with pytest.raises(SystemExit, match="cannot read"):
+        run(data, "apply", monkeypatch)
+    monkeypatch.undo()
+    assert not (data / mv.HIDDEN).exists()
+
+
+def test_interrupted_earlier_run_records_nothing(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.RUNNING).write_text("")  # left behind by a crash
+    tv(data, "Madonna", "Season 9999", "s9999e001.mkv").unlink()
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists() and not (data / mv.RUNNING).exists()
+
+
+def many(tmp_path, monkeypatch, n=60):
+    data = make_data(tmp_path)
+    for i in range(n):
+        (data / "music-videos" / C1 / f"Artist{i} - Song{i} (1990).mp4").write_bytes(b"v%d" % i)
+    run(data, "apply", monkeypatch)
+    return data
+
+
+def test_mass_deletion_is_refused_unless_allowed(tmp_path, monkeypatch):
+    data = many(tmp_path, monkeypatch)
+    gone = sorted(tv(data).glob("Artist*/Season */*.mp4"))[:20]
+    for f in gone:
+        f.unlink()
+    with pytest.raises(SystemExit, match="Nothing is recorded or changed"):
+        run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists() and not any(f.exists() for f in gone)
+    run(data, "dry-run", monkeypatch)  # reports instead of failing
+    run(data, "apply", monkeypatch, max_delete_share=1)
+    assert len([ln for ln in hidden_file(data).splitlines() if ln.startswith("all\t")]) == 20
+
+
+def test_a_normal_handful_is_fine(tmp_path, monkeypatch):
+    data = many(tmp_path, monkeypatch)
+    for f in sorted(tv(data).glob("Artist*/Season */*.mp4"))[:5]:
+        f.unlink()
+    run(data, "apply", monkeypatch)
+    assert len([ln for ln in hidden_file(data).splitlines() if ln.startswith("all\t")]) == 5
+
+
+def test_a_whole_artist_in_a_small_mirror_is_fine(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    c1 = data / "music-videos" / C1
+    for i in range(10):
+        (c1 / f"Madonna - Song{i} (1990).mp4").write_bytes(b"s%d" % i)
+    (c1 / "Prince - X (1990).mp4").write_bytes(b"x")
+    run(data, "apply", monkeypatch)
+    for f in list(tv(data, "Madonna").glob("Season */*.m*")):
+        f.unlink()
+    run(data, "apply", monkeypatch)
+    assert len([ln for ln in hidden_file(data).splitlines() if ln.startswith("all\t")]) == 12
+    assert tv(data, "Prince").exists() and tv(data, "Michael Jackson").exists()
+
+
+def test_hidden_file_problems_are_reported(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.HIDDEN).write_text("# c\nnonsense\n")
+    run(data, "dry-run", monkeypatch)
+    assert "hidden file line 2 ignored" in (data / mv.REPORT / "summary.txt").read_text()
+
+
+def test_state_keeps_links_round_trip(tmp_path):
+    st = mv.State()
+    st.links[("M", "A\tb/x.mp4")] = ("music-videos/C/a\\b.mp4", 42)
+    st.save(str(tmp_path / "s"))
+    assert mv.State.load(str(tmp_path / "s")).links == st.links
+
+
+def test_same_key_rename_by_pilot_is_not_a_deletion_in_the_next_apply(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
+    run(data, "pilot", monkeypatch)  # renames the folder Madonna -> Madonna!
+    assert tv(data, "Madonna!").exists() and not tv(data, "Madonna").exists()
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert list(tv(data, "Madonna!").glob("Season */*.mkv"))
+
+
+def test_prune_refusal_after_an_artist_rename_records_nothing_later(tmp_path, monkeypatch):
+    data = many(tmp_path, monkeypatch)
+    off = tmp_path / "offline"
+    off.mkdir()
+    srcs = sorted((data / "music-videos" / C1).glob("Artist*.mp4"))[:20]
+    for s in srcs:
+        s.rename(off / s.name)  # a source that is partly offline
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
+    with pytest.raises(SystemExit, match="would prune"):
+        run(data, "apply", monkeypatch)
+    assert tv(data, "Madonna!").exists()  # renamed before the refusal
+    assert (data / mv.RUNNING).exists()  # so the next run must record nothing
+    for s in srcs:
+        (off / s.name).rename(s)
+    (data / mv.OVERRIDES).write_text("")
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert not (data / mv.RUNNING).exists()
+
+
+def test_pilot_rename_then_revert_is_not_a_deletion(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
+    run(data, "pilot", monkeypatch)  # folder Madonna -> Madonna!, state.links still name Madonna/
+    assert tv(data, "Madonna!").exists() and not tv(data, "Madonna").exists()
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna\n")  # back to the name the last apply used
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert list(tv(data, "Madonna").glob("Season */*.mkv"))
+    assert not tv(data, "Madonna!").exists()
+
+
+def test_crashed_rename_then_pilot_then_revert_is_not_a_deletion(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
+    (data / mv.RUNNING).touch()  # an apply renamed, then died
+    tv(data, "Madonna").rename(tv(data, "Madonna!"))
+    run(data, "pilot", monkeypatch)  # saves the new names and leaves the marker: only an apply clears it
+    assert (data / mv.RUNNING).exists()
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna\n")
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert list(tv(data, "Madonna").glob("Season */*.mkv"))
+
+
+def test_crash_after_prune_then_pilot_then_apply_is_not_a_deletion(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(VOGUE + "\tskip\n")
+    def boom(*a, **k):
+        raise RuntimeError("crash")
+    with monkeypatch.context() as m:
+        m.setattr(mv, "record_links", boom)
+        with pytest.raises(RuntimeError):
+            run(data, "apply", monkeypatch)  # pruned the Vogue link, died before recording it
+    assert (data / mv.RUNNING).exists()
+    (data / mv.OVERRIDES).write_text("")
+    run(data, "pilot", monkeypatch)
+    assert (data / mv.RUNNING).exists()  # a pilot does not refresh state.links, so it keeps the marker
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()
+    assert not (data / mv.RUNNING).exists()
+
+
+def test_real_delete_in_a_collision_suffixed_folder_sticks(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    (data / mv.OVERRIDES).parent.mkdir(parents=True)
+    # two artists whose folder names collide: the second one gets a "(key)" suffix
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=<>\n{THRILLER}\tartist=Unknown\n")
+    run(data, "apply", monkeypatch)
+    suffixed = [p for p in (data / mv.MIRROR).iterdir() if p.name.startswith("Unknown (")]
+    assert len(suffixed) == 2, sorted(p.name for p in (data / mv.MIRROR).iterdir())
+    next(suffixed[0].glob("Season */*.m*")).unlink()
+    run(data, "apply", monkeypatch)
+    assert "\nall\t" in hidden_file(data)
+    assert not list(suffixed[0].glob("Season */*.m*"))
+    run(data, "apply", monkeypatch)  # stays hidden
+    assert not list(suffixed[0].glob("Season */*.m*"))
+
+
+def test_real_delete_still_counts_after_a_rename_apply(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
+    run(data, "apply", monkeypatch)
+    tv(data, "Madonna!", "Season 9999", "s9999e001.mkv").unlink()
+    run(data, "apply", monkeypatch)
+    assert f"all\t{VOGUE}\t" in hidden_file(data)

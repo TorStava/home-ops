@@ -68,7 +68,7 @@ An hourly CronJob per instance (Sonarr and Sonarr 4K) that reads its queue and r
 
 ## Media
 
-**Music video mirror** — Hardlinks of single music videos under `_plex/` on the data dataset: one TV Shows view (artist = show, release year = season, unknown year = season 9999) and one flat global music videos folder (`Artist - Title.ext`, named after the performer: the album artist when that is the performer, else the performer’s own artist page, else no link; Plex shows it under the artist’s Extras). Originals are never touched. See [Music videos for Plex](docs/plex-music-videos.md).
+**Music video mirror** — Hardlinks of single music videos under `_plex/` on the data dataset: one TV Shows view (artist = show, release year = season, unknown year = season 9999) and one flat global music videos folder (`Artist - Title.ext`, named after the performer: the album artist when that is the performer, else the performer’s own artist page, else no link; Plex shows it under the artist’s Extras). Originals are never touched. **Hidden video**: a video deleted in Plex (its mirror link removed); it is listed in `_plex/music-videos-hidden.tsv` and not linked again until its line is removed. See [Music videos for Plex](docs/plex-music-videos.md).
 
 ## Cluster maintenance
 

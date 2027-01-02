@@ -45,6 +45,36 @@ have checked why so much is going, run once with `task kubernetes:plex-music-vid
 (the task sets `MV_MAX_PRUNE_SHARE` on that one Job; the script flag is `--max-prune-share`). Only video files count, so subgen's `.srt` files never trip it. These checks catch a whole source or a big
 part of it going missing; a few videos missing from a partly failing source are pruned like any deleted video.
 
+## Deleting a video in Plex
+
+Plex gets write access to `_plex` only, so deleting a video in Plex removes just the mirror hardlink; the source
+file is never deleted, renamed or modified. The next `apply` sees that a link it made earlier (recorded in the state
+file) is gone while its source is unchanged, and remembers the video as deleted instead of linking it again:
+
+- Deleted from the TV Shows view (`_plex/music-videos`): the video is hidden from both folders.
+- Deleted only from the global folder: only the global link stays away; the TV Shows link stays.
+- The list is `_plex/music-videos-hidden.tsv`, next to the overrides file. One line per video:
+  `all` or `global`, a TAB, the source path, a TAB, a note. **Delete a line to bring the video back** on the next
+  run (same episode number). The report (`summary.txt`) counts and lists the hidden videos.
+- Episode numbers of hidden videos stay taken and are never given to another video.
+- Plex removing a sidecar `.nfo` alone is not a deletion: the file is written again. A video Plex removed, with or
+  without its `.nfo`, season folder or artist folder, counts as deleted; a leftover `.nfo` of a hidden video is pruned.
+- `dry-run` and `pilot` only report what would be hidden; only `apply` records. A video deleted in Plex is not
+  relinked by `pilot` either.
+
+A link is never taken as deleted when the tool itself removed or moved it (prune, artist folder rename, changed
+override or name parsing: the planned target then differs), when its source was replaced (other inode) or renamed,
+when the mirror folder is missing, has no marker or holds no video (it is rebuilt as before), or when an earlier
+run did not finish (`_plex/.music-videos.running` is left behind by a crash or a refused apply; a run that finds it records nothing;
+only a full `apply` removes it at its end, a `pilot` leaves it, because only `apply` refreshes the recorded links). Videos deleted in Plex since the last full `apply`
+are not recorded then: the run links them again, so they come back and must be deleted again. An unreadable folder stops the run.
+
+**Guard:** if more than 10 % of a mirror's recorded links (and more than 5) are gone at once, `apply` records
+nothing, changes nothing and fails with the list's first examples. That is a sign of a wrong mount or a bulk
+delete by mistake. A whole artist in a mirror of up to 40 links is allowed. If the deletion was intended, run once with
+`task kubernetes:plex-music-videos MODE=apply DELETE_SHARE=1` (sets `MV_MAX_DELETE_SHARE` on that Job; the script
+flag is `--max-delete-share`). The first `apply` after this feature records the baseline only.
+
 Run now: `task kubernetes:plex-music-videos MODE=dry-run|pilot|apply` (defaults to `dry-run` for a manual run).
 
 ## Step 1: global folder (done by hand)
