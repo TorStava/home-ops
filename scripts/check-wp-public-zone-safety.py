@@ -165,6 +165,23 @@ def chart_is_external_dns(chart: str) -> bool:
 TEMPLATE_LINE = re.compile(r"\s*(?:<<.*?>>\s*)+")
 
 
+# The one reviewed ResourceSet may use action-only lines that only steer the template (control flow and variable
+# assignments, trimmed with `<<-`). They emit nothing. Any other action-only line, in any other template, can
+# supply a whole field or document (it is dropped before parsing), so it is refused.
+REVIEWED_ACTION_LINE_PATH = "kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml"
+STEERING_ACTION = re.compile(r"<<-?\s+(?:(?:if|else|end|range)\b|\$\w+\s*:?=)[^<>]*>>")
+
+
+def unreviewed_action_lines(path, text):
+    """Action-only lines of a resourcesTemplate that the reviewed runner template does not own."""
+    for line in text.splitlines():
+        if TEMPLATE_LINE.fullmatch(line):
+            actions = re.findall(r"<<.*?>>", line)
+            if path == REVIEWED_ACTION_LINE_PATH and all(STEERING_ACTION.fullmatch(a) for a in actions):
+                continue
+            yield line.strip()
+
+
 def ambiguous_chart_selection(node):
     """Reject duplicate keys in a resource's chart selection after dropping template actions."""
     if isinstance(node, yaml.SequenceNode):
@@ -305,6 +322,14 @@ def check_templates(manifests, problems: list[str]) -> None:
             text = item.get("resourcesTemplate")
             if isinstance(text, str) and template_documents(text) is None:
                 problems.append(f"{path}: a resourcesTemplate this check cannot read (it must be YAML with unambiguous chart selections once its `<< >>` action-only lines are dropped)")
+            if isinstance(text, str):
+                for line in unreviewed_action_lines(path, text):
+                    problems.append(f"{path}: a resourcesTemplate has an action-only line ({line[:60]!r}); it could supply a field or document this check cannot see, and only the reviewed runner template may have such lines")
+                for tdoc in template_documents(text) or []:
+                    if tdoc is None:
+                        continue
+                    if not isinstance(tdoc, dict) or any(not tdoc.get(k) for k in ("kind", "apiVersion", "metadata")):
+                        problems.append(f"{path}: a resourcesTemplate document must have kind, apiVersion and metadata set once parsed")
     for path, doc in flat(manifests):
         for field in ("kind", "apiVersion"):
             if "<<" in str(doc.get(field, "")):

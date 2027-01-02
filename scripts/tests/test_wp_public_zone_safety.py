@@ -647,6 +647,7 @@ def test_templated_chart_parent_is_rejected(tree, field, spec):
     ("spec:\n  << inputs.spec | toYaml | nindent 2 >>\n", "HelmRelease spec is templated"),
     ("spec:\n  chartRef:\n    << inputs.ref | toJson >>\n", "HelmRelease chartRef is templated"),
     ("spec:\n  chart:\n    spec:\n      << inputs.s | toYaml >>\n", "HelmRelease chart.spec is templated"),
+    ("spec:\n  chartRef: {}\n<< inputs.rest | toYaml >>\n", "action-only line"),
 ])
 def test_block_form_templated_chart_parent_is_rejected(tree, body, needle):
     rel = "kubernetes/apps/default/other/resourceset.yaml"
@@ -654,10 +655,47 @@ def test_block_form_templated_chart_parent_is_rejected(tree, body, needle):
     assert any(rel in p and needle in p for p in problems(tree))
 
 
+def test_block_form_templated_metadata_is_rejected(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "apiVersion: v1\nkind: HelmRelease\nmetadata:\n  << inputs.m | toYaml | nindent 2 >>\nspec: {}\n"}))
+    assert any(rel in p and "action-only line" in p for p in problems(tree)), problems(tree)
+
+
+def test_whole_spec_from_column_zero_action_is_rejected(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "apiVersion: v1\nkind: HelmRelease\nmetadata:\n  name: other\n<< inputs.rest | toYaml >>\n"}))
+    assert any(rel in p and "action-only line" in p for p in problems(tree)), problems(tree)
+
+
+@pytest.mark.parametrize("line", ["<< inputs.x | toYaml >>", "<<- inputs.x | toYaml >>", "<<- if true >><< inputs.x >>", "<< if true >>"])
+def test_unknown_action_only_form_is_refused(tree, line):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": f"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: other\n{line}\n"}))
+    assert any(rel in p and "action-only line" in p for p in problems(tree)), problems(tree)
+
+
+@pytest.mark.parametrize("head", ["kind: ConfigMap\nmetadata:\n  name: a\n", "apiVersion: v1\nmetadata:\n  name: a\n",
+                                  "apiVersion: v1\nkind: ConfigMap\nmetadata:\n"])
+def test_template_document_missing_kind_apiversion_or_metadata_is_rejected(tree, head):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": head}))
+    assert any(rel in p and "must have kind, apiVersion and metadata" in p for p in problems(tree)), problems(tree)
+
+
+def test_reviewed_runner_resourceset_still_passes(runners):
+    assert problems(runners) == []
+
+
 def test_templated_kind_is_rejected(tree):
     rel = "kubernetes/apps/default/other/resourceset.yaml"
     add_yaml(tree, rel, resourceset({"resourcesTemplate": "kind: << inputs.k >>\nmetadata:\n  name: other\nspec: {}\n"}))
     assert any(rel in p and "kind is templated" in p for p in problems(tree))
+
+
+def test_block_form_templated_kind_is_rejected(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "apiVersion: v1\nkind:\n  << inputs.k >>\nmetadata:\n  name: other\n"}))
+    assert any(rel in p and ("action-only line" in p or "must have kind" in p) for p in problems(tree)), problems(tree)
 
 
 def test_conditional_template_chart_selections_cannot_hide_a_branch(tree):
