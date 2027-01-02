@@ -1,7 +1,7 @@
 #!/bin/sh
 # Whisparr setup guard: creates what Whisparr and Prowlarr keep in their databases and Git cannot hold.
 # Idempotent. It only ADDS what is missing and never changes or deletes anything a user set:
-#   1. root folder /mnt/whisparr
+#   1. root folders /mnt/whisparr/Sites and /mnt/whisparr/JAV (not the parent; the directories must already exist)
 #   2. category "whisparr" in SABnzbd (Whisparr tests a client before saving it, and SABnzbd rejects an
 #      unknown category), then the download clients qBittorrent (with its login) and SABnzbd,
 #      matched by implementation or name
@@ -17,7 +17,7 @@
 : "${QBITTORRENT_PORT:=80}"
 : "${SABNZBD_HOST:=sabnzbd.downloads.svc.cluster.local}"
 : "${SABNZBD_PORT:=80}"
-: "${WHISPARR_ROOT_FOLDER:=/mnt/whisparr}"
+: "${WHISPARR_ROOT_FOLDERS:=/mnt/whisparr/Sites /mnt/whisparr/JAV}" # space-separated, no spaces inside a path
 : "${WHISPARR_CATEGORY:=whisparr}"
 : "${WAIT_TRIES:=30}"
 : "${WAIT_SECONDS:=10}"
@@ -92,12 +92,16 @@ wait_for() { # name, then the api function
 
 ensure_root_folder() {
   wapi GET /api/v3/rootfolder || die "cannot list root folders (HTTP $API_CODE)"
-  _n=$(printf '%s' "$API_BODY" | jq --arg p "$WHISPARR_ROOT_FOLDER" '[.[] | select((.path | rtrimstr("/")) == $p)] | length') ||
-    die "cannot read the root folder list"
-  if [ "$_n" -gt 0 ]; then log "root folder $WHISPARR_ROOT_FOLDER present"; return 0; fi
-  wapi POST /api/v3/rootfolder "$(jq -cn --arg p "$WHISPARR_ROOT_FOLDER" '{path: $p}')" ||
-    die "cannot add root folder $WHISPARR_ROOT_FOLDER (HTTP $API_CODE)"
-  log "root folder $WHISPARR_ROOT_FOLDER added"
+  _list=$API_BODY
+  for _rf in $WHISPARR_ROOT_FOLDERS; do
+    _n=$(printf '%s' "$_list" | jq --arg p "$_rf" '[.[] | select((.path | rtrimstr("/")) == $p)] | length') ||
+      die "cannot read the root folder list"
+    if [ "$_n" -gt 0 ]; then log "root folder $_rf present"; continue; fi
+    # Whisparr refuses a path that does not exist, so a fresh NAS dataset needs the directory first.
+    wapi POST /api/v3/rootfolder "$(jq -cn --arg p "$_rf" '{path: $p}')" ||
+      die "cannot add root folder $_rf (HTTP $API_CODE); the directory must exist on the library dataset (create it on the NAS, see docs/runbooks/whisparr-library.md)"
+    log "root folder $_rf added"
+  done
 }
 
 # Creates the SABnzbd category when it is not listed (idempotent).

@@ -20,14 +20,19 @@ so Flux recreates it and it reruns about daily). The CronJob then repeats every
 6 hours (`concurrencyPolicy: Forbid`). It talks to the apps over their Service URLs and, in this order:
 
 1. Waits for Whisparr and Prowlarr to answer (about 5 minutes).
-2. Root folder `/mnt/whisparr` (added when no root folder has that path).
+2. Root folders `/mnt/whisparr/Sites` and `/mnt/whisparr/JAV`, each added when no root folder has that path
+   (`WHISPARR_ROOT_FOLDERS`, space-separated). The parent `/mnt/whisparr` is not a root folder: it contains the
+   other two and the Add New dialog would preselect it. Whisparr refuses a path whose directory does not
+   exist, so on a fresh, empty dataset create `Sites` and `JAV` on the NAS first (owner uid 568). Otherwise
+   the job fails with `FAILED: cannot add root folder ... the directory must exist`, and
+   `KubeJobFailed` fires. The job cannot create them: it only calls the API and does not mount the library.
 3. Category `whisparr` in SABnzbd (created through its API when missing; Whisparr tests a client before
    saving it and SABnzbd rejects an unknown category). Then download clients qBittorrent (with its login) and
    SABnzbd, each with category `whisparr` and "remove completed downloads" on, so a copied download does not stay in the shared downloads folder. A client counts as present when one
    has the same type or the same name, so a renamed client is not duplicated.
 4. Whisparr in Prowlarr Apps (sync level Full Sync). Only when it was added, one application indexer sync runs.
 
-It **never overwrites or deletes**: a setting you changed in the UI (host, category) is left alone. A client you
+It **never overwrites or deletes** (it does not remove the old `/mnt/whisparr` root folder either, see below): a setting you changed in the UI (host, category) is left alone. A client you
 deleted on purpose counts as missing and is added again on the next run; to stop that,
 suspend the CronJob (`spec.suspend`) in Git. qBittorrent and SABnzbd are reached at their Service names
 on port 80. The job's keys and the qBittorrent login come from the `whisparr-setup` Secret (an ExternalSecret reading
@@ -44,6 +49,19 @@ kubectl -n downloads delete job whisparr-setup-manual
 
 A failed run exits non-zero with one line `FAILED: <reason>` (so `KubeJobFailed` fires). Typical reasons:
 Whisparr or Prowlarr did not answer, or an API refused the write (HTTP code in the line).
+
+## Moving from the parent root folder (manual, once)
+
+Installs that ran the old job still have `/mnt/whisparr` as a root folder. After merge, delete it in
+Whisparr (Settings > Media Management > Root Folders). The job never re-adds it. Deleting a root folder
+only removes the list entry, not files or series.
+
+## Add New shows an empty root folder list
+
+Whisparr 2.3.0.453's Add New page never loads the root folder list on a direct load or reload, so the
+dropdown is empty and adding fails with `Root Folder Path must not be empty`. Workaround: open Settings >
+Media Management, then go to Add New from the sidebar without reloading, and pick the folder. The browser
+remembers the choice.
 
 ## Check before merge
 
