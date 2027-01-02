@@ -116,5 +116,4 @@ For Sonarr 4K use `--from=cronjob/sonarr-4k-queue-guard` (and another job name).
 
 ## Before the first merge
 
-The ExternalSecret reads the existing `qbittorrent` and `ntfy` store items (the same fields `whisparr-setup` and `radarr-guard`
-read), so no new store item is needed. Until the Secret exists the Job's pod does not start (`CreateContainerConfigError`).
+The ExternalSecret reads the existing `qbittorrent` and `ntfy` store items (the qBittorrent login is also read by Homepage, the ntfy token by `radarr-guard`), so no new store item is needed. Until the Secret exists the Job's pod does not start (`CreateContainerConfigError`).
