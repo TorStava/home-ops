@@ -3,7 +3,7 @@ rule_files:
   - rules.yaml
 evaluation_interval: 1m
 tests:
-  # Stale: the daily job last succeeded at t=0 and never again; the weekly one succeeds every minute (fresh).
+  # Stale: the daily job last succeeded at t=0 and never again; the weekly one last succeeded at t=0 too but is well inside its 8 d 6 h limit.
   - interval: 1m
     input_series:
       - series: 'kube_cronjob_status_last_successful_time{namespace="downloads",cronjob="radarr-sweep"}'
@@ -46,6 +46,40 @@ tests:
           - exp_labels: {namespace: downloads, cronjob: radarr-sweep-full, severity: warning}
             exp_annotations:
               summary: CronJob radarr-sweep-full has not succeeded recently
+              description: Fake-release checks are not running. See the Runtime sweep section of docs/runbooks/radarr-import-guard.md.
+  # Stale after a success: the weekly job last succeeded at t=0; the daily one is fresh.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_status_last_successful_time{namespace="downloads",cronjob="radarr-sweep-full"}'
+        values: '0x12000'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="downloads",cronjob="radarr-sweep"}'
+        values: '0+60x12000'
+    alert_rule_test:
+      - eval_time: 11890m
+        alertname: RadarrSweepStale
+        exp_alerts: []
+      - eval_time: 11900m
+        alertname: RadarrSweepStale
+        exp_alerts:
+          - exp_labels: {namespace: downloads, cronjob: radarr-sweep-full, severity: warning}
+            exp_annotations:
+              summary: CronJob radarr-sweep-full has not succeeded recently
+              description: Fake-release checks are not running. See the Runtime sweep section of docs/runbooks/radarr-import-guard.md.
+  # Daily job never succeeded: only the creation time (t=0).
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="downloads",cronjob="radarr-sweep"}'
+        values: '0x4000'
+    alert_rule_test:
+      - eval_time: 3250m
+        alertname: RadarrSweepStale
+        exp_alerts: []
+      - eval_time: 3260m
+        alertname: RadarrSweepStale
+        exp_alerts:
+          - exp_labels: {namespace: downloads, cronjob: radarr-sweep, severity: warning}
+            exp_annotations:
+              summary: CronJob radarr-sweep has not succeeded recently
               description: Fake-release checks are not running. See the Runtime sweep section of docs/runbooks/radarr-import-guard.md.
   # Suspended by hand.
   - interval: 1m
