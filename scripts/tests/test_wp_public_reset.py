@@ -160,7 +160,10 @@ elif verb == "rollout" and len(a) == 5 and a[1] == "status" and a[2:4] in [
     pass
 elif a == ["create", "-f", "-"] and "kind: Job" in stdin and "namespace: wp-public" in stdin:
     pass
-elif verb == "delete" and a[1] == "job" and a[2] in {"wptest-a-reset", "wptest-b-reset"}:
+elif verb == "delete" and a[1:] in [
+    ["job", job, *flags] for job in ("wptest-a-reset", "wptest-b-reset")
+    for flags in (["--wait=true"], ["--ignore-not-found", "--wait=false"])
+]:
     pass
 elif verb == "exec" and a[1:] in [
     ["-i", "wptest-a-reset-pod", "--", "sh", "-c", "[ -p /scratch/db ] && cat >/scratch/db"],
@@ -215,6 +218,8 @@ def verbs(calls):
     ["-n", "wp-public", "get", "deployment", "wptest-a-wordpress", "--namespace=default", "-o", "json"],
     ["-n", "wp-public", "get", "deployment", "wptest-a-wordpress", "-n=default", "-o", "json"],
     ["-n", "wp-public", "get", "deployment", "wptest-a-wordpress", "-ndefault", "-o", "json"],
+    ["-n", "wp-public", "delete", "job", "wptest-a-reset", "other-job", "--wait=false"],
+    ["-n", "wp-public", "delete", "job", "wptest-a-reset", "--ignore-not-found", "--wait=false", "other-job"],
 ])
 def test_fake_kubectl_rejects_unexpected_calls(tmp_path, args):
     fake = tmp_path / "kubectl"
