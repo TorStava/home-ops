@@ -53,6 +53,7 @@ Each row gives the explicit timeout, wait setting, health-check presence, and de
 | `kubernetes/apps/downloads/bazarr/ks.yaml` | `bazarr` | 5m | false | — | openebs-system/openebs, volsync-system/volsync |
 | `kubernetes/apps/downloads/bazarr/ks.yaml` | `bazarr-4k` | 5m | false | — | openebs-system/openebs, volsync-system/volsync |
 | `kubernetes/apps/downloads/bazarr/ks.yaml` | `subgen` | 5m | false | — | openebs-system/openebs |
+| `kubernetes/apps/downloads/bgutil-pot-provider/ks.yaml` | `bgutil-pot-provider` | 5m | false | — | — |
 | `kubernetes/apps/downloads/flaresolverr/ks.yaml` | `flaresolverr` | 5m | unset | — | — |
 | `kubernetes/apps/downloads/jellyseerr/ks.yaml` | `jellyseerr` | 5m | false | — | openebs-system/openebs, volsync-system/volsync |
 | `kubernetes/apps/downloads/lidarr/ks.yaml` | `lidarr` | 5m | false | — | observability/keda, openebs-system/openebs, volsync-system/volsync |

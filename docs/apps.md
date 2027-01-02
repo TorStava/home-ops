@@ -16,6 +16,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | dragonfly | database | operator | — | no | no | database/dragonfly, database/dragonfly-crds |
 | echo | default | http-https-echo | external | no | yes | — |
 | bazarr | downloads | bazarr, git-sync, subgen | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
+| bgutil-pot-provider | downloads | bgutil-ytdlp-pot-provider | — | no | no | — |
 | flaresolverr | downloads | flaresolverr | — | no | no | — |
 | jellyseerr | downloads | seerr | external | yes | yes | openebs-system/openebs, volsync-system/volsync |
 | lidarr | downloads | lidarr | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |

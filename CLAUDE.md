@@ -30,6 +30,7 @@ A single-node home Kubernetes cluster (Talos Linux, Flux GitOps, Cilium), built 
 - A new route on the public gateway needs a line in `scripts/external-routes.allowlist` in the same PR.
 - A change that needs a manual step after merge (patch, backup, trigger) lists it in the PR body.
 - Every change ships its docs: `docs/` for operator notes, `docs/adr/` for decisions, `GLOSSARY.md` for terms.
+- A new `docs/<name>.md` also needs its `!/docs/<name>.md` line in `.gitignore` (`/docs/*` is ignored), or git silently skips it.
 - Conventional commits. Squash merge: the commit bodies become history, so keep them true.
 - Never print a secret value; compare with `[ a = b ]`, list keys with `jq '.data|keys'`.
 

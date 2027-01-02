@@ -54,6 +54,7 @@ Terms and access groups are in [GLOSSARY.md](../GLOSSARY.md). Per-area lessons f
 - [Logs](logs.md): labels, retention and alerts for Alloy and Loki.
 - [Maintainerr upgrades](maintainerr.md): where its state lives and what to check before an upgrade.
 - [Music Assistant namespace migration](music-assistant.md): the staged move to its own namespace.
+- [bgutil PO token provider](bgutil-pot-provider.md): the HTTP server yt-dlp uses for YouTube PO tokens, how TubeArchivist is pointed at it, verification and rollback.
 - [Cluster node exporter](node-exporter.md): the standalone HelmRelease and the access it needs.
 - [qBittorrent VPN](qbittorrent-vpn.md) covers DNS, the VPN health target and rollout checks.
 - [Registry pull-through cache](registry-cache.md) covers the node mirrors and the Docker runner Hub mirror, with rollout, verification and rollback steps.

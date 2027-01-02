@@ -61,6 +61,7 @@ secret.yaml
 !/docs/actions-runners.md
 !/docs/workload-probes.md
 !/docs/memory-limits.md
+!/docs/bgutil-pot-provider.md
 
 # Python
 __pycache__/

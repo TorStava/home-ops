@@ -62,6 +62,7 @@ Containers with a startup probe (written by hand, with no generator: re-check it
 | App | Container | Startup window | Release timeout | Window below timeout |
 | --- | --- | --- | --- | --- |
 | `database/cnpg/pgadmin` | `main` | 1m40s | 5m (default) | yes |
+| `downloads/bgutil-pot-provider` | `app` | 2m30s | 5m (default) | yes |
 | `downloads/flaresolverr` | `app` | 5m | 10m | yes |
 | `downloads/jellyseerr` | `app` | 5m | 10m | yes |
 | `downloads/lidarr` | `app` | 5m | 15m | yes |

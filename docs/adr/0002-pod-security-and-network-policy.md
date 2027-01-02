@@ -75,6 +75,7 @@ Today these workloads have a policy, in the files named:
 | `downloads` | Jellyseerr (canary, #1259) | CiliumNetworkPolicy | `kubernetes/apps/downloads/jellyseerr/app/ciliumnetworkpolicy.yaml` (ingress and egress default deny) |
 | `downloads` | Unpackerr | CiliumNetworkPolicy | `kubernetes/apps/downloads/unpackerr/app/ciliumnetworkpolicy.yaml` (gateway ingress on TCP 5656, egress to cluster DNS and the five configured Arr apps on TCP 80) |
 | `downloads` | Recyclarr | CiliumNetworkPolicy | `kubernetes/apps/downloads/recyclarr/app/ciliumnetworkpolicy.yaml` (Prometheus metrics ingress, egress to cluster DNS, four Arr APIs and the built-in TRaSH Guides provider) |
+| `downloads` | bgutil-pot-provider | CiliumNetworkPolicy | `kubernetes/apps/downloads/bgutil-pot-provider/app/ciliumnetworkpolicy.yaml` (ingress TCP 4416 from tubearchivist-web only; egress to cluster DNS and world TCP 443) |
 | `self-hosted` | fleet-status | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/fleet-status/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | gods-eye-view (Authentik embedded outpost ingress on TCP 8080; open egress) | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/gods-eye-view/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Grocy | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/grocy/app/ciliumnetworkpolicy.yaml` |
