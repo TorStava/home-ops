@@ -589,15 +589,15 @@ def _mirror_usable(root):
     return any(pc.is_video(f) for _r, _d, fs in os.walk(root, onerror=fail) for f in fs)
 
 
-def _folder_unchanged(state, plan_names, akey, tgt):
-    """True when the artist folder the tool last linked `tgt` into is still the folder on disk, under the planned name.
+def _folder_unchanged(state, plan_names, akey):
+    """True when the artist folder the tool last linked into is still the folder on disk, under the planned name.
 
     state.names is what the last run (apply or pilot) renamed the folders to; the recorded link target only moves on
     apply. A pilot rename, a crashed or refused apply, or a rename still pending leave the two apart: then a missing
     link says nothing about Plex, so it does not count.
     """
     cur = state.names.get(akey)
-    return cur is not None and cur == plan_names.get(akey) and tgt.split("/", 1)[0] == fsname(cur)
+    return cur is not None and cur == plan_names.get(akey)
 
 
 def find_deleted(data, state, entries, glinks, mirror, glob_, limit, plan_names=None):
@@ -619,7 +619,7 @@ def find_deleted(data, state, entries, glinks, mirror, glob_, limit, plan_names=
         for (k, tgt), (src, ino) in sorted(state.links.items()):
             if k != kind or wanted.get(tgt) != src:
                 continue
-            if kind == "M" and not _folder_unchanged(state, plan_names, info[src]["akey"], tgt):
+            if kind == "M" and not _folder_unchanged(state, plan_names, info[src]["akey"]):
                 continue
             st = _stat_or_none(os.path.join(data, src))
             if st and stat.S_ISREG(st.st_mode) and st.st_ino == ino:
@@ -974,7 +974,8 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
     problems += hproblems
     apply_hidden(plan, hidden)
     newly, running = {}, os.path.join(data, RUNNING)
-    if os.path.exists(running):
+    had_marker = os.path.exists(running)
+    if had_marker:
         print("an earlier run did not finish: no deletion in Plex is recorded in this run")
     else:
         found = find_deleted(data, state, plan["entries"], global_links(plan["entries"])[0], mirror, glob_,
@@ -1032,7 +1033,8 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
         gpruned = prune(glob_, set(gwanted) | {MARKER})
         record_links(plan["state"], data, mirror, glob_, wanted, gwanted)
         plan["state"].save(os.path.join(mirror, STATE))
-    if a.mode in ("apply", "pilot"):
+    if a.mode == "apply" or (a.mode == "pilot" and not had_marker):
+        # only an apply refreshes state.links (record_links), so only it may clear a marker a crash left behind
         os.unlink(running)
     print(f"hidden (deleted in Plex): {len(plan['hidden'])} videos, {len(newly) if a.mode == 'apply' else 0} new in this run")
     print(f"mirror: {len(linked)} videos, links created {made}, unchanged {kept}, nfo written {nfo}, pruned {pruned}")

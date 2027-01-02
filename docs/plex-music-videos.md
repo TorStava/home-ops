@@ -65,8 +65,8 @@ file) is gone while its source is unchanged, and remembers the video as deleted 
 A link is never taken as deleted when the tool itself removed or moved it (prune, artist folder rename, changed
 override or name parsing: the planned target then differs), when its source was replaced (other inode) or renamed,
 when the mirror folder is missing, has no marker or holds no video (it is rebuilt as before), or when an earlier
-run did not finish (`_plex/.music-videos.running` is left behind by a crash or a refused apply; that run records nothing and removes
-the file at its end). Videos deleted in Plex since the last full `apply`
+run did not finish (`_plex/.music-videos.running` is left behind by a crash or a refused apply; a run that finds it records nothing;
+only a full `apply` removes it at its end, a `pilot` leaves it, because only `apply` refreshes the recorded links). Videos deleted in Plex since the last full `apply`
 are not recorded then: the run links them again, so they come back and must be deleted again. An unreadable folder stops the run.
 
 **Guard:** if more than 10 % of a mirror's recorded links (and more than 5) are gone at once, `apply` records

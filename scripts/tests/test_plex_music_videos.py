@@ -811,11 +811,47 @@ def test_crashed_rename_then_pilot_then_revert_is_not_a_deletion(tmp_path, monke
     (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna!\n")
     (data / mv.RUNNING).touch()  # an apply renamed, then died
     tv(data, "Madonna").rename(tv(data, "Madonna!"))
-    run(data, "pilot", monkeypatch)  # clears the marker, saves the new names
+    run(data, "pilot", monkeypatch)  # saves the new names and leaves the marker: only an apply clears it
+    assert (data / mv.RUNNING).exists()
     (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=Madonna\n")
     run(data, "apply", monkeypatch)
     assert not (data / mv.HIDDEN).exists()
     assert list(tv(data, "Madonna").glob("Season */*.mkv"))
+
+
+def test_crash_after_prune_then_pilot_then_apply_is_not_a_deletion(tmp_path, monkeypatch):
+    data = applied(tmp_path, monkeypatch)
+    (data / mv.OVERRIDES).write_text(VOGUE + "\tskip\n")
+    def boom(*a, **k):
+        raise RuntimeError("crash")
+    with monkeypatch.context() as m:
+        m.setattr(mv, "record_links", boom)
+        with pytest.raises(RuntimeError):
+            run(data, "apply", monkeypatch)  # pruned the Vogue link, died before recording it
+    assert (data / mv.RUNNING).exists()
+    (data / mv.OVERRIDES).write_text("")
+    run(data, "pilot", monkeypatch)
+    assert (data / mv.RUNNING).exists()  # a pilot does not refresh state.links, so it keeps the marker
+    run(data, "apply", monkeypatch)
+    assert not (data / mv.HIDDEN).exists()
+    assert tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()
+    assert not (data / mv.RUNNING).exists()
+
+
+def test_real_delete_in_a_collision_suffixed_folder_sticks(tmp_path, monkeypatch):
+    data = make_data(tmp_path)
+    (data / mv.OVERRIDES).parent.mkdir(parents=True)
+    # two artists whose folder names collide: the second one gets a "(key)" suffix
+    (data / mv.OVERRIDES).write_text(f"{VOGUE}\tartist=<>\n{THRILLER}\tartist=Unknown\n")
+    run(data, "apply", monkeypatch)
+    suffixed = [p for p in (data / mv.MIRROR).iterdir() if p.name.startswith("Unknown (")]
+    assert len(suffixed) == 2, sorted(p.name for p in (data / mv.MIRROR).iterdir())
+    next(suffixed[0].glob("Season */*.m*")).unlink()
+    run(data, "apply", monkeypatch)
+    assert "\nall\t" in hidden_file(data)
+    assert not list(suffixed[0].glob("Season */*.m*"))
+    run(data, "apply", monkeypatch)  # stays hidden
+    assert not list(suffixed[0].glob("Season */*.m*"))
 
 
 def test_real_delete_still_counts_after_a_rename_apply(tmp_path, monkeypatch):
