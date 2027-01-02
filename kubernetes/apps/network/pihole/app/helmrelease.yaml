@@ -144,16 +144,16 @@ spec:
                   tcpSocket:
                     port: &exporter-port 9617
                   timeoutSeconds: 1
-              readiness: *exporter-probes
+              # no readiness probe: the exporter's start does not delay DNS readiness.
+              # A crash or liveness restart still unreadies the pod (kubelet counts a
+              # non-running container as not ready); see docs/workload-probes.md.
+              readiness: { enabled: false }
             securityContext:
               allowPrivilegeEscalation: false
-              readOnlyRootFileSystem: true
               capabilities: { drop: ['ALL'] }
               runAsNonRoot: true
               runAsUser: 1000
               runAsGroup: 1000
-              fsGroup: 1000
-              fsGroupChangePolicy: OnRootMismatch
 
     service:
       *app :

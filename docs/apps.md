@@ -21,6 +21,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | lidarr | downloads | lidarr | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | maintainerr | downloads | maintainerr | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
 | plex-courses | downloads | python | — | no | no | — |
+| plex-music-videos | downloads | python | — | no | no | — |
 | prowlarr | downloads | prowlarr | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | qbittorrent | downloads | git-sync, gluetun, go-socks5-proxy, qbittorrent | internal | yes | yes | kube-system/generic-device-plugin, observability/keda, volsync-system/volsync |
 | radarr | downloads | radarr | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
@@ -33,6 +34,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | tdarr | downloads | tdarr | internal | yes | yes | downloads/tdarr, openebs-system/openebs, volsync-system/volsync |
 | tubearchivist | downloads | elasticsearch, tubearchivist | internal | yes | yes | database/dragonfly, database/dragonfly-cluster, downloads/tubearchivist-elasticsearch, observability/keda, openebs-system/openebs, volsync-system/volsync |
 | unpackerr | downloads | unpackerr | internal | yes | yes | openebs-system/openebs, volsync-system/volsync |
+| whisparr | downloads | whisparr | internal | yes | yes | observability/keda, openebs-system/openebs, volsync-system/volsync |
 | bitwarden | external-secrets | — | — | no | no | — |
 | external-secrets | external-secrets | — | — | no | no | — |
 | garage | external-services | — | internal | no | yes | — |
@@ -48,6 +50,7 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | photos-direct | immich-direct | curl | direct | no | yes | kube-system/cilium-gateway, network/cloudflare-dns, self-hosted/immich |
 | cilium | kube-system | — | external, internal | no | yes | cert-manager/cert-manager, kube-system/gateway-api-crds |
 | coredns | kube-system | coredns | — | no | no | — |
+| dockerhub-mirror | kube-system | — | — | no | no | — |
 | etcd-backup | kube-system | — | — | no | no | — |
 | gateway-api-crds | kube-system | — | — | no | no | — |
 | generic-device-plugin | kube-system | generic-device-plugin | — | no | no | — |
@@ -80,7 +83,6 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | authentik | security | postgres-init | external | no | yes | database/postgres-cluster, openebs-system/openebs |
 | trivy-operator | security | trivy, trivy-operator | internal | no | yes | observability/kube-prometheus-stack, openebs-system/openebs, security/trivy-operator-scratch |
 | actual | self-hosted | actual-server | internal | yes | yes | volsync-system/volsync |
-| affine | self-hosted | affine, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
 | afterword | self-hosted | afterword, curl, postgres-init | external | no | yes | database/postgres-cluster |
 | audiobookshelf | self-hosted | audiobookshelf | internal | yes | yes | volsync-system/volsync |
 | bambu-studio | self-hosted | bambustudio, gossa | internal | yes | yes | volsync-system/volsync |
@@ -89,22 +91,20 @@ One row per app directory, including infrastructure. Images are explicit HelmRel
 | browserless | self-hosted | chromium | — | yes | no | volsync-system/volsync |
 | changedetection | self-hosted | — | internal | yes | yes | self-hosted/browserless, self-hosted/ntfy, volsync-system/volsync |
 | collabora | self-hosted | code | external | no | yes | — |
-| docmost | self-hosted | docmost, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, volsync-system/volsync |
 | drawio | self-hosted | drawio | internal | no | yes | — |
 | excalidraw | self-hosted | excalidraw | internal | no | yes | openebs-system/openebs |
 | firefly-iii | self-hosted | alpine, core, postgres-init | internal | yes | yes | database/dragonfly-cluster, database/postgres-cluster, observability/keda, openebs-system/openebs, volsync-system/volsync |
 | fleet-status | self-hosted | nginx-unprivileged | external, internal | no | yes | security/authentik |
 | forgejo | self-hosted | — | internal | yes | yes | database/postgres-cluster, volsync-system/volsync |
-| freshrss | self-hosted | fivefilters-full-text-rss, freshrss, mkfd, postgres-init | internal | yes | yes | volsync-system/volsync |
+| freshrss | self-hosted | fivefilters-full-text-rss, freshrss, mkfd, postgres-init | internal | yes | yes | self-hosted/freshrss, volsync-system/volsync |
 | frigate | self-hosted | frigate | internal | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | gods-eye-view | self-hosted | caddy, gods-eye-view | external | no | yes | security/authentik |
 | grocy | self-hosted | grocy | — | yes | yes | external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | healthchecks | self-hosted | healthchecks | internal | yes | yes | external-secrets/bitwarden, volsync-system/volsync |
 | homebox | self-hosted | homebox, postgres-init | internal | yes | yes | database/postgres-cluster, external-secrets/bitwarden, openebs-system/openebs, volsync-system/volsync |
 | homepage | self-hosted | homepage | internal | no | yes | — |
-| immich | self-hosted | immich-pet-tagger | external, internal | no | yes | database/cnpg-crds, database/dragonfly-cluster, observability/keda, openebs-system/openebs, self-hosted/immich, self-hosted/immich-init, self-hosted/postgres-immich |
+| immich | self-hosted | immich-pet-tagger | external, internal | yes | yes | database/cnpg-crds, database/dragonfly-cluster, observability/keda, openebs-system/openebs, self-hosted/immich, self-hosted/immich-init, self-hosted/postgres-immich, volsync-system/volsync |
 | it-tools | self-hosted | it-tools | internal | no | yes | — |
-| jellyfin | self-hosted | jellyfin | internal | yes | yes | volsync-system/volsync |
 | joplin | self-hosted | postgres-init, server | internal | no | yes | database/postgres-cluster |
 | karakeep | self-hosted | karakeep, karakeep-chrome, meilisearch | internal | yes | yes | volsync-system/volsync |
 | localai | self-hosted | localai | internal | yes | yes | volsync-system/volsync |

@@ -18,8 +18,9 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /config
-          securityContext:
-            privileged: true
+          # Not privileged: most app namespaces enforce Pod Security baseline, which refuses a
+          # privileged pod, so the Job's pod is never created (FailedCreate). Root with the default capabilities
+          # (DAC_OVERRIDE, FOWNER) can still delete every file on the claim.
       volumes:
         - name: config
           persistentVolumeClaim:

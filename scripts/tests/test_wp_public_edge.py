@@ -261,6 +261,23 @@ def test_diff_reports_matches_plan_when_owned_rules_equal_the_plan(tmp_path):
     assert out["http_ratelimit"]["apply"]["matches_plan"] is True
 
 
+def test_diff_matches_plan_ignores_characteristics_order_and_extra_nested_defaults(tmp_path):
+    plan = json.loads(run(tmp_path, ["plan"], {}, {"WP_PUBLIC_HOSTS": HOSTS}).stdout)
+    limit = plan["http_ratelimit"]
+    live = {**limit, "ratelimit": {**limit["ratelimit"], "requests_to_origin": False,
+                                   "characteristics": list(reversed(limit["ratelimit"]["characteristics"]))}}
+    changed = {**live, "ratelimit": {**live["ratelimit"], "characteristics": ["ip.src"]}}
+    missing = {**live, "ratelimit": {k: v for k, v in live["ratelimit"].items() if k != "period"}}
+    for rule, want in ((live, True), (changed, False), (missing, False)):
+        routes = {
+            GET_C: [[200, ruleset()]],
+            GET_R: [[200, json.dumps({"success": True, "result": {"rules": [rule]}})]],
+        }
+        r = run(tmp_path, ["diff"], routes, API)
+        assert r.returncode == 0, r.stderr
+        assert json.loads(r.stdout)["http_ratelimit"]["apply"]["matches_plan"] is want, rule
+        (tmp_path / "cfg.json.state").unlink(missing_ok=True)
+
 def test_diff_large_rulesets(tmp_path):
     rules = large_rules()
     body = json.dumps({"success": True, "result": {"rules": rules}})

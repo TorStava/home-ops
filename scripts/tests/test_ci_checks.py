@@ -428,7 +428,7 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
 
 
 @pytest.mark.parametrize("last, expected", [
-    ("{id: 19}", 0),                         # slot 2 pair + 28 paired + 2 plain + last
+    ("{id: 19}", 0),                         # slot 2 pair + 30 paired + 1 plain + last
     ("{id: 19, docker: true}", 1),
     ("{id: 19, docker: true, disabled: true}", 0),
     ("{id: org, url: '${RUNNERS_BR_ORG_URL}', maxRunners: 1, dockerMaxRunners: 1}", 0),  # Docker only
@@ -436,7 +436,7 @@ def test_runner_url_inputs(tmp_path, inputs, expected):
 def test_runner_listener_budget(tmp_path, last, expected):
     slots = range(3, 20)
     fixed = "{id: 2, url: '${RUNNERS_REPO_2_URL}', docker: true, maxRunners: 1, dockerMaxRunners: 1}"
-    entries = [fixed] + [f"{{id: {n}, docker: true}}" for n in range(3, 17)] + ["{id: 17}", "{id: 18}", last]
+    entries = [fixed] + [f"{{id: {n}, docker: true}}" for n in range(3, 18)] + ["{id: 18}", last]
     write(tmp_path, "kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml",
           f"spec:\n  inputs: [{', '.join(entries)}]\n")
     names = [f"RUNNERS_REPO_{n}_URL" for n in slots]
@@ -446,7 +446,7 @@ def test_runner_listener_budget(tmp_path, last, expected):
     result = run_check(tmp_path, "check-cluster-secret-keys.py")
     assert result.returncode == expected, result.stdout
     if expected:
-        assert "34 listeners" in result.stdout and "ResourceQuota" in result.stdout
+        assert "35 listeners" in result.stdout and "ResourceQuota" in result.stdout
 
 
 def test_secret_keys_unknown_fixture_variable(tmp_path):
@@ -872,3 +872,90 @@ def test_secret_keys_list_substitution_per_item(tmp_path, disabled_wrapper, item
     assert result.returncode == expected, result.stdout
     if expected:
         assert "unknown cluster-secrets key SECRET_NEW" in result.stdout
+
+
+def flux_ks(name, path, namespace="flux-system", substitute=None):
+    """A Flux Kustomization document as an app's ks.yaml declares it."""
+    spec = {"path": path} if path is not None else {}
+    if substitute is not None:
+        spec["postBuild"] = {"substitute": substitute}
+    return yaml.safe_dump({
+        "apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
+        "metadata": {"name": name, "namespace": namespace}, "spec": spec,
+    })
+
+
+@pytest.mark.parametrize("own", ["", "${SECRET_NEW}"], ids=["plain", "own-reference"])
+def test_secret_keys_disabled_generator_hides_only_its_input(tmp_path, own):
+    # The disabled generator's input is skipped; another consumer's own files are still checked.
+    manifests = shared_generator_input("resources: [config.yaml]\n")
+    manifests["second/config.yaml"] = f"apiVersion: v1\nkind: ConfigMap\nmetadata: {{name: x}}\ndata: {{v: '{own}'}}\n"
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == int(bool(own)), result.stdout
+    if own:
+        assert "used in kubernetes/second/config.yaml" in result.stdout
+        assert "shared/nested" not in result.stdout
+
+
+def test_secret_keys_app_without_helmrelease(tmp_path):
+    # Plain manifests are checked like any HelmRelease values.
+    deployment = "kind: Deployment\nspec:\n  host: ${SECRET_DOMAIN}\n  other: ${SECRET_NOPE}\n"
+    manifests = {
+        "apps/demo/plain/ks.yaml": flux_ks("plain", "./kubernetes/apps/demo/plain/app"),
+        "apps/demo/plain/app/kustomization.yaml": "resources: [deployment.yaml]\n",
+        "apps/demo/plain/app/deployment.yaml": deployment,
+    }
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 1, result.stdout
+    assert "unknown cluster-secrets key SECRET_NOPE: used in kubernetes/apps/demo/plain/app/deployment.yaml" in result.stdout
+    assert "SECRET_DOMAIN" not in result.stdout
+
+
+@pytest.mark.parametrize("substitute", [None, {}, "null"], ids=["absent", "empty", "null"])
+def test_secret_keys_ks_with_empty_or_missing_substitute(tmp_path, substitute):
+    ks = flux_ks("app", "./kubernetes/app", substitute=substitute if substitute != "null" else None)
+    if substitute == "null":
+        ks += "  postBuild:\n    substitute: null\n    substituteFrom: [{kind: Secret, name: cluster-secrets}]\n"
+    # A second Kustomization over the same path sets SECRET_NOPE locally, so the failure
+    # can only come from the one with the empty, absent or null substitute.
+    other = flux_ks("other", "./kubernetes/app", substitute={"SECRET_NOPE": "x"})
+    manifests = {"ks.yaml": ks, "other-ks.yaml": other, "app/a.yaml": "x: ${SECRET_DOMAIN} ${SECRET_NOPE}\n"}
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 1, result.stdout
+    assert "SECRET_NOPE" in result.stdout and "SECRET_DOMAIN" not in result.stdout
+
+
+def test_secret_keys_ks_path_to_missing_directory(tmp_path):
+    # The Kustomization is read but builds nothing; its names excuse no other file.
+    manifests = {
+        "ks.yaml": flux_ks("gone", "./kubernetes/apps/demo/gone/app", substitute={"SECRET_NEW": "demo"}),
+        "other/a.yaml": "x: ${SECRET_NEW}\n",
+    }
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/other/a.yaml" in result.stdout
+
+
+def test_secret_keys_duplicate_app_names_across_namespaces(tmp_path):
+    # Names are scoped by path, not by Kustomization name: same-named apps stay apart.
+    manifests = {}
+    for namespace, local in [("alpha", True), ("beta", False)]:
+        folder = f"apps/{namespace}/same"
+        manifests[f"{folder}/ks.yaml"] = flux_ks(
+            "same", f"./kubernetes/{folder}/app", namespace=namespace,
+            substitute={"SECRET_NEW": "demo"} if local else {"APP": "same"},
+        )
+        manifests[f"{folder}/app/kustomization.yaml"] = "resources: [config.yaml]\n"
+        manifests[f"{folder}/app/config.yaml"] = "x: ${SECRET_NEW} ${APP}\n"
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 1, result.stdout
+    assert "unknown cluster-secrets key SECRET_NEW: used in kubernetes/apps/beta/same/app/config.yaml" in result.stdout
+    assert "alpha" not in result.stdout
+
+
+def test_secret_keys_ks_file_with_empty_and_foreign_documents(tmp_path):
+    ks = "---\n---\n- not\n- a mapping\n---\nkind: GitRepository\nspec: {path: ./kubernetes/app}\n---\n" + flux_ks(
+        "app", "./kubernetes/app", substitute={"SECRET_NEW": "demo"})
+    manifests = {"ks.yaml": ks, "app/a.yaml": "x: ${SECRET_NEW}\n"}
+    result = secret_keys(tmp_path, manifests)
+    assert result.returncode == 0, result.stdout

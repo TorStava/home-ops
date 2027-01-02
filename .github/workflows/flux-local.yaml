@@ -15,7 +15,7 @@ jobs:
     name: Flux Local Pre-Job
     runs-on: ubuntu-latest
     outputs:
-      any_changed: ${{ steps.changed-files.outputs.any_changed }}
+      any_modified: ${{ steps.changed-files.outputs.any_modified }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,13 +24,17 @@ jobs:
         id: changed-files
         uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
         with:
-          files: kubernetes/**
+          # The workflow and the retry wrapper count too, so a change to either runs the jobs.
+          files: |
+            kubernetes/**
+            .github/workflows/flux-local.yaml
+            scripts/flux-local-retry.sh
 
   test:
     name: Flux Local Test
     needs: pre-job
     runs-on: ubuntu-latest
-    if: ${{ needs.pre-job.outputs.any_changed == 'true' }}
+    if: ${{ needs.pre-job.outputs.any_modified == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,11 +136,13 @@ jobs:
             CLUSTER_LB_IMMICH: "192.0.2.10"
             CLUSTER_LB_FORGEJO: "192.0.2.12"
             CLUSTER_LB_TDARR: "192.0.2.11"
-            CNPG_DISABLED_SERVICES: ""
+            # check-kubeconform.py substitutes these values into the render as YAML text.
+            # kubeconform and flux-local do not. Keep the list and inner quotes.
+            CNPG_DISABLED_SERVICES: "['ro', 'r']"
             CNPG_IMAGE: "ghcr.io/cloudnative-pg/postgresql:16"
             CNPG_LIMITS_MEMORY: "512Mi"
             CNPG_LIMITS_MEMORY_HUGEPAGES: "0"
-            CNPG_MAX_CONNECTIONS: "100"
+            CNPG_MAX_CONNECTIONS: '"100"'
             CNPG_REPLICAS: "1"
             CNPG_REQUESTS_CPU: "100m"
             CNPG_REQUESTS_MEMORY: "256Mi"
@@ -158,14 +164,14 @@ jobs:
             PLEX_IP: "192.0.2.22"
             S3_POSTGRES_BUCKET: "test-bucket"
             SCALER_API_VERSION: "v2"
-            SCALER_CPU_TARGET: "80"
-            SCALER_IGNORE_NULL: "true"
+            SCALER_CPU_TARGET: '"80"'
+            SCALER_IGNORE_NULL: '"true"'
             SCALER_MAX_REPLICAS: "3"
             SCALER_MIN_REPLICAS: "1"
             SCALER_NAME: "cpu"
             SCALER_QUERY: ""
             SCALER_SILENT: "false"
-            SCALER_THRESHOLD: "80"
+            SCALER_THRESHOLD: '"80"'
             SCALER_TYPE: "cpu"
             SECRET_DOMAIN: "example.com"
             SECRET_DOMAIN_SLEKTLY: "example.no"
@@ -201,10 +207,13 @@ jobs:
               yaml.safe_dump(data, f, sort_keys=False)
           PY
 
+      # The retry covers a 5xx from the Helm chart index fetch (#1909); a real failure is not retried.
       - name: Run flux-local test
-        uses: docker://ghcr.io/allenporter/flux-local:v8.4.0
-        with:
-          args: test --enable-helm --all-namespaces --path /github/workspace/kubernetes/flux/cluster -v
+        env:
+          FLUX_LOCAL_IMAGE: ghcr.io/allenporter/flux-local:v8.4.0
+        run: |
+          scripts/flux-local-retry.sh test --enable-helm --all-namespaces \
+            --path /github/workspace/kubernetes/flux/cluster -v
 
   diff:
     name: Flux Local Diff
@@ -218,7 +227,7 @@ jobs:
         resources: ["helmrelease", "kustomization"]
       max-parallel: 4
       fail-fast: false
-    if: ${{ needs.pre-job.outputs.any_changed == 'true' }}
+    if: ${{ needs.pre-job.outputs.any_modified == 'true' }}
     steps:
       - name: Checkout Pull Request Branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -329,11 +338,14 @@ jobs:
             CLUSTER_LB_IMMICH: "192.0.2.10"
             CLUSTER_LB_FORGEJO: "192.0.2.12"
             CLUSTER_LB_TDARR: "192.0.2.11"
-            CNPG_DISABLED_SERVICES: ""
+            # This copy mirrors the first one, which check-kubeconform.py reads. The diff
+            # job only sees flux-local's placeholder markers. The quotes stay only so the
+            # 2 copies keep the same values.
+            CNPG_DISABLED_SERVICES: "['ro', 'r']"
             CNPG_IMAGE: "ghcr.io/cloudnative-pg/postgresql:16"
             CNPG_LIMITS_MEMORY: "512Mi"
             CNPG_LIMITS_MEMORY_HUGEPAGES: "0"
-            CNPG_MAX_CONNECTIONS: "100"
+            CNPG_MAX_CONNECTIONS: '"100"'
             CNPG_REPLICAS: "1"
             CNPG_REQUESTS_CPU: "100m"
             CNPG_REQUESTS_MEMORY: "256Mi"
@@ -355,14 +367,14 @@ jobs:
             PLEX_IP: "192.0.2.22"
             S3_POSTGRES_BUCKET: "test-bucket"
             SCALER_API_VERSION: "v2"
-            SCALER_CPU_TARGET: "80"
-            SCALER_IGNORE_NULL: "true"
+            SCALER_CPU_TARGET: '"80"'
+            SCALER_IGNORE_NULL: '"true"'
             SCALER_MAX_REPLICAS: "3"
             SCALER_MIN_REPLICAS: "1"
             SCALER_NAME: "cpu"
             SCALER_QUERY: ""
             SCALER_SILENT: "false"
-            SCALER_THRESHOLD: "80"
+            SCALER_THRESHOLD: '"80"'
             SCALER_TYPE: "cpu"
             SECRET_DOMAIN: "example.com"
             SECRET_DOMAIN_SLEKTLY: "example.no"
@@ -401,17 +413,18 @@ jobs:
           done
 
       - name: Run flux-local diff
-        uses: docker://ghcr.io/allenporter/flux-local:v8.4.0
-        with:
-          args: >-
-            diff ${{ matrix.resources }}
-            --unified 6
-            --path /github/workspace/pull/kubernetes/flux/cluster
-            --path-orig /github/workspace/default/kubernetes/flux/cluster
-            --strip-attrs "helm.sh/chart,checksum/config,app.kubernetes.io/version,chart"
-            --limit-bytes 10000
-            --all-namespaces
-            --sources "flux-system"
+        env:
+          FLUX_LOCAL_IMAGE: ghcr.io/allenporter/flux-local:v8.4.0
+        run: |
+          pull/scripts/flux-local-retry.sh \
+            diff ${{ matrix.resources }} \
+            --unified 6 \
+            --path /github/workspace/pull/kubernetes/flux/cluster \
+            --path-orig /github/workspace/default/kubernetes/flux/cluster \
+            --strip-attrs "helm.sh/chart,checksum/config,app.kubernetes.io/version,chart" \
+            --limit-bytes 10000 \
+            --all-namespaces \
+            --sources "flux-system" \
             --output-file diff.patch
 
       - name: Generate Diff
@@ -444,14 +457,28 @@ jobs:
 
   flux-local-status:
     name: Flux Local Success
-    needs: ["test", "diff"]
+    needs: ["pre-job", "test", "diff"]
     runs-on: ubuntu-latest
     if: ${{ always() }}
+    env:
+      PRE_JOB: ${{ needs.pre-job.result }}
+      ANY_MODIFIED: ${{ needs.pre-job.outputs.any_modified }}
+      TEST: ${{ needs.test.result }}
+      DIFF: ${{ needs.diff.result }}
     steps:
-      - name: Any jobs failed?
-        if: ${{ contains(needs.*.result, 'failure') }}
-        run: exit 1
-
-      - name: All jobs passed or skipped?
-        if: ${{ !(contains(needs.*.result, 'failure')) }}
-        run: echo "All jobs passed or skipped" && echo "${{ toJSON(needs.*.result) }}"
+      # pre-job must succeed. test and diff must succeed, or be skipped only
+      # because pre-job reported no changes under kubernetes/ (any_modified
+      # includes deleted files). Anything else (failure, cancelled, an
+      # unexpected skip) fails the required check.
+      - name: Require explicit success or expected skip
+        run: |
+          echo "pre-job=$PRE_JOB any_modified=$ANY_MODIFIED test=$TEST diff=$DIFF"
+          [ "$PRE_JOB" = "success" ] || { echo "pre-job did not succeed"; exit 1; }
+          if [ "$ANY_MODIFIED" = "true" ]; then
+            expected="success"
+          else
+            expected="skipped"
+          fi
+          for result in "$TEST" "$DIFF"; do
+            [ "$result" = "$expected" ] || { echo "expected $expected, got $result"; exit 1; }
+          done

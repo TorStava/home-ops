@@ -64,7 +64,8 @@ Today these workloads have a policy, in the files named:
 | Namespace | Workload | Kind | File |
 | --- | --- | --- | --- |
 | `actions-runners` | runner pods (default deny; DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners/platform/app/network.yaml` |
-| `actions-runners-docker` | every pod (default deny; runner DNS and HTTPS allow-list) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
+| `actions-runners-docker` | every pod (default deny; runners can reach DNS, the HTTPS allow-list, the runner cache and the Docker Hub mirror) | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/actions-runners-docker/platform/app/network.yaml` |
+| `kube-system` | Docker Hub mirror (ingress on TCP 5000 from Docker runner pods only; DNS and Hub HTTPS egress) | CiliumNetworkPolicy | `kubernetes/apps/kube-system/dockerhub-mirror/app/ciliumnetworkpolicy.yaml` |
 | `database` | Dragonfly cluster | NetworkPolicy | `kubernetes/apps/database/dragonfly/cluster/networkpolicy.yaml`, `kubernetes/components/dragonfly/networkpolicy-prometheus.yaml` |
 | `database` | CNPG operator, Barman Cloud plugin, PostgreSQL cluster and pgAdmin | NetworkPolicy, CiliumNetworkPolicy | `kubernetes/apps/database/cnpg/` |
 | `observability` | Loki | NetworkPolicy | `kubernetes/apps/observability/loki/app/networkpolicy.yaml` |
@@ -75,6 +76,7 @@ Today these workloads have a policy, in the files named:
 | `downloads` | Unpackerr | CiliumNetworkPolicy | `kubernetes/apps/downloads/unpackerr/app/ciliumnetworkpolicy.yaml` (gateway ingress on TCP 5656, egress to cluster DNS and the five configured Arr apps on TCP 80) |
 | `downloads` | Recyclarr | CiliumNetworkPolicy | `kubernetes/apps/downloads/recyclarr/app/ciliumnetworkpolicy.yaml` (Prometheus metrics ingress, egress to cluster DNS, four Arr APIs and the built-in TRaSH Guides provider) |
 | `self-hosted` | fleet-status | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/fleet-status/app/ciliumnetworkpolicy.yaml` |
+| `self-hosted` | gods-eye-view (Authentik embedded outpost ingress on TCP 8080; open egress) | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/gods-eye-view/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Grocy | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/grocy/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Healthchecks | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/healthchecks/app/ciliumnetworkpolicy.yaml` |
 | `self-hosted` | Wallos | CiliumNetworkPolicy | `kubernetes/apps/self-hosted/wallos/app/ciliumnetworkpolicy.yaml` |

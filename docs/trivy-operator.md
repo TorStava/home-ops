@@ -4,6 +4,8 @@ Trivy scans images and audits workload configurations in `self-hosted`. It store
 
 When adding a private app in `self-hosted`, add its image pull Secret name to the [Trivy Role's allowlist](../kubernetes/apps/self-hosted/trivy-image-pull-rbac.yaml).
 
+In `security`, the Role `trivy-operator-local` lets the operator read only its own configuration Secrets (`trivy-operator`, `trivy-operator-trivy-config`) by `resourceNames`. Create and update on Secrets stay namespace-wide because scan Jobs use a Secret with a generated name and Kubernetes cannot restrict `create` by name; moving the operator to its own namespace would close that remainder. The Role grants no `delete` on Secrets: each scan Secret has an owner reference to its Job, so the garbage collector removes it when the operator deletes the Job, and the operator (v0.37.0) deletes no Secret itself while `OPERATOR_SCAN_SECRET_TTL` is unset. If the operator logs `secrets ... is forbidden` after a chart upgrade, a new chart Secret needs adding to the `resourceNames` list. Setting `OPERATOR_SCAN_SECRET_TTL` through `extraEnv` is different: it starts the operator's TTL Secret controller, which needs list and watch plus get and delete on generated names, and `resourceNames` cannot grant that (a forbidden informer blocks start-up), so do not set it without widening the Role deliberately, including adding `delete` back.
+
 ## First run
 
 The HelmRelease is suspended until etcd moves off the shared system disk (the disk split, planned in [#1703](https://github.com/TorStava/home-ops/issues/1703)). Follow the approved resume procedure below

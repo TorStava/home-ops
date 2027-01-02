@@ -83,7 +83,7 @@ CHECKS = [
     Check("alert-rules", [[PY, "scripts/test-alert-rules.py"]], tools=["docker"]),
     Check("kubeconform", [], tools=["docker", "kubeconform", "git"], run=kubeconform),
     Check("script-tests", [[PY, "-m", "pytest", "-q", "scripts/tests"]],
-          tools=["kubectl", "jq", "curl"], modules=["yaml", "pytest"]),
+          tools=["kubectl", "jq", "curl", "openssl"], modules=["yaml", "pytest"]),
     Check("runner-cache", [["node", "--test", "scripts/tests/runner-cache.mjs"]],
           tools=["node"], modules=[]),
 ]

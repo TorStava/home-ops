@@ -51,6 +51,14 @@ def write_app(root, namespace, app, ks, files):
         (folder / name).write_text(text)
 
 
+def rows(root):
+    # Only the app table: it ends at the first blank line (a gatus-gaps table follows).
+    table = inventory.inventory(root).split('\n\n')
+    lines = [line for block in table if block.startswith('| App | ') and 'Why no check' not in block
+             for line in block.splitlines() if line.startswith('| ')]
+    return lines[2:]  # drop the header and its separator
+
+
 ROUTE = '''kind: HelmRelease
 spec:
   values:
@@ -141,6 +149,62 @@ spec:
     result = inventory.inventory(tmp_path)
     assert '| sample | demo | — | — | no | no | — |' in result
     assert 'ignored' not in result
+
+
+def test_route_without_helmrelease_reports_only_known_gateways(tmp_path):
+    route = 'kind: HTTPRoute\nspec:\n  parentRefs: [{name: internal}, {name: other}]\n'
+    write_app(tmp_path, 'demo', 'routed', 'kind: Kustomization\n', {'app/httproute.yaml': route})
+    assert rows(tmp_path) == ['| routed | demo | — | internal | no | no | — |']
+
+
+@pytest.mark.parametrize('ks', [
+    'kind: Kustomization\nspec:\n',
+    'kind: Kustomization\n',
+    '',
+], ids=['null-spec', 'no-spec', 'empty-file'])
+def test_ks_without_spec_is_still_listed(tmp_path, ks):
+    write_app(tmp_path, 'demo', 'nospec', ks, {})
+    assert rows(tmp_path) == ['| nospec | demo | — | — | no | no | — |']
+
+
+def test_depends_on_namespace_resolution(tmp_path):
+    ks = '''kind: Kustomization
+metadata: {name: first, namespace: other}
+spec:
+  dependsOn: [{name: from-metadata}, {name: explicit, namespace: storage}, {name: "${APP}-db"}]
+---
+kind: GitRepository
+spec:
+  dependsOn: [{name: not-a-kustomization}]
+---
+kind: Kustomization
+spec:
+  dependsOn: [{name: from-directory}]
+  components: [../../components/volsync]
+'''
+    write_app(tmp_path, 'demo', 'multi', ks, {})
+    assert rows(tmp_path) == ['| multi | demo | — | — | yes | no | demo/from-directory, other/from-metadata, storage/explicit |']
+
+
+def test_unsafe_image_names_are_skipped(tmp_path):
+    # `third` has a tag but no repository: the tag must not become the image name.
+    release = '''kind: HelmRelease
+spec:
+  values:
+    first: {image: "ghcr.io/example/tagged:1.2@sha256:abc"}
+    second: {image: "${IMAGE}"}
+    third: {image: {tag: latest}}
+    fourth: {image: "ghcr.io/example/pinned@sha256:abc"}
+'''
+    write_app(tmp_path, 'demo', 'images', 'kind: Kustomization\n', {'app/helmrelease.yaml': release})
+    assert rows(tmp_path) == ['| images | demo | pinned, tagged | — | no | no | — |']
+
+
+@pytest.mark.parametrize('namespace, name', [('Demo', 'app'), ('demo', 'my_app'), ('demo', '1app')])
+def test_non_kubernetes_directory_names_are_rejected(tmp_path, namespace, name):
+    write_app(tmp_path, namespace, name, 'kind: Kustomization\n', {})
+    with pytest.raises(ValueError, match='Kubernetes names'):
+        inventory.inventory(tmp_path)
 
 
 def test_inventory_check_detects_stale_output(tmp_path, monkeypatch, capsys):

@@ -89,7 +89,7 @@ spec:
               COREPACK_INTEGRITY_KEYS: "0"
               AUTH_TRUSTED_ORIGINS: https://karakeep.${SECRET_DOMAIN}
               LOG_LEVEL: info
-              # AI tagging through the in-cluster Ollama; embeddings are not enabled yet
+              # AI tagging and embeddings through the in-cluster Ollama
               OLLAMA_BASE_URL: http://ollama.self-hosted.svc.cluster.local:11434
               INFERENCE_TEXT_MODEL: gemma3:12b
               INFERENCE_IMAGE_MODEL: gemma3:12b
@@ -102,7 +102,26 @@ spec:
               OLLAMA_KEEP_ALIVE: "-1m"
               INFERENCE_LANG: english
               INFERENCE_ENABLE_AUTO_SUMMARIZATION: "false"
+              # the default embedding model (text-embedding-3-small) does not exist in Ollama;
+              # nomic-embed-text must be pulled by hand, see docs/runbooks/karakeep-ai.md
+              EMBEDDING_ENABLE_AUTO_INDEXING: "true"
+              EMBEDDING_TEXT_MODEL: nomic-embed-text
+              # nomic-embed-text returns 768 values; the default is 1536
+              EMBEDDING_DIMENSIONS: "768"
+              # applies to every crawl, including a recrawl of an existing bookmark
+              CRAWLER_STORE_PDF: "true"
+              # the 50 default rejected archives of 59 and 75 MB
+              MAX_ASSET_SIZE_MB: "100"
+              # Karakeep runs two independent crawler queues, each with this many workers, so 1 means
+              # 2 crawl slots in total (~2 GiB parser heap each, 4 GiB of the 6Gi limit)
               CRAWLER_NUM_WORKERS: "1"
+              # automatic HTML archiving (monolith) stays off: a full copy per page would not fit the 5 GiB PVC
+              # shared with the database and Meilisearch
+              CRAWLER_FULL_PAGE_ARCHIVE: "false"
+              # opt out of cookie consent dialogs while crawling (Karakeep's default is already true)
+              CRAWLER_ENABLE_AUTOCONSENT: "true"
+              # the parse subprocess is OOM-killed on large archives at the 512 default
+              CRAWLER_PARSER_MEM_LIMIT_MB: "2048"
             envFrom:
               - secretRef:
                   name: *app
@@ -110,7 +129,7 @@ spec:
               requests:
                 memory: 768Mi
               limits:
-                memory: 2Gi
+                memory: 6Gi
       chrome:
         annotations:
           reloader.stakater.com/auto: "true"

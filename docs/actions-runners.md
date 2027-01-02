@@ -11,22 +11,26 @@ when the job ends. Each scale set keeps a listener even when `minRunners: 0`.
 | `k3s-runner-<id>` (slots 3, 9–24) | 1 each |
 | `k3s-runner-4`, `k3s-runner-5` | 4 each |
 | `k3s-runner-8` | 3 |
-| `k3s-runner-<id>-docker` (slots 3, 9, 12, 13, 14, 18) | 1 each |
+| `k3s-runner-<id>-docker` (slots 3, 10, 12, 13, 14, 18) | 1 each |
+| `k3s-runner-9-docker` | 4 |
 | `k3s-runner-4-docker`, `k3s-runner-5-docker` | 4 each |
 | `k3s-runner-8-docker` | 3 |
 | Organization slug in lowercase (Docker only) | 1 |
 
-Caps are 1 except slots 4, 5 and 8, raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
-CPU at 13–17% (128 CPUs) and the builders XFS disk at 440Gi free. etcd shares the system disk with other node
+Caps are 1 except slots 4, 5 and 8 (raised after etcd WAL fsync p99 stayed near 10 ms over 10 minutes with node
+CPU at 13–17% (128 CPUs) and the builders XFS disk at 440Gi free) and the Docker set of slot 9. etcd shares the system disk with other node
 data, so job checkouts and Docker data use [separate storage](#runner-storage). Keep other sets at one job
 until a loaded test shows that etcd latency holds. Roll back by reverting the cap commit if p99 exceeds 100 ms
 for 15 minutes. New inputs still default to two runners per set. Set `maxRunners` explicitly.
+
+The Docker set of slot 9 was raised to 4 on Tue 29 Dec 2026 because its repository's jobs queued for hours with node CPU at 7%. Its loaded test is in the PR's After merge list.
 
 ### Raising caps
 
 Raise one cap at a time, in Git. The 17 Dec 2026 raise of slots 4, 5 and 8 together was a one-off waiver by Tor. The loaded test below is its post-merge check. Run a loaded test with the new cap first. The etcd WAL fsync p99 must stay
 under 100 ms for 15 minutes while the jobs run, and none of the `BuildersDisk*` alerts may fire. Also check
-host load, free space and [node capacity](#limits-and-isolation). Jobs queue below the cap until then.
+the `ScratchPoolSpace*` alerts, host load, free space and [node capacity](#limits-and-isolation). Jobs queue
+below the cap until then.
 
 Slots 6 and 7 are deliberately unused. Their URL keys duplicate slots 1 and 2
 respectively. Keep both marked entries and CI placeholders, and use the original
@@ -40,6 +44,29 @@ workflow labels for those repositories.
 | `kubernetes/apps/actions-runners/controller/` | the ARC controller HelmRelease |
 | `kubernetes/apps/actions-runners/scale-sets/` | ResourceSet for ordinary sets, optional Docker sets and the organization set |
 | `kubernetes/apps/actions-runners-docker/` | Docker platform and two separate App credentials |
+
+## Scratch pool
+
+The dedicated ZFS pool for builder and runner scratch is `zfspv-scratch`, mirrored across two disks.
+Use `openebs-zfs-16k-scratch` or `openebs-zfs-128k-scratch` for rebuildable workspace and cache PVCs.
+Both classes reclaim their datasets on claim deletion. Application and CNPG data belong on the data
+pool. Workload migration to the scratch classes is a separate rollout from creating the StorageClasses.
+
+Check `zpool status zfspv-scratch` in the [ZFS debug pod](builders.md#zfs-debug-pod) and use `zpool list zfspv-scratch`
+for raw pool size. Use `zfs list -p -o name,used,available zfspv-scratch` for the used and available
+bytes reported by OpenEBS and used by the alerts. ZFS available space accounts for the slop reserve.
+`ScratchPoolSpaceHigh` warns below 30% free and `ScratchPoolSpaceCritical` fires below 10% free, each
+after 15 minutes. The metrics come from OpenEBS `ZFSNode` pool usage and free space exported by
+kube-state-metrics. Check for leftover runner claims and datasets when space is low.
+`ScratchPoolMetricsMissing` warns when either scratch pool capacity metric (free or used bytes) has been absent for 15 minutes.
+Check pool import and health, OpenEBS discovery and kube-state-metrics access and configuration.
+
+Scratch is rebuildable. To roll back the pool, drain runner jobs and builder Jobs, revert the workload
+storage changes, delete the disposable scratch claims and wait for their PVs to be reclaimed. Check
+that the pool contains only disposable data before destroying and recreating it. The `zpool create`
+command with its properties, how to find the mirror members (`zpool status` in the
+[ZFS debug pod](builders.md#zfs-debug-pod)) and how to confirm OpenEBS sees the pool again
+(`kubectl get zfsnode -n openebs-system -o yaml`) are in [Builder scratch pool](builders.md#scratch-pool).
 
 ## Runner storage
 
@@ -96,7 +123,7 @@ build left a large tree of small files (for example `node_modules`) in a live po
    against the 100 ms ceiling. Expect fewer write bytes on the install disk when ordinary runner jobs are
    active. The actual reduction depends on checkout and build size.
 5. `zfspv-pool` is the data pool, which also holds the app and CNPG volumes, so watch it under the same load.
-   List its member devices with `zpool status zfspv-pool` on the node (Talos: a debug pod with the ZFS tools), and
+   List its member devices with `zpool status zfspv-pool` on the node (Talos: the [ZFS debug pod](builders.md#zfs-debug-pod)), and
    record a 30-minute baseline before rollout of the average write latency per member device,
    `rate(node_disk_write_time_seconds_total{device="<member>"}[5m]) / rate(node_disk_writes_completed_total{device="<member>"}[5m])`,
    and of node IO pressure, `rate(node_pressure_io_stalled_seconds_total[5m])`, both on the node's node-exporter target.
@@ -107,6 +134,10 @@ build left a large tree of small files (for example `node_modules`) in a live po
 To roll back, revert the storage commit in Git. New Docker pods and the cleanup CronJob use their previous
 hostPath on the same XFS directory, and new ordinary pods use their writable layer again. The static PV and
 claim are retained by the platform Kustomization. Existing ordinary scratch claims follow their pod lifecycle.
+
+The [Docker Hub mirror](registry-cache.md#storage) also keeps its cache on this disk, in
+`/var/mnt/builders/dockerhub-mirror`. The cleanup job does not touch it; its entries expire after 72 hours. Check
+its size too when a builders disk alert fires.
 
 ## Runner image: what is in it, how to add a tool
 
@@ -178,7 +209,7 @@ The [key list](../scripts/cluster-secrets.keys) reserves slots 3–24 for `value
 and [both CI fixtures](../.github/workflows/flux-local.yaml) have placeholders.
 To extend the range, update the key list and both fixtures.
 
-All 33 listener slots are in use. There are 22 plain sets, nine paired Docker sets,
+All 34 listener slots are in use. There are 22 plain sets, ten paired Docker sets,
 the slot 2 Docker set (label `k3s-runner-docker`) and the organization set. A set with `maxRunners: 0`
 still has a listener. Before adding a set, check the [ordinary namespace quota](#limits-and-isolation)
 and update the [CI listener budget](../scripts/check-cluster-secret-keys.py) and its
@@ -207,7 +238,7 @@ slot above 2.
 For a trusted repository in slot 3 or above, budget one additional listener and
 check the [Docker quota and TUN capacity](#docker-scale-set). Edit the existing
 input in [resourceset.yaml](../kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml).
-For example, add `docker: true` to slot 10 and keep `maxRunners: 1`. Both sets reuse
+For example, slot 10 has `docker: true` with `maxRunners: 1` and `dockerMaxRunners: 1`. Both sets reuse
 the same URL key. Keep plain jobs on `k3s-runner-10` and route jobs that need a
 daemon to `k3s-runner-10-docker` after [verification](#verify).
 
@@ -244,16 +275,17 @@ adopted them with unchanged UIDs before retiring the old owner.
   need a daemon. `sudo` and `apt-get` do not work either (no privilege escalation).
 - `runners-low` has a negative value and does not preempt: runners wait behind normal workloads and may be evicted first.
 - The [ordinary quota](../kubernetes/apps/actions-runners/platform/app/limits.yaml) covers
-  60 jobs, 33 listeners and one controller plus 10% rounded up. It allows 104 pods.
-  Requests can total 33385m CPU, 68Gi memory and 142Gi ephemeral storage.
-  Limits can total 202 CPU, 465Gi memory and 632Gi ephemeral storage. Each ordinary runner
+  60 jobs, 34 listeners and one controller plus 10% rounded up. It allows 105 pods.
+  Requests can total 33396m CPU, 68Gi memory and 142Gi ephemeral storage.
+  Limits can total 202 CPU, 465Gi memory and 633Gi ephemeral storage. Each ordinary runner
   requests 500m CPU, 1Gi memory and 2Gi ephemeral storage, with limits of 3 CPU, 7Gi and 9Gi.
 - The controller requests 20m CPU and 128Mi memory, with limits of 200m and 512Mi. Each listener
   requests 10m CPU and 32Mi memory, with limits of 100m and 64Mi. Docker listeners count against
   this quota. The LimitRange adds a 256Mi ephemeral request and 1Gi limit to each listener
   and the controller. Docker job pods have a separate quota.
-- At the earlier caps of 4 and 6 (now an upper bound), plain jobs request 120Gi of ephemeral storage, Docker jobs 240Gi
-  and the controller and listeners 8.5Gi. Compare the 368.5Gi total plus other
+- At the earlier caps of 4 and 6 (now an upper bound), plain jobs request 120Gi of ephemeral storage, Docker runners and daemons 240Gi,
+  the 40 `disk-heartbeat` sidecars 640Mi (16Mi each), and the controller and listeners 8.75Gi.
+  Compare the 369.375Gi total plus other
   workloads' requests with node allocatable storage. Check actual free space
   separately. A burst of image pulls and builds can trigger disk pressure even
   when the scheduler accepts the requests.
@@ -269,9 +301,11 @@ adopted them with unchanged UIDs before retiring the old owner.
 ### Docker scale set
 
 > The quota and the job counts in this section were sized for the earlier caps of 4 and 6 runners per set.
-> At the current caps (19 Docker pods at most) they are an upper bound, not the current load.
+> At the current caps (23 Docker pods at most) they are an upper bound, not the current load.
 
-All eleven Docker sets (slots 2, 3, 4, 5, 8, 9, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`. Slots 4 and 5 run up to 4 Docker pods and slot 8 up to 3, the rest 1, so at most 19 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare. The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
+All twelve Docker sets (slots 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 18 and the organization set) share `actions-runners-docker`.
+Slots 4, 5 and 9 run up to 4 Docker pods and slot 8 up to 3, the rest 1, so at most 23 Docker pods fit the 44-pod quota and the 45 TUN slots with room to spare.
+The figures below are the earlier upper bound, sized before slot 18 existed; recompute the quota and the TUN slots before raising any cap. The 38 repository pods
 and two organization pods fit the [44-pod quota](../kubernetes/apps/actions-runners-docker/platform/app/quota.yaml)
 with 10% headroom rounded up. Each pair below gives requests / limits for the runner and daemon combined.
 
@@ -375,9 +409,9 @@ unconfined profiles and a TUN device succeeded under privileged namespace enforc
 subordinate ID ranges fit within the 65,536 IDs mapped into the pod. Baseline rejects the
 unconfined profiles; a future node-local seccomp profile may allow a lower enforcement level.
 
-The rootless daemon uses the [runner cache](runbooks/runner-cache.md#daemon-wiring)
-on TCP 5000 for Hub and TCP 5001 for public MCR pulls. Both fall back to
-their origins. Keep private pulls direct.
+The rootless daemon uses the [Distribution mirror](registry-cache.md#docker-runners)
+on TCP 5000 for public Hub pulls and the [runner cache](runbooks/runner-cache.md#daemon-wiring)
+on TCP 5001 for public MCR pulls. Both fall back to their origins. Keep private pulls direct.
 
 ### Organization Docker jobs
 

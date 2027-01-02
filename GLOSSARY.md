@@ -59,9 +59,16 @@ A blackbox-exporter `Probe` that reads the certificate one gateway (internal, ex
 **Radarr import guard**:
 A Radarr Custom Script connection that checks each imported movie's duration with ffprobe and, when it is far shorter than the movie's runtime, deletes the file and blocklists the release. It starts in dry run (`docs/runbooks/radarr-import-guard.md`).
 
+**Sonarr queue guard**:
+An hourly CronJob per instance (Sonarr and Sonarr 4K) that reads its queue and removes downloads Sonarr blocked at import: fake releases (executables, archive-only, sample-only, with nothing imported) are blocklisted and searched again when Sonarr's redownload settings and the retry cap allow, and blocked torrents that need no import are swept after 72 h once seeded. It starts in dry run (`docs/runbooks/sonarr-queue-guard.md`).
+
 ## Container images
 
 **Pull-through cache** — A registry mirror that downloads image manifests and blobs on demand and stores them for later pulls. See the [node cache](docs/registry-cache.md) and [runner cache](docs/runbooks/runner-cache.md) guides.
+
+## Media
+
+**Music video mirror** — Hardlinks of single music videos under `_plex/` on the data dataset: one TV Shows view (artist = show, release year = season, unknown year = season 9999) and one flat global music videos folder (`Artist - Title.ext`, named after the performer: the album artist when that is the performer, else the performer’s own artist page, else no link; Plex shows it under the artist’s Extras). Originals are never touched. See [Music videos for Plex](docs/plex-music-videos.md).
 
 ## Cluster maintenance
 
@@ -71,6 +78,9 @@ A Kubernetes controller that reconciles Talos and Kubernetes version requests. S
 
 **Memory limit**
 The `limits.memory` of a container: past it the kernel OOM-kills that container, not its neighbours. Target is 1.5x the 30-day peak, with no CPU limit; current values are provisional until peaks are read (#1327). See [container memory limits](docs/memory-limits.md).
+
+**VolSync sources-only backup** — Scheduled restic snapshots and repository credentials for an
+existing persistent volume claim. See [Backups](docs/backups.md).
 
 ## Networking
 

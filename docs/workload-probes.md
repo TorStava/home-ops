@@ -42,6 +42,11 @@ failed liveness probe is safe for its data, then add it in a PR of its own.
 - **penpot `exporter`:** liveness and startup probes only, no readiness probe. It shares a pod with the
   frontend, so a failed readiness probe would take the Penpot UI off its route; liveness restarts it instead.
 
+- **pihole `exporter`:** liveness probe only, no readiness probe. It shares a pod with DNS, so
+  waiting on its first readiness probe would delay DNS readiness at start. A crash or liveness
+  restart still marks the pod NotReady, because kubelet treats a container that is not running as
+  not ready; fully isolating it needs its own controller.
+
 - **jellyseerr:** probes use `/api/v1/settings/public`, not `/api/v1/status`: the status call checks GitHub for a
   new version, so a WAN or GitHub outage would make the pod unready and then restart it.
 
@@ -74,20 +79,17 @@ Containers with a startup probe (written by hand, with no generator: re-check it
 | `home-automation/node-red` | `app` | 5m | 10m | yes |
 | `network/pihole` | `pihole` | 30s | 5m (default) | yes |
 | `self-hosted/actual` | `main` | 5m | 15m | yes |
-| `self-hosted/affine` | `app` | 2m30s | 15m | yes |
 | `self-hosted/afterword` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/audiobookshelf` | `main` | 1m | 5m (default) | yes |
 | `self-hosted/bookorbit` | `app` | 5m | 10m | yes |
 | `self-hosted/changedetection` | `app` | 2m | 5m (default) | yes |
 | `self-hosted/collabora` | `app` | 2m30s | 5m (default) | yes |
-| `self-hosted/docmost` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/drawio` | `app` | 5m | 10m | yes |
 | `self-hosted/freshrss` | `main` | 5m | 15m | yes |
 | `self-hosted/gods-eye-view` | `app` | 1m | 5m (default) | yes |
 | `self-hosted/grocy` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/healthchecks` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/homebox` | `app` | 30s | 5m (default) | yes |
-| `self-hosted/jellyfin` | `app` | 1m | 15m | yes |
 | `self-hosted/joplin` | `app` | 2m30s | 5m (default) | yes |
 | `self-hosted/karakeep` | `karakeep` | 5m | 15m | yes |
 | `self-hosted/karakeep` | `app` | 5m | 15m | yes |
