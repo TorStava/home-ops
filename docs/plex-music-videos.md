@@ -8,7 +8,7 @@ videos into two folders on the data dataset. Originals are never touched, links 
 | `_plex/music-videos` | A TV Shows library: artist = show, release year = season (unknown year = season 9999), video = episode. Titles and season names come from `.nfo` files (Plex NFO Series agent, PMS 1.43.1+). |
 | `_plex/music-videos-global` | Flat files `Artist - Title.ext`, named after the real performer (see below). Plex shows them under the artist's **Extras**. |
 
-Sources are the two folders `music-videos/Music Video Collection` and `music-videos/Music Video Collection 2` on the data
+Sources are Tube Archivist's music videos (see below) and the two folders `music-videos/Music Video Collection` and `music-videos/Music Video Collection 2` on the data
 dataset (other folders under `music-videos`, such as concerts, films and disc rips, are out of scope).
 A video gets a global link only when its artist and title match a track in Plex's music library, and
 then exactly one link, even if several albums carry the track.
@@ -23,6 +23,39 @@ artist page); otherwise the file goes to `unparsed.tsv` ("hyphen split is a gues
 (add an override). `Jay-Z Song`, `A-Ha Song` and `Abba-Waterloo` stay unparsed (use an override). Release junk
 (`DD5.1`, `1440x1080i`, `~iLL~`, unclosed brackets) is cut from titles. A square-bracket tag such as `[Live]` is dropped too, so a live version needs an override. If two videos want the same name the first wins
 and the other is listed in the report as a clash.
+
+## Tube Archivist videos
+
+Tube Archivist (TA) is a second source: its music videos are hardlinked like the folder sources, and all behaviour
+below applies to them too (overrides, global links, hidden videos, prune and deletion guards). TA's files
+(`youtube/<channel id>/<video id>.mp4` on the data dataset) are never modified or deleted.
+
+**Which videos.** The job asks TA's HTTP API (in-cluster URL in `TA_URL`, token `TA_TOKEN` from the same store item and
+property the homepage uses for its TA token). A TA video is a music video when any of these is true:
+
+- its channel is listed in `_plex/music-videos-tubearchivist.txt` (created as a template on the first run);
+- it is in a playlist whose name is listed there, or starts with `MV:`;
+- it is in the TA **custom** playlist `Music videos`.
+
+The custom playlist `Not music` always excludes. The YouTube category `Music` never includes by itself: such
+videos are only listed as suggestions in the report (`suggestions.tsv`: video id, channel, title). The list file has one
+entry per line, `channel: <channel id or name>` or `playlist: <name>`; `#` starts a comment; names ignore case.
+
+**Artist, title, year.** From the YouTube title: `Artist - Title`, with `(Official Video)`, `[HD]`, `| Official Music Video`
+and similar cut away. The channel name is the artist only where that is safe: an auto-generated `<Artist> - Topic` channel
+(its titles are bare track names), or a `<Artist> VEVO` channel with a space before `VEVO` (or an artist Plex knows)
+when the title has no `Artist - `. Any other video that does not read as `Artist - Title` goes to `unparsed.tsv` with its
+YouTube title in the reason; add an override for its path (`youtube/<channel id>/<video id>.mp4`), which works like for the
+folders. The year comes from the title (`(1984)`, a trailing year) or is unknown (season 9999); the upload date is never used.
+
+**If TA does not answer** (unreachable, HTTP error, bad reply, token missing, or a selection whose files are all missing
+on disk), the **whole run refuses** before changing anything, for every mode, and the job fails. It does not carry on
+with the other sources: the mirror is built from all sources together, so a run without the TA videos would prune their
+links and `.nfo` files. The next nightly run tries again. An empty selection is normal and does not fail. A selected video whose
+file is missing is skipped and listed in the report; a whole-mirror loss is caught by the prune guard.
+
+To run without TA, remove `TA_URL` from the HelmRelease; the TA links are then pruned by the next `apply` (within the prune
+guard: run once with `PRUNE_SHARE=1` if they are more than 25 % of a mirror).
 
 **Limit:** no video button appears on the song itself. Videos show under the artist's Extras only.
 
@@ -93,8 +126,8 @@ Artist posters are made by the job's `posters` step once the library exists.
 
 ## Report and overrides
 
-`_plex/music-videos-report/` holds `summary.txt`, `proposed.tsv`, `matched.tsv`, `unmatched.tsv` and
-`unparsed.tsv`. The override file (created as a template on the first run) has one rule per line:
+`_plex/music-videos-report/` holds `summary.txt`, `proposed.tsv`, `matched.tsv`, `unmatched.tsv`,
+`unparsed.tsv` and, with Tube Archivist, `suggestions.tsv`. The override file (created as a template on the first run) has one rule per line:
 `<source path glob>` then `artist=`, `title=`, `year=` or `skip`, separated by tabs. No commit is needed.
 
 Artist names: the folder and the show title come from the artist's name, fixed the first time the artist is seen

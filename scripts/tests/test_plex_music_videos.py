@@ -861,3 +861,259 @@ def test_real_delete_still_counts_after_a_rename_apply(tmp_path, monkeypatch):
     tv(data, "Madonna!", "Season 9999", "s9999e001.mkv").unlink()
     run(data, "apply", monkeypatch)
     assert f"all\t{VOGUE}\t" in hidden_file(data)
+
+
+# --- Tube Archivist -------------------------------------------------------------------------------------
+
+def rec(vid, title, chan="UCaaaa", chan_name="Some Channel", category=("Music",)):
+    return {"id": vid, "title": title, "media_url": f"{chan}/{vid}.mp4", "channel_id": chan,
+            "channel_name": chan_name, "category": list(category)}
+
+
+def api_video(r):
+    return {"youtube_id": r["id"], "title": r["title"], "media_url": r["media_url"], "category": r["category"],
+            "channel": {"channel_id": r["channel_id"], "channel_name": r["channel_name"]}}
+
+
+class FakeTA:
+    """Stands in for TubeArchivist: videos, channels and playlists as the API shapes them."""
+    fail = None
+    vids, plists, chan_list = [], [], []
+
+    def __init__(self, url, token):
+        assert token == "ta-secret"
+
+    def _maybe_fail(self):
+        if FakeTA.fail:
+            raise mv.TAError(FakeTA.fail)
+
+    def channels(self):
+        self._maybe_fail()
+        return FakeTA.chan_list
+
+    def playlists(self):
+        self._maybe_fail()
+        return FakeTA.plists
+
+    def all_videos(self):
+        self._maybe_fail()
+        return [api_video(r) for r in FakeTA.vids], True
+
+    def channel_videos(self, cid):
+        return [api_video(r) for r in FakeTA.vids if r["channel_id"] == cid]
+
+    def video(self, vid):
+        for r in FakeTA.vids:
+            if r["id"] == vid:
+                return api_video(r)
+        raise mv.TANotFound("404")
+
+
+def playlist(name, ids, typ="regular"):
+    return {"playlist_name": name, "playlist_type": typ,
+            "playlist_entries": [{"youtube_id": i, "downloaded": True} for i in ids]}
+
+
+def ta_setup(tmp_path, monkeypatch, videos, playlists=(), chans=(), list_text=None):
+    data = make_data(tmp_path)
+    for r in videos:
+        f = data / "youtube" / r["media_url"]
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"ta " + r["id"].encode())
+    FakeTA.fail, FakeTA.vids, FakeTA.plists = None, list(videos), list(playlists)
+    FakeTA.chan_list = [{"channel_id": c, "channel_name": n} for c, n in chans]
+    if list_text is not None:
+        (data / mv.TA_LIST).parent.mkdir(exist_ok=True)
+        (data / mv.TA_LIST).write_text(list_text)
+    monkeypatch.setattr(mv, "TubeArchivist", FakeTA)
+    monkeypatch.setenv("TA_TOKEN", "ta-secret")
+    return data
+
+
+def run_ta(data, mode, monkeypatch, **kw):
+    monkeypatch.setenv("PLEX_TOKEN", "t")
+    monkeypatch.setattr(mv, "Plex", FakePlex)
+    mv.cmd_run(argparse.Namespace(data=str(data), plex="http://x", mode=mode, source=None, tubearchivist="http://ta",
+                                  max_prune_share=kw.get("max_prune_share", mv.MAX_PRUNE_SHARE),
+                                  max_delete_share=kw.get("max_delete_share", mv.MAX_DELETE_SHARE)))
+
+
+def ta_rec(title, chan_name="Some Channel"):
+    return {"title": title, "channel_name": chan_name}
+
+
+@pytest.mark.parametrize("title,chan,want", [
+    ("Queen - Bohemian Rhapsody (Official Video)", "Queen Official", ("Queen", "Bohemian Rhapsody", None)),
+    ("Queen - Bohemian Rhapsody [Official Music Video] [HD]", "X", ("Queen", "Bohemian Rhapsody", None)),
+    ("Queen - Bohemian Rhapsody Official Video", "X", ("Queen", "Bohemian Rhapsody", None)),
+    ("Queen - Bohemian Rhapsody | Official Music Video", "X", ("Queen", "Bohemian Rhapsody", None)),
+    ("Queen - Bohemian Rhapsody (1975)", "X", ("Queen", "Bohemian Rhapsody", 1975)),
+    ("Bohemian Rhapsody", "Queen - Topic", ("Queen", "Bohemian Rhapsody", None)),
+    ("Bohemian Rhapsody - Live at Wembley", "Queen - Topic", ("Queen", "Bohemian Rhapsody - Live at Wembley", None)),
+    ("Vogue", "Madonna VEVO", ("Madonna", "Vogue", None)),
+    ("Madonna - Vogue", "MadonnaVEVO", ("Madonna", "Vogue", None)),
+])
+def test_ta_title_parsing(title, chan, want):
+    assert mv.parse_ta(ta_rec(title, chan)) == want
+
+
+@pytest.mark.parametrize("title,chan", [
+    ("Bohemian Rhapsody", "Some Label"),         # a plain channel is never the artist
+    ("Vogue", "MadonnaVEVO"),                    # unspaced VEVO: the name cannot be split safely
+    ("Concert highlights 2019", "Fan Channel"),
+])
+def test_ta_title_unsafe_is_unparsed_with_the_title_in_the_reason(title, chan):
+    with pytest.raises(ValueError, match="YouTube title"):
+        mv.parse_ta(ta_rec(title, chan))
+
+
+def test_ta_upload_date_is_never_the_year():
+    r = dict(ta_rec("Queen - Radio Ga Ga"), published="1984-01-01")
+    assert mv.parse_ta(r)[2] is None
+
+
+def sel(videos, playlists=(), chans=(), cfg=None):
+    FakeTA.fail, FakeTA.vids, FakeTA.plists = None, videos, list(playlists)
+    FakeTA.chan_list = [{"channel_id": c, "channel_name": n} for c, n in chans]
+    cfg = cfg or {"channel": set(), "playlist": set()}
+    return mv.select_ta(FakeTA("u", "ta-secret"), cfg)
+
+
+def test_ta_selection_rules():
+    v = [rec(f"v{i}", f"A - T{i}", category=("Music",) if i == 5 else ()) for i in range(6)]
+    out = sel(v, [playlist("MV: rock", ["v0"]), playlist("Chill", ["v1"]), playlist("Music videos", ["v2"], "custom"),
+                  playlist("Music videos", ["v3"]),            # a regular playlist of that name does not count
+                  playlist("Not music", ["v0"], "custom"),     # always excludes
+                  playlist("Other", ["v4"])],
+              cfg={"channel": set(), "playlist": {"chill"}})
+    assert sorted(out["records"]) == ["v1", "v2"]
+    assert [r["id"] for r in out["suggestions"]] == ["v5"]       # category Music only suggests
+    assert out["excluded"] == 1
+
+
+def test_ta_channel_by_id_or_name_and_not_music_wins():
+    v = [rec("a1", "A - One", "UC1", "Chan One"), rec("a2", "A - Two", "UC1", "Chan One"), rec("b1", "B - One", "UC2", "Chan Two")]
+    out = sel(v, [playlist("Not music", ["a2"], "custom")], [("UC1", "Chan One"), ("UC2", "Chan Two")],
+              {"channel": {"uc1", "chan two"}, "playlist": set()})
+    assert sorted(out["records"]) == ["a1", "b1"]
+
+
+def test_ta_list_file_parsing(tmp_path):
+    f = tmp_path / "l.txt"
+    f.write_text("# c\nchannel: Some Channel\nPlaylist:  Good  Stuff \nnonsense\nchannel:\n")
+    cfg, problems = mv.load_ta_list(str(f))
+    assert cfg == {"channel": {"some channel"}, "playlist": {"good stuff"}} and len(problems) == 2
+
+
+def test_ta_videos_are_hardlinked_and_originals_untouched(tmp_path, monkeypatch):
+    r = rec("vid1", "Madonna - Frozen (Official Video)")
+    data = ta_setup(tmp_path, monkeypatch, [r], [playlist("MV: pop", ["vid1"])])
+    orig = data / "youtube" / "UCaaaa" / "vid1.mp4"
+    run_ta(data, "apply", monkeypatch)
+    link = tv(data, "Madonna", "Season 9999").glob("*.mp4")
+    assert orig.stat().st_nlink >= 2 and orig.read_bytes() == b"ta vid1"
+    assert any(p.samefile(orig) for p in link)
+    assert (data / mv.TA_LIST).exists()
+    assert (data / mv.REPORT / "suggestions.tsv").exists()
+    # selection drops it: its link is pruned, the source stays
+    FakeTA.plists = []
+    run_ta(data, "apply", monkeypatch)
+    assert orig.exists() and orig.stat().st_nlink == 1
+
+
+def test_ta_override_fixes_an_unparsed_video(tmp_path, monkeypatch):
+    r = rec("vid2", "Some live thing")
+    data = ta_setup(tmp_path, monkeypatch, [r], [playlist("MV: x", ["vid2"])])
+    run_ta(data, "dry-run", monkeypatch)
+    unparsed = (data / mv.REPORT / "unparsed.tsv").read_text()
+    assert "youtube/UCaaaa/vid2.mp4" in unparsed and "Some live thing" in unparsed
+    (data / mv.OVERRIDES).write_text("youtube/UCaaaa/vid2.mp4\tartist=Queen\ttitle=Live Thing\tyear=1986\n")
+    run_ta(data, "apply", monkeypatch)
+    assert (tv(data, "Queen", "Season 1986") / "s1986e001.mp4").exists()
+
+
+def test_ta_hidden_video_stays_hidden_and_global_link_works(tmp_path, monkeypatch):
+    r = rec("vid3", "Madonna - Vogue (Official Video)")
+    data = ta_setup(tmp_path, monkeypatch, [r], [playlist("MV: x", ["vid3"])])
+    (data / "music-videos" / "Music Video Collection" / "Madonna - Vogue.mkv").unlink()
+    run_ta(data, "apply", monkeypatch)
+    assert (data / mv.GLOBAL / "Madonna - Vogue.mp4").exists()
+    (data / mv.GLOBAL / "Madonna - Vogue.mp4").unlink()
+    run_ta(data, "apply", monkeypatch)
+    assert not (data / mv.GLOBAL / "Madonna - Vogue.mp4").exists()
+    assert "global\tyoutube/UCaaaa/vid3.mp4" in hidden_file(data)
+
+
+def test_empty_ta_selection_is_normal(tmp_path, monkeypatch):
+    data = ta_setup(tmp_path, monkeypatch, [rec("v9", "A - B")], [])
+    run_ta(data, "apply", monkeypatch)
+    assert "Tube Archivist: 0 music videos selected" in (data / mv.REPORT / "summary.txt").read_text()
+    assert tv(data, "Madonna", "Season 9999", "s9999e001.mkv").exists()
+
+
+def test_ta_error_refuses_the_whole_run_and_prunes_nothing(tmp_path, monkeypatch):
+    r = rec("vid4", "Madonna - Frozen (1998)")
+    data = ta_setup(tmp_path, monkeypatch, [r], [playlist("MV: x", ["vid4"])])
+    run_ta(data, "apply", monkeypatch)
+    before = sorted(p.relative_to(data).as_posix() for p in (data / "_plex").rglob("*") if p.is_file())
+    FakeTA.fail = "HTTP 500 for /api/playlist/"
+    (data / "music-videos" / "Music Video Collection" / "Madonna - Frozen (1998).mp4").unlink()  # another source changes
+    with pytest.raises(SystemExit, match="Tube Archivist did not answer"):
+        run_ta(data, "apply", monkeypatch)
+    after = sorted(p.relative_to(data).as_posix() for p in (data / "_plex").rglob("*") if p.is_file())
+    assert before == after
+    assert "ta-secret" not in str(before)
+
+
+def test_ta_selected_but_nothing_on_disk_refuses(tmp_path, monkeypatch):
+    r = rec("vid5", "A - B")
+    data = ta_setup(tmp_path, monkeypatch, [r], [playlist("MV: x", ["vid5"])])
+    (data / "youtube" / "UCaaaa" / "vid5.mp4").unlink()
+    with pytest.raises(SystemExit, match="none of 1 selected"):
+        run_ta(data, "apply", monkeypatch)
+
+
+def test_missing_token_refuses(tmp_path, monkeypatch):
+    data = ta_setup(tmp_path, monkeypatch, [], [])
+    monkeypatch.delenv("TA_TOKEN")
+    with pytest.raises(SystemExit, match="TA_TOKEN"):
+        run_ta(data, "apply", monkeypatch)
+
+
+class FakeResp:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def test_ta_client_paginates_sends_the_token_and_never_leaks_it(monkeypatch):
+    seen = []
+
+    def fake(req, timeout):
+        seen.append((req.full_url, req.get_header("Authorization")))
+        page = int(req.full_url.rsplit("page=", 1)[1])
+        import json
+        return FakeResp(json.dumps({"data": [{"n": page}], "paginate": {"last_page": 3 if page < 3 else False}}).encode())
+    monkeypatch.setattr(mv.urllib.request, "urlopen", fake)
+    ta = mv.TubeArchivist("http://ta.example/", "tok123")
+    assert ta.pages("/api/video/", {"channel": "UC1"})[0] == [{"n": 1}, {"n": 2}, {"n": 3}]
+    assert all(h == "Token tok123" for _u, h in seen) and seen[0][0].startswith("http://ta.example/api/video/?channel=UC1&page=1")
+
+    def boom(req, timeout):
+        raise mv.urllib.error.URLError("http://ta.example tok123")
+    monkeypatch.setattr(mv.urllib.request, "urlopen", boom)
+    with pytest.raises(mv.TAError) as err:
+        ta.get("/api/video/")
+    assert "tok123" not in str(err.value) and "ta.example" not in str(err.value)
+    monkeypatch.setattr(mv.urllib.request, "urlopen", lambda req, timeout: FakeResp(b"<html>"))
+    with pytest.raises(mv.TAError):
+        ta.get("/api/video/")
+    assert mv.TAError("x") and issubclass(mv.TANotFound, mv.TAError)

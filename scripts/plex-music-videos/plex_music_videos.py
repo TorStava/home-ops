@@ -19,12 +19,14 @@ import collections
 import fnmatch
 import fcntl
 import importlib.util
+import json
 import os
 import re
 import shutil
 import stat
 import sys
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -54,6 +56,8 @@ OVERRIDES = "_plex/music-videos-overrides.tsv"
 MARKER = ".plex-music-videos-mirror"
 STATE = ".plex-music-videos-state.tsv"
 HIDDEN = "_plex/music-videos-hidden.tsv"
+TA_LIST = "_plex/music-videos-tubearchivist.txt"
+TA_SOURCE = "youtube"  # Tube Archivist media folder on the data dataset: <channel id>/<video id>.mp4
 RUNNING = "_plex/.music-videos.running"  # present while a run changes the mirrors; left behind by a crash or a refused apply
 UNKNOWN_SEASON = 9999
 UNKNOWN_TITLE = "Unknown year"
@@ -66,7 +70,7 @@ DELETE_HANDFUL = 5        # a normal handful of deletions is always fine
 SMALL_MIRROR = 40         # in a mirror this small, one whole artist may vanish
 
 
-# --- sources: add a new one (e.g. Tube Archivist) as another Source -------------------------------
+# --- sources: a folder of videos and the function that reads artist/title/year from one of its files ---
 
 def parse_filename(rel, stem, known=None):
     """Artist/title/year from a file name (and its folder). Returns (artist, title, year) or raises ValueError(reason)."""
@@ -83,7 +87,7 @@ class Source:
 SOURCES = [
     Source("music-videos/Music Video Collection"),
     Source("music-videos/Music Video Collection 2"),
-    # Step 3: Source("youtube", parse_tubearchivist)  (channel = artist, video title = title, published year)
+    # Tube Archivist is added per run (only its selected videos), see ta_source()
 ]
 
 # --- name parsing ------------------------------------------------------------------------------------
@@ -503,6 +507,260 @@ def pick_pilot(entries, n=5):
     return chosen
 
 
+# --- Tube Archivist ------------------------------------------------------------------------------------
+#
+# A second source. Tube Archivist (TA) keeps its files as `youtube/<channel id>/<video id>.mp4` on the data dataset, so the
+# selected videos are hardlinked like any other source. Only what the HTTP API says is a music video is taken; TA's files
+# are never modified or deleted. A TA error refuses the whole run before anything is changed.
+
+TA_LIST_TEMPLATE = """# Which Tube Archivist videos are music videos. Edit this file on the NAS; the next run applies it.
+# One entry per line (blank lines and lines starting with # are ignored; names ignore case):
+#
+#   channel: <channel id or channel name>     every video of that channel
+#   playlist: <playlist name>                 every video in that playlist (regular or custom)
+#
+# Without an entry here a video is also a music video when it is in a playlist whose name starts with 'MV:', or in the
+# custom playlist 'Music videos'. The custom playlist 'Not music' always excludes. YouTube's category 'Music' never
+# includes by itself: such videos are listed as suggestions in the report (suggestions.tsv).
+#
+# channel: Some Channel
+# playlist: Favourite clips
+"""
+TA_MUSIC = "music videos"   # custom playlist: includes
+TA_NOT_MUSIC = "not music"  # custom playlist: always excludes
+TA_MV_PREFIX = "mv:"        # any playlist starting with this includes
+TA_MAX_PAGES = 500
+TA_PATH = re.compile(r"([\w-]+)/([\w-]+)(\.[A-Za-z0-9]+)")
+
+
+class TAError(Exception):
+    """Tube Archivist is unreachable or answered something unusable."""
+
+
+class TANotFound(TAError):
+    pass
+
+
+def _cf(s):
+    return " ".join(str(s or "").split()).casefold()
+
+
+def load_ta_list(path):
+    """Returns ({'channel': {folded names}, 'playlist': {folded names}}, problems)."""
+    cfg, problems = {"channel": set(), "playlist": set()}, []
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except FileNotFoundError:
+        return cfg, problems
+    for n, line in enumerate(lines, 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        kind, _, value = line.partition(":")
+        kind = kind.strip().lower()
+        if kind not in cfg or not _cf(value):
+            problems.append(f"Tube Archivist list line {n} ignored: needs 'channel: <id or name>' or 'playlist: <name>'")
+        else:
+            cfg[kind].add(_cf(value))
+    return cfg, problems
+
+
+class TubeArchivist:
+    """The few read-only API calls the job needs (GET only, token auth)."""
+
+    def __init__(self, url, token):
+        self.url, self.token = url.rstrip("/"), token
+
+    def get(self, path, params=None):
+        q = urllib.parse.urlencode(params or {})
+        req = urllib.request.Request(self.url + path + ("?" + q if q else ""),
+                                     headers={"Authorization": f"Token {self.token}", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            cls = TANotFound if err.code == 404 else TAError
+            raise cls(f"HTTP {err.code} for {path}") from None
+        except (OSError, ValueError) as err:  # URLError, timeouts, bad JSON; never the URL or the token
+            raise TAError(f"{type(err).__name__} for {path}") from None
+
+    def pages(self, path, params=None, cap_ok=False):
+        """(items, complete) from a paginated list. Tube Archivist serves at most 10000 results per list."""
+        out = []
+        for page in range(1, TA_MAX_PAGES + 1):
+            body = self.get(path, {**(params or {}), "page": page})
+            if body == []:  # the video list answers a bare [] for an empty lookup
+                return out, True
+            if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+                raise TAError(f"unexpected reply for {path}")
+            out += body["data"]
+            pag = body.get("paginate") or {}
+            if pag.get("max_hits"):
+                if cap_ok:
+                    return out, False
+                raise TAError(f"{path} has more results than the API's 10000 result window")
+            if not body["data"] or not pag.get("last_page"):
+                return out, True
+        raise TAError(f"{path} has more than {TA_MAX_PAGES} pages")
+
+    def channels(self):
+        return self.pages("/api/channel/")[0]
+
+    def playlists(self):
+        return self.pages("/api/playlist/")[0]
+
+    def channel_videos(self, channel_id):
+        return self.pages("/api/video/", {"channel": channel_id})[0]
+
+    def all_videos(self):
+        return self.pages("/api/video/", cap_ok=True)
+
+    def video(self, video_id):
+        return self.get(f"/api/video/{urllib.parse.quote(video_id, safe='')}/")
+
+
+def ta_record(v):
+    """The fields the job uses from a TA video, or None when the reply lacks them."""
+    try:
+        ch = v.get("channel") or {}
+        rec = {"id": str(v["youtube_id"]), "title": str(v["title"]), "media_url": str(v["media_url"]),
+               "channel_id": str(ch.get("channel_id") or ""), "channel_name": str(ch.get("channel_name") or ""),
+               "category": [str(c) for c in (v.get("category") or [])]}
+    except (KeyError, TypeError, AttributeError):
+        return None
+    return rec
+
+
+def ta_src(rec):
+    """Data-relative source path of a TA video, or None when its media_url is not `<channel>/<id>.<ext>`."""
+    m = TA_PATH.fullmatch(rec["media_url"].lstrip("/"))
+    return f"{TA_SOURCE}/{m.group(0)}" if m else None
+
+
+def select_ta(ta, cfg):
+    """Pick the music videos. Returns {'records': {id: rec}, 'excluded': n, 'suggestions': [rec], 'notes': [str]}.
+
+    Included: a listed channel; a playlist (any type) whose name is listed or starts with 'MV:'; the custom playlist
+    'Music videos'. Excluded, always: the custom playlist 'Not music'. Category 'Music' only makes a suggestion.
+    """
+    notes, known, suggest_pool = [], {}, []
+    chans = ta.channels()
+    by_chan = {_cf(k) for k in cfg["channel"]}
+    want = {c["channel_id"] for c in chans if _cf(c.get("channel_id")) in by_chan or _cf(c.get("channel_name")) in by_chan}
+    for name in sorted(by_chan - {_cf(c.get("channel_id")) for c in chans} - {_cf(c.get("channel_name")) for c in chans}):
+        notes.append(f"listed channel not found in Tube Archivist: {name}")
+    include, exclude = set(), set()
+    for p in ta.playlists():
+        name, custom = _cf(p.get("playlist_name")), p.get("playlist_type") == "custom"
+        ids = {e["youtube_id"] for e in p.get("playlist_entries") or [] if e.get("youtube_id") and e.get("downloaded", True)}
+        if custom and name == TA_NOT_MUSIC:
+            exclude |= ids
+        elif name in cfg["playlist"] or name.startswith(TA_MV_PREFIX) or (custom and name == TA_MUSIC):
+            include |= ids
+    try:  # only for suggestions and to save lookups: a failure here never changes the selection
+        everything, complete = ta.all_videos()
+        suggest_pool = [r for r in map(ta_record, everything) if r]
+        known = {r["id"]: r for r in suggest_pool}
+        if not complete:
+            notes.append("suggestions cover only the first 10000 videos of Tube Archivist")
+    except TAError as err:
+        notes.append(f"suggestions unavailable: {err}")
+    for cid in sorted(want):
+        for v in ta.channel_videos(cid):
+            r = ta_record(v)
+            if r:
+                known[r["id"]] = r
+                include.add(r["id"])
+    chosen = {}
+    for vid in sorted(include - exclude):
+        r = known.get(vid)
+        if r is None:
+            try:
+                r = ta_record(ta.video(vid))
+            except TANotFound:
+                notes.append(f"video {vid} is in a playlist but Tube Archivist has no such video")
+                continue
+        if r:
+            chosen[vid] = r
+    sugg = [r for r in suggest_pool if any(_cf(c) == "music" for c in r["category"])
+            and r["id"] not in chosen and r["id"] not in exclude]
+    return {"records": chosen, "excluded": len(exclude & include), "suggestions": sorted(sugg, key=lambda r: r["id"]), "notes": notes}
+
+
+TA_TRAIL = re.compile(r"[\s|\-–—:]*\b(?:official\s+(?:(?:hd|4k|uhd|hq|music|lyrics?)\s+)*|(?:lyrics?|music|hd|4k)\s+)"
+                      r"(?:video|audio|clip|visuali[sz]er)\b\s*$", re.I)
+TA_TOPIC = re.compile(r"\s*-\s*Topic\s*$", re.I)
+TA_VEVO = re.compile(r"\s*VEVO\s*$", re.I)
+
+
+def parse_ta(rec, known=None):
+    """(artist, title, year) of a TA video from its YouTube title; the channel is the artist only where that is safe.
+
+    Safe: an auto-generated ' - Topic' channel (its titles are bare track names), and a 'VEVO' channel whose name is
+    spaced ('Some Artist VEVO') or whose artist Plex knows. Any other channel is a label or a fan: unparsed.
+    The year comes from the title only, never from the upload date.
+    """
+    title = " ".join(rec["title"].split())
+    title = TA_TRAIL.sub("", title)
+    chan = rec["channel_name"].strip()
+    topic = TA_TOPIC.search(chan)
+    if topic:  # bare track name ("Song - Live" is one title): the channel is the artist
+        artist = TA_TOPIC.sub("", chan).strip()
+        if artist:
+            return parse_name(f"{artist} - {title}", "", known)
+    try:
+        return parse_name(title, "", known)
+    except ValueError as err:
+        reason = err
+    vevo = TA_VEVO.sub("", chan).strip()
+    spaced = re.search(r"\S\s+VEVO\s*$", chan, re.I) is not None  # 'Some Artist VEVO', not 'SomeArtistVEVO'
+    if TA_VEVO.search(chan) and vevo and (spaced or (known and norm(vevo) in known)) and not SEP.search(title):
+        return parse_name(f"{vevo} - {title}", "", known)
+    raise ValueError(f"{reason} (YouTube title: {rec['title']!r})")
+
+
+def ta_source(records):
+    """The Source for the selected TA videos: {src: rec}. Each parse reads that video's record, not the file name."""
+    by_rel = {src[len(TA_SOURCE) + 1:]: rec for src, rec in records.items()}
+    return Source(TA_SOURCE, lambda rel, _stem, known=None: parse_ta(by_rel[rel], known))
+
+
+def ta_collect(data, url, token):
+    """Ask Tube Archivist which videos are music videos. Returns (files, Source, info) or exits before anything changes.
+
+    Any Tube Archivist error refuses the whole run: the mirrors are built from all sources together, so a run without
+    Tube Archivist videos would prune their links and nfo files. An empty selection is normal.
+    """
+    if not token:
+        sys.exit("refusing: TA_TOKEN is not set but Tube Archivist is configured (nothing is changed)")
+    list_path = os.path.join(data, TA_LIST)
+    if not os.path.exists(list_path):
+        os.makedirs(os.path.dirname(list_path), exist_ok=True)
+        with open(list_path, "w", encoding="utf-8") as fh:
+            fh.write(TA_LIST_TEMPLATE)
+    cfg, problems = load_ta_list(list_path)
+    try:
+        sel = select_ta(TubeArchivist(url, token), cfg)
+    except TAError as err:
+        sys.exit(f"refusing: Tube Archivist did not answer properly ({err}); nothing is changed, no link of any source is pruned")
+    records, missing, bad = {}, [], []
+    for rec in sel["records"].values():
+        src = ta_src(rec)
+        if not src:
+            bad.append(rec["id"])
+            continue
+        st = _stat_or_none(os.path.join(data, src))
+        if st and stat.S_ISREG(st.st_mode):
+            records[src] = rec
+        else:
+            missing.append(src)
+    if sel["records"] and not records and not bad:
+        sys.exit(f"refusing: none of {len(missing)} selected Tube Archivist videos is on disk under {TA_SOURCE}/ "
+                 "(unmounted dataset?); nothing is changed")
+    info = {"selected": len(sel["records"]), "linked": len(records), "missing": sorted(missing), "bad": sorted(bad),
+            "excluded": sel["excluded"], "suggestions": sel["suggestions"], "notes": sel["notes"], "problems": problems}
+    return sorted(records), ta_source(records), info
+
+
 # --- deleted in Plex ----------------------------------------------------------------------------------
 
 HIDDEN_HEADER = """# Videos deleted in Plex. The music video job hides these and never links them again.
@@ -885,6 +1143,14 @@ def write_report(out, plan, mode, problems, clashes, pilot=None):
              f"  artists (shows):    {len({e['artist_dir'] for e in es})}",
              f"  unknown year:       {sum(1 for e in es if e['season'] == UNKNOWN_SEASON)}   (Season {UNKNOWN_SEASON})",
              f"  hidden (deleted in Plex): {len(plan.get('hidden', {}))}   (listed below; a line in {HIDDEN} brings one back)"]
+    ta = plan.get("ta")
+    if ta:
+        lines += ["", f"Tube Archivist: {ta['selected']} music videos selected, {ta['linked']} linked from disk, "
+                      f"{len(ta['missing'])} file missing, {len(ta['bad'])} with an unusable path, "
+                      f"{ta['excluded']} left out by the 'Not music' playlist, {len(ta['suggestions'])} suggestions (suggestions.tsv)"]
+        lines += [f"  missing: {m}" for m in ta["missing"][:SAMPLES]] + [f"  note: {n}" for n in ta["notes"]]
+        tsv("suggestions.tsv", ["video_id", "channel", "title"],
+            [(r["id"], r["channel_name"], r["title"]) for r in ta["suggestions"]])
     hidden, new = plan.get("hidden", {}), plan.get("hidden_new", {})
     if hidden:
         lines += ["", f"Hidden videos ({len(hidden)}; the source files are untouched):"] + \
@@ -960,16 +1226,22 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
         with open(ov_path, "w", encoding="utf-8") as fh:
             fh.write(OVERRIDE_TEMPLATE)
     rules, problems = load_overrides(ov_path)
-    srcs = [Source(s) for s in a.source] if a.source else SOURCES
+    srcs = [Source(s) for s in a.source] if a.source else list(SOURCES)
     files = walk_sources(data, srcs)
     if not files:
         sys.exit("no videos found in the sources; refusing to continue")
+    ta_info = None
+    if getattr(a, "tubearchivist", None):
+        ta_files, ta_src_, ta_info = ta_collect(data, a.tubearchivist, os.environ.get("TA_TOKEN"))
+        files, srcs = files + ta_files, srcs + [ta_src_]
+        problems += ta_info["problems"]
     plex = plex_from(a)
     tracks = plex.tracks()
     if not tracks:
         sys.exit("Plex returned no music tracks; refusing to continue (nothing is changed)")
     state = State.load(os.path.join(mirror, STATE))
     plan = build_plan(files, srcs, rules, state, tracks, plex.artists())
+    plan["ta"] = ta_info
     hidden, hproblems = load_hidden(os.path.join(data, HIDDEN))
     problems += hproblems
     apply_hidden(plan, hidden)
@@ -993,7 +1265,7 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
     glinks, clashes = global_links(linked)
     summary = write_report(report, plan, a.mode, problems, clashes, pilot)
     print(summary)
-    print(f"report: {REPORT}/ (summary.txt, proposed.tsv, matched.tsv, unmatched.tsv, unparsed.tsv)")
+    print(f"report: {REPORT}/ (summary.txt, proposed.tsv, matched.tsv, unmatched.tsv, unparsed.tsv{', suggestions.tsv' if ta_info else ''})")
     if a.mode == "dry-run":
         print("dry run: nothing linked")
         return
@@ -1108,6 +1380,8 @@ def main():
                    help="apply refuses to prune more than this share of a mirror's files (default 0.25, or $MV_MAX_PRUNE_SHARE)")
     r.add_argument("--max-delete-share", type=float, default=float(os.environ.get("MV_MAX_DELETE_SHARE") or MAX_DELETE_SHARE),
                    help="apply refuses to record deletions when more than this share of a mirror's links (and more than 5) vanished at once (default 0.10, or $MV_MAX_DELETE_SHARE)")
+    r.add_argument("--tubearchivist", default=os.environ.get("TA_URL") or None,
+                   help="Tube Archivist base URL (or $TA_URL); adds its music videos as a source. The token is $TA_TOKEN")
     r.add_argument("--source", action="append", help="source folder under --data (default: the two collections)")
     po = sp.add_parser("posters")
     po.add_argument("--data", required=True)
