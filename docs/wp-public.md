@@ -37,9 +37,38 @@ allowlist in `scripts/external-routes.allowlist` gets a line only if a route is 
 
 ## Zone safety
 
-That zone also carries a live site and its mail. Three conditions hold, each enforced by
-`scripts/check-wp-public-zone-safety.py` (CI workflow `WP Public Zone Safety`, tests in
-`scripts/tests/test_wp_public_zone_safety.py` that loosen each fence and expect a failure):
+That zone also carries a live site and its mail. `scripts/check-wp-public-zone-safety.py` checks the DNS and
+edge configuration and certificate solver selectors in CI (workflow `WP Public Zone Safety`, with regression
+tests in `scripts/tests/test_wp_public_zone_safety.py`). The operator performs the live dry run before apply.
+
+The check parses every YAML and JSON file under `kubernetes/`, not only the DNS and certificate manifests, so it
+can fail on a PR that touches nothing else: the failure line names the file and the parser error (an anchor or
+alias that is defined twice or not at all is the usual cause). It also reads nested documents: a `ResourceSet`'s
+`resources` and `resourcesTemplate`, including single-line templates, and rejects a template it cannot read or
+whose chart selections are ambiguous across conditional branches.
+
+A `resourcesTemplate` must not have an action-only line (a line holding only `<< >>` actions), because such a
+line can supply a whole field or document that the check cannot see. The one exception is the reviewed runner
+`ResourceSet` (`kubernetes/apps/actions-runners/scale-sets/app/resourceset.yaml`), whose action-only lines may
+only steer the template: control flow (`if`, `else`, `end`, `range`) and variable assignments (`$name :=` or
+`$name =`), with or without the `<<-` trim. Any other action-only line there, or any such line in another
+template, fails. A template document must also have `kind`, `apiVersion` and `metadata` set once parsed, and its
+`kind` and `apiVersion` must not be templated.
+
+Not covered yet: this check reads the manifests as written, not the rendered build. These areas are not covered
+by it, and a follow-up is to rewrite the zone check on the rendered build:
+
+- reservation of the shared solver and the ClusterIssuer (including other issuers);
+- ExternalSecret template and target validation after patches, and reservation of the shared secret names;
+- templated metadata, selectors and variable substitutions in ResourceSets and charts;
+- the `targetNamespace` exemption for Kustomization patches and replacements;
+- Kustomize transformers, including patches and replacements (no patch or replacement check remains);
+- render-time checks that the required resources and hostnames exist.
+
+Until then, review changes in those areas by hand.
+
+The external-dns releases are fenced as follows. The only external-dns chart sources allowed are the two reviewed
+`OCIRepository` objects, and the two reviewed releases must keep their reviewed chart reference.
 
 1. **DNS: external-dns owns exactly two names.** The main external-dns (`cloudflare-dns`, `policy: sync`, owner
    `default`) does not list the zone. A second instance, `cloudflare-dns-brtest`, does: `domainFilters` are the two
@@ -48,9 +77,14 @@ That zone also carries a live site and its mail. Three conditions hold, each enf
    zone is selected by `--zone-id-filter=${SECRET_CF_ZONE_ID_BRTEST}` (external-dns v0.23 matches the zone name
    against the domain filters, so the two hostnames alone would select no zone and nothing would be created); the
    hostname filters still decide which records can change. The check requires exactly that one zone-id argument and
-   fails on any regex, exclude or `--domain-filter` argument that could widen it.
+   fails on any regex, exclude or `--domain-filter` argument that could widen it. CI discovers external-dns
+   HelmReleases by their chart throughout `kubernetes/` and rejects unreviewed instances. It pins the two
+   Cloudflare releases' chart reference and rejects `valuesFrom` and `postRenderers` on them. The test
+   zone-id variable and dedicated external-dns token names are reserved for the test release, including in
+   generated ConfigMap inputs.
 2. **Edge: the rules match only the two hosts.** Both Cloudflare expressions start with
-   `http.host in {<wptest-a> <wptest-b>}` and every path condition is ANDed to it. `wp-public-edge` refuses an apex,
+   `http.host in {<wptest-a> <wptest-b>}` and every path condition is ANDed to it. The checker rejects ungrouped
+   alternatives after the host condition. `wp-public-edge` refuses an apex,
    `www`, a third name, a wildcard, two zones or swapped names, so the apex and `www` are never in a rule.
 3. **Proof before apply: a dry run.** Before the first apply, `external-dns --dry-run` runs against the live zone
    with the `cloudflare-dns-brtest` arguments and the output is compared with the zone's mail baseline: MX, SPF,
@@ -75,8 +109,15 @@ Order: (1) the dry run as above, seen by the zone's owner; (2) check the live `c
 (5) `wp-public-edge diff`, the live read-only (GET-only) dry run: read each phase's `operation`, `matches_plan` and `warnings`. Stop if either phase shows `operation: replace` with `matches_plan: false` (an owned rule exists and differs from the plan), or if any warning cannot be explained. `replace` with `matches_plan: true` is a rerun after a partial apply and is fine;
 (6) `wp-public-edge apply`; (7) routes; (8) `wp-public-edge verify`, with the same `dig` diff after each apply.
 
-The cert-manager DNS-01 solver lists the zone too: it can write only `_acme-challenge` TXT records for the two
-certificate names.
+The production ClusterIssuer has a dedicated Cloudflare DNS-01 solver with `selector.dnsNames` for the two
+exact test hosts. The shared solver's `dnsZones` excludes the test zone. The dedicated solver uses
+`cert-manager-brtest-secret`, populated from `CERT_MANAGER_BRTEST_API_TOKEN`. Before merging, Tor must
+provision that field in the existing Cloudflare secret-store item with Zone Read and DNS Edit permissions
+restricted to the test zone, and confirm the token is present without exposing its value. The token itself
+has zone-wide DNS permissions. The selector restricts which certificate names cert-manager will use it for;
+DNS-01 validation creates `_acme-challenge` TXT records for those names. CI checks both solver selectors and the
+dedicated ExternalSecret's store reference, extraction and token template in the manifests as written. It does not yet cover the
+areas listed under "Not covered yet" above.
 
 Before publishing any route, enforce at the public edge a block on `/xmlrpc.php` and a per-IP limit
 of 10 requests per minute on `/wp-login.php` and `/wp-admin/*`, followed by a 10-minute block. `admin-ajax.php`

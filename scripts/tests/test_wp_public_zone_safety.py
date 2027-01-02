@@ -1,10 +1,12 @@
 """The zone-safety check must pass on the repo and fail when any fence is loosened."""
 
 import importlib.util
+import json
 import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("zone_safety", ROOT / "scripts/check-wp-public-zone-safety.py")
@@ -56,8 +58,8 @@ def test_repo_passes():
         ("      - --namespace=network\n", "      - --namespace=\n", "--namespace="),
         ("      - --namespace=network\n", "      - --namespace=network\n      - --managed-record-types=MX\n", "managed-record-types"),
         (
-            "    extraArgs:\n",
-            "    env:\n      - name: EXTERNAL_DNS_REGEX_DOMAIN_FILTER\n        value: \".*\"\n    extraArgs:\n",
+            "    env:\n",
+            "    env:\n      - name: EXTERNAL_DNS_REGEX_DOMAIN_FILTER\n        value: \".*\"\n",
             "EXTERNAL_DNS_REGEX_DOMAIN_FILTER",
         ),
         ("    txtOwnerId: brtest\n", "    txtOwnerId: brtest\n    managedRecordTypes: [MX, TXT, A, CNAME]\n", "values keys"),
@@ -112,22 +114,22 @@ def test_the_main_instance_losing_a_filter_fails(tree):
 
 
 @pytest.mark.parametrize(
-    "old,new",
+    "field,change",
     [
-        ("      - --gateway-name=external\n", "      - --gateway-name=external\n      - --regex-domain-filter=.*\n"),
-        ("      - --gateway-name=external\n", "      - --gateway-name=external\n      - --zone-id-filter=0123\n"),
-        ("      - --gateway-name=external\n", ""),
-        ("    provider: cloudflare\n", "    provider: cloudflare\n    env:\n      - name: EXTERNAL_DNS_REGEX_DOMAIN_FILTER\n        value: .*\n"),
+        ("extraArgs", lambda args: args + ["--regex-domain-filter=.*"]),
+        ("extraArgs", lambda args: args + ["--zone-id-filter=example-id"]),
+        ("extraArgs", lambda args: [a for a in args if a != "--gateway-name=external"]),
+        ("env", lambda env: env + [{"name": "EXTERNAL_DNS_REGEX_DOMAIN_FILTER", "value": ".*"}]),
     ],
 )
-def test_the_main_instance_args_and_env_are_pinned(tree, old, new):
-    p = tree / DNS / "helmrelease.yaml"
-    text = p.read_text()
-    assert old in text
-    if "env:" in new:
-        text = text.replace("    env:\n", "    env0:\n", 1)  # keep one env key only
-    p.write_text(text.replace(old, new, 1))
-    assert problems(tree), "main instance args/env change passed"
+def test_the_main_instance_args_and_env_are_pinned(tree, field, change):
+    path = tree / DNS / "helmrelease.yaml"
+    release = yaml.safe_load(path.read_text())
+    values = release["spec"]["values"]
+    values[field] = change(values[field])
+    path.write_text(yaml.safe_dump(release))
+    failures = problems(tree)
+    assert failures and all(f"cloudflare-dns {field}" in p for p in failures), failures
 
 
 def test_the_main_instance_without_filters_and_owner_fails(tree):
@@ -171,9 +173,293 @@ def test_an_edge_rule_without_the_host_guard_fails(tree):
     assert any("edge rule" in p for p in problems(tree))
 
 
-def test_the_edge_script_accepting_an_apex_fails(tree):
-    p = tree / "scripts/wp-public-edge"
-    text = p.read_text()
-    assert "validate_hosts() {" in text
-    p.write_text(text.replace("validate_hosts() {", "validate_hosts() {\n  HOSTS=(${WP_PUBLIC_HOSTS}); return 0", 1))
-    assert any("accepts" in x for x in problems(tree))
+def test_checker_detects_edge_script_accepting_only_the_apex_regression(tree, monkeypatch):
+    # Mutate just the apex case at the checker boundary. All other calls still execute the real script.
+    real_edge = zs.edge
+
+    def edge_with_apex(root, hosts):
+        if hosts == "example.com wptest-b.example.com":
+            return real_edge(root, zs.EDGE_EXAMPLE)
+        return real_edge(root, hosts)
+
+    monkeypatch.setattr(zs, "edge", edge_with_apex)
+    failures = problems(tree)
+    assert len(failures) == 1 and "accepts apex" in failures[0], failures
+
+
+ISSUER = "kubernetes/apps/cert-manager/cert-manager/app/clusterissuer.yaml"
+HOST_B = HOST_A.replace("wptest-a", "wptest-b")
+ZONE = "${SECRET_DOMAIN_BRTEST:-brtest.invalid}"
+
+
+def add_yaml(tree, rel, obj):
+    path = tree / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(obj))
+
+
+@pytest.mark.parametrize("chart", [
+    {"chart": {"spec": {"chart": "external-dns"}}},
+    {"chartRef": {"kind": "OCIRepository", "name": "renamed-chart"}},
+])
+def test_unreviewed_external_dns_chart_outside_dns_dir_fails(tree, chart):
+    add_yaml(tree, "kubernetes/apps/default/other/chart.yaml", {
+        "kind": "OCIRepository", "metadata": {"name": "renamed-chart"},
+        "spec": {"url": "oci://example.com/charts/external-dns"},
+    })
+    add_yaml(tree, "kubernetes/apps/default/other/release.yaml", {
+        "kind": "HelmRelease", "metadata": {"name": "another-dns"}, "spec": chart,
+    })
+    assert any("another-dns" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("key", ["SECRET_CF_ZONE_ID_BRTEST", "CLOUDFLARE_DNS_TOKEN_BRTEST", "cloudflare-dns-brtest-secret"])
+@pytest.mark.parametrize("suffix", ["yaml", "conf"])
+def test_brtest_credentials_outside_release_fail(tree, key, suffix):
+    rel = f"kubernetes/apps/default/other/config.{suffix}"
+    path = tree / rel
+    path.parent.mkdir(parents=True)
+    path.write_text(f'entry: "{key}"\n')
+    assert any(rel in p and key in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("release", ["helmrelease.yaml", BR])
+@pytest.mark.parametrize("field,value", [
+    ("postRenderers", [{"kustomize": {"patches": []}}]),
+    ("valuesFrom", [{"kind": "ConfigMap", "name": "overrides"}]),
+    ("chartRef", {"kind": "OCIRepository", "name": "other"}),
+])
+def test_release_override_fails(tree, release, field, value):
+    path = tree / DNS / release
+    doc = yaml.safe_load(path.read_text())
+    doc["spec"][field] = value
+    path.write_text(yaml.safe_dump(doc))
+    assert any(field in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("value", [f"admin-{HOST_A}", f"{HOST_A}.example.com", f"prefix#{ZONE}"])
+def test_zone_reference_must_be_exact_host(tree, value):
+    rel = "kubernetes/apps/default/other/config.yaml"
+    add_yaml(tree, rel, {"data": {"host": value}})
+    assert any(rel in p for p in problems(tree))
+
+
+def test_yaml_comments_do_not_count_as_zone_references(tree):
+    rel = "kubernetes/apps/network/comment.yaml"
+    (tree / rel).write_text(f"hostname: {HOST_A} # {ZONE}\n")
+    assert problems(tree) == []
+
+
+def test_clusterissuer_exemption_cannot_be_used_elsewhere(tree):
+    rel = "kubernetes/apps/network/clusterissuer.yaml"
+    add_yaml(tree, rel, {"data": {"host": ZONE}})
+    assert any(rel in p for p in problems(tree))
+
+
+def test_real_clusterissuer_exempts_no_other_fields(tree):
+    with (tree / ISSUER).open("a") as f:
+        f.write(f"\n---\nkind: ConfigMap\ndata:\n  host: '{ZONE}'\n")
+    assert any(ISSUER in p and "zone is named" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("selector", [
+    {"dnsZones": [ZONE]},
+    {"dnsNames": [HOST_A]},
+    {"dnsNames": [HOST_A, HOST_B], "dnsZones": [ZONE]},
+    {},
+])
+def test_issuer_solver_selector_is_pinned(tree, selector):
+    path = tree / ISSUER
+    docs = list(yaml.safe_load_all(path.read_text()))
+    docs[0]["spec"]["acme"]["solvers"][1]["selector"] = selector
+    path.write_text(yaml.safe_dump_all(docs))
+    assert any(ISSUER in p and "selector.dnsNames" in p for p in problems(tree))
+
+
+def test_issuer_cannot_fall_back_to_unrestricted_shared_solver(tree):
+    path = tree / ISSUER
+    docs = list(yaml.safe_load_all(path.read_text()))
+    del docs[0]["spec"]["acme"]["solvers"][0]["selector"]
+    path.write_text(yaml.safe_dump_all(docs))
+    assert any(ISSUER in p and "reviewed shared solver" in p for p in problems(tree))
+
+
+def test_issuer_must_use_dedicated_token(tree):
+    edit(tree, ISSUER, "name: cert-manager-brtest-secret", "name: cert-manager-secret")
+    assert any(ISSUER in p and "its own token" in p for p in problems(tree))
+
+
+def test_chart_source_url_is_pinned(tree):
+    rel = f"{DNS}/ocirepository.yaml"
+    doc = yaml.safe_load((tree / rel).read_text())
+    doc["spec"]["url"] = "oci://example.com/charts/other"
+    add_yaml(tree, rel, doc)
+    assert any("chartRef source" in p for p in problems(tree))
+
+
+def test_helmchart_ref_is_discovered(tree):
+    add_yaml(tree, "kubernetes/apps/default/other/chart.yaml", {
+        "kind": "HelmChart", "metadata": {"name": "renamed-chart"},
+        "spec": {"chart": "external-dns"},
+    })
+    add_yaml(tree, "kubernetes/apps/default/other/release.yaml", {
+        "kind": "HelmRelease", "metadata": {"name": "another-dns"},
+        "spec": {"chartRef": {"kind": "HelmChart", "name": "renamed-chart"}},
+    })
+    assert any("another-dns" in p for p in problems(tree))
+
+
+def resourceset(spec):
+    return {"apiVersion": "fluxcd.controlplane.io/v1", "kind": "ResourceSet", "metadata": {"name": "sneaky"}, "spec": spec}
+
+
+RUNNERS = "kubernetes/apps/actions-runners/scale-sets"
+
+
+@pytest.fixture
+def runners(tree):
+    shutil.copytree(ROOT / RUNNERS, tree / RUNNERS)
+    assert problems(tree) == []
+    return tree
+
+
+def test_runner_chart_source_swapped_to_external_dns_is_rejected(runners):
+    edit(runners, f"{RUNNERS}/docker-source/ocirepository.yaml",
+         "oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set",
+         "oci://ghcr.io/home-operations/charts-mirror/external-dns")
+    assert any("unreviewed external-dns chart source" in p for p in problems(runners)), problems(runners)
+
+
+def test_unreadable_resources_template_is_rejected(tree):
+    rel = "kubernetes/apps/default/sneaky/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "---\nkind: HelmRelease\nspec: {<< inputs.x >>\n  - a: [\n"}))
+    assert any(rel in p and "cannot read" in p for p in problems(tree)), problems(tree)
+
+
+def external_dns_resourceset(template_as_string):
+    resources = [
+        {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "OCIRepository", "metadata": {"name": "sneaky"},
+         "spec": {"url": "oci://ghcr.io/home-operations/charts-mirror/external-dns"}},
+        {"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": {"name": "sneaky"},
+         "spec": {"chartRef": {"kind": "OCIRepository", "name": "sneaky"},
+                  "values": {"provider": "cloudflare", "policy": "sync",
+                             "env": [{"name": "CF_API_TOKEN", "valueFrom": {"secretKeyRef": {"name": "cloudflare-dns-secret", "key": "CF_API_TOKEN"}}}]}}},
+    ]
+    spec = {"resourcesTemplate": "\n---\n".join(yaml.safe_dump(r) for r in resources)} if template_as_string else {"resources": resources}
+    return {"apiVersion": "fluxcd.controlplane.io/v1", "kind": "ResourceSet", "metadata": {"name": "sneaky"}, "spec": spec}
+
+
+@pytest.mark.parametrize("template_as_string", [False, True])
+def test_external_dns_inside_a_resourceset_is_rejected(tree, template_as_string):
+    rel = "kubernetes/apps/default/sneaky/resourceset.yaml"
+    add_yaml(tree, rel, external_dns_resourceset(template_as_string))
+    found = problems(tree)
+    assert any(rel in p and "unreviewed external-dns HelmRelease sneaky" in p for p in found), found
+
+
+def test_parse_error_names_the_reason_and_the_scope(tree):
+    rel = "kubernetes/apps/default/other/anchors.yaml"
+    path = tree / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("a: &x 1\nb: *y\n")
+    found = [p for p in problems(tree) if rel in p]
+    assert found and "undefined alias" in found[0] and "every YAML and JSON file under kubernetes/" in found[0], found
+
+
+def test_rate_limit_path_alternatives_must_be_grouped(tree):
+    # The host guard must apply to every alternative (issue #1922).
+    edit(tree, "scripts/wp-public-edge", "and (lower(http.request.uri.path) eq", "and lower(http.request.uri.path) eq")
+    edit(tree, "scripts/wp-public-edge", r'/wp-admin/\")) and not', r'/wp-admin/\") and not')
+    assert any("single guard" in p for p in problems(tree))
+
+
+def test_single_line_resources_template_is_inspected(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    release = {
+        "kind": "HelmRelease", "metadata": {"name": "other-dns"},
+        "spec": {"chartRef": {"kind": "OCIRepository", "name": "cloudflare-dns"}},
+    }
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": json.dumps(release)}))
+    assert any(rel in p and "unreviewed external-dns HelmRelease" in p for p in problems(tree))
+
+
+def test_block_form_templated_metadata_is_rejected(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "apiVersion: v1\nkind: HelmRelease\nmetadata:\n  << inputs.m | toYaml | nindent 2 >>\nspec: {}\n"}))
+    assert any(rel in p and "action-only line" in p for p in problems(tree)), problems(tree)
+
+
+def test_whole_spec_from_column_zero_action_is_rejected(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "apiVersion: v1\nkind: HelmRelease\nmetadata:\n  name: other\n<< inputs.rest | toYaml >>\n"}))
+    assert any(rel in p and "action-only line" in p for p in problems(tree)), problems(tree)
+
+
+@pytest.mark.parametrize("line", ["<< inputs.x | toYaml >>", "<<- inputs.x | toYaml >>", "<<- if true >><< inputs.x >>", "<< if true >>"])
+def test_unknown_action_only_form_is_refused(tree, line):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": f"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: other\n{line}\n"}))
+    assert any(rel in p and "action-only line" in p for p in problems(tree)), problems(tree)
+
+
+@pytest.mark.parametrize("head", ["kind: ConfigMap\nmetadata:\n  name: a\n", "apiVersion: v1\nmetadata:\n  name: a\n",
+                                  "apiVersion: v1\nkind: ConfigMap\nmetadata:\n"])
+def test_template_document_missing_kind_apiversion_or_metadata_is_rejected(tree, head):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": head}))
+    assert any(rel in p and "must have kind, apiVersion and metadata" in p for p in problems(tree)), problems(tree)
+
+
+def test_reviewed_runner_resourceset_still_passes(runners):
+    assert problems(runners) == []
+
+
+def test_templated_kind_is_rejected(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "kind: << inputs.k >>\nmetadata:\n  name: other\nspec: {}\n"}))
+    assert any(rel in p and "kind is templated" in p for p in problems(tree))
+
+
+def test_block_form_templated_kind_is_rejected(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": "apiVersion: v1\nkind:\n  << inputs.k >>\nmetadata:\n  name: other\n"}))
+    assert any(rel in p and ("action-only line" in p or "must have kind" in p) for p in problems(tree)), problems(tree)
+
+
+def test_conditional_template_chart_selections_cannot_hide_a_branch(tree):
+    rel = "kubernetes/apps/default/other/resourceset.yaml"
+    add_yaml(tree, rel, resourceset({"resourcesTemplate": """
+kind: HelmRelease
+metadata:
+  name: other
+spec:
+<<- if inputs.useDNS >>
+  chartRef:
+    kind: OCIRepository
+    name: cloudflare-dns
+<<- else >>
+  chartRef:
+    kind: OCIRepository
+    name: other-chart
+<<- end >>
+"""}))
+    assert any(rel in p and "unambiguous chart selections" in p for p in problems(tree))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("dataFrom", None),
+    ("dataFrom", [{"extract": {"key": "other"}}]),
+    ("secretStoreRef", {"kind": "ClusterSecretStore", "name": "other"}),
+])
+def test_test_solver_secret_source_is_pinned(tree, field, value):
+    rel = zs.ISSUER_SECRET_PATH
+    docs = list(yaml.safe_load_all((tree / rel).read_text()))
+    spec = docs[1]["spec"]
+    if value is None:
+        del spec[field]
+    else:
+        spec[field] = value
+    (tree / rel).write_text(yaml.safe_dump_all(docs))
+    assert any(rel in p and "dedicated test solver" in p for p in problems(tree))
+
+

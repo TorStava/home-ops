@@ -16,7 +16,14 @@ spec:
               name: cert-manager-secret
               key: API_TOKEN
         selector:
-          dnsZones: ["${SECRET_DOMAIN}", "${SECRET_DOMAIN_SLEKTLY}", "${SECRET_DOMAIN_AFTERWORD}", "${SECRET_DOMAIN_TURVIS}", "${SECRET_DOMAIN_TOOLS:-tools.invalid}", "${SECRET_DOMAIN_BRTEST:-brtest.invalid}"]
+          dnsZones: ["${SECRET_DOMAIN}", "${SECRET_DOMAIN_SLEKTLY}", "${SECRET_DOMAIN_AFTERWORD}", "${SECRET_DOMAIN_TURVIS}", "${SECRET_DOMAIN_TOOLS:-tools.invalid}"]
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cert-manager-brtest-secret
+              key: API_TOKEN
+        selector:
+          dnsNames: ["wptest-a.${SECRET_DOMAIN_BRTEST:-brtest.invalid}", "wptest-b.${SECRET_DOMAIN_BRTEST:-brtest.invalid}"]
 ---
 # yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cert-manager.io/clusterissuer_v1.json
 apiVersion: cert-manager.io/v1
