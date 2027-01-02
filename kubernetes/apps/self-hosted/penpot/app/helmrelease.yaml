@@ -102,7 +102,7 @@ spec:
                   failureThreshold: 60
             image:
               repository: penpotapp/backend
-              tag: 2.20.0@sha256:0a851b670861bc58386c352bfa3b951af3b55842510951cb44a2c8019f7e5291
+              tag: 2.20.2@sha256:f5cf865fdcadc41bc7483cff17ac4a82af25928d0745a5f7f339256e5400d12d
             env:
               PENPOT_PUBLIC_URI: https://penpot.${SECRET_DOMAIN}
               # Since 2.19.3 the backend refuses outgoing requests to private
