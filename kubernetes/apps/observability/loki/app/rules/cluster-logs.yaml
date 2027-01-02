@@ -15,7 +15,7 @@ groups:
           summary: Many failed sign-ins in Authentik
           description: Authentik logged 10 or more failed sign-ins in the last 10 minutes. That looks like password guessing. Read the login_failed events in Authentik (Events) or in Loki; the username in the log line is masked.
       - alert: AppLogOutOfMemory
-        expr: sum(count_over_time({namespace=~".+", app!~"loki|grafana"} |~ "(?i)out of memory|OutOfMemory|oom.?kill" [10m])) > 0
+        expr: sum(count_over_time({namespace=~".+", app!~"loki|grafana"} |~ "(?i)out of memory|OutOfMemory|oom.?kill" !~ "Parse subprocess OOM killed" [10m])) > 0
         labels:
           severity: warning
           app: cluster
