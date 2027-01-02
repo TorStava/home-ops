@@ -1,5 +1,5 @@
 ---
-# Only TubeArchivist pods may call the provider from the pod network (the server is unauthenticated and mints tokens
+# Ingress admits only the TubeArchivist web pod (tubearchivist-web) from the pod network (the server is unauthenticated and mints tokens
 # for anyone who can reach it). Egress allows cluster DNS and the internet: the server fetches attestation data from
 # Google.
 # Not covered, because Cilium lets host traffic in (host firewall off): the node, hostNetwork pods, and a person
