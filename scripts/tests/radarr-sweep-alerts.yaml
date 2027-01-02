@@ -47,6 +47,17 @@ tests:
             exp_annotations:
               summary: CronJob radarr-sweep-full has not succeeded recently
               description: Fake-release checks are not running. See the Runtime sweep section of docs/runbooks/radarr-import-guard.md.
+  # Healthy weekly job older than its limit: a fresh success series must suppress the never-succeeded branch.
+  - interval: 1m
+    input_series:
+      - series: 'kube_cronjob_created{namespace="downloads",cronjob="radarr-sweep-full"}'
+        values: '0x12000'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="downloads",cronjob="radarr-sweep-full"}'
+        values: '0+60x12000'
+    alert_rule_test:
+      - eval_time: 11900m
+        alertname: RadarrSweepStale
+        exp_alerts: []
   # Stale after a success: the weekly job last succeeded at t=0; the daily one is fresh.
   - interval: 1m
     input_series:

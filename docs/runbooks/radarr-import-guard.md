@@ -149,7 +149,8 @@ To update:
 Remove `cronjob-sweep.yaml`, `externalsecret-sweep.yaml` and the `radarr-runtime-check` generator from
 `kustomization.yaml` (prune deletes the CronJobs). Pause without a PR:
 `for c in radarr-sweep radarr-sweep-full; do kubectl -n downloads patch cronjob $c -p '{"spec":{"suspend":true}}'; done`. The manifests do not set `suspend`, so Flux does not revert it: the pause lasts
-until you resume with the same patch and `"suspend":false`. Nothing alerts on a forgotten pause.
+until you resume with the same patch and `"suspend":false`. A forgotten pause alerts: `RadarrSweepSuspended` fires after 1 h suspended (Pushover warning, repeated every 12 h),
+and `RadarrSweepStale` follows once the last success is older than 54 h (`radarr-sweep`) or 8 d 6 h (`radarr-sweep-full`).
 
 ## Tests
 
