@@ -421,7 +421,11 @@ def test_cronjob_wiring():
     pod = docs["sonarr-queue-guard"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
     c = pod["containers"][0]
     envs = {e["name"]: e for e in c["env"]}
-    assert envs["SONARR_GUARD_DRYRUN"]["value"] == "1"
+    # Plain Sonarr is live (#2036); Sonarr 4K stays in dry run until a dry run lists a real candidate.
+    assert envs["SONARR_GUARD_DRYRUN"]["value"] == "0"
+    pod4k = docs["sonarr-4k-queue-guard"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    envs4k = {e["name"]: e for e in pod4k["containers"][0]["env"]}
+    assert envs4k["SONARR_GUARD_DRYRUN"]["value"] == "1"
     assert c["securityContext"]["capabilities"]["drop"] == ["ALL"]
     assert c["securityContext"]["readOnlyRootFilesystem"] is True
     kust = yaml.safe_load((APP / "kustomization.yaml").read_text())
