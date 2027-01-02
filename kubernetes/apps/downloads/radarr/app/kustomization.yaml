@@ -8,6 +8,7 @@ resources:
   - ./externalsecret-sweep.yaml
   - ./cronjob-guard-connection.yaml
   - ./cronjob-sweep.yaml
+  - ./prometheusrule-sweep.yaml
   - ./pvc.yaml
   - ./helmrelease.yaml
 configMapGenerator:

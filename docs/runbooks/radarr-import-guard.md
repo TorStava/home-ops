@@ -109,9 +109,12 @@ so no `RADARR_PATH_MAP` is set; the first run proves it (see below).
   fails (ntfy down, a missing or wrong token) no message arrives and only `KubeJobFailed` signals it; read the Job logs. A failed Job also raises
   `KubeJobFailed` (Pushover, repeats every 12 h) until the Job is gone: it is kept 1 day (`ttlSecondsAfterFinished`),
   or clear it at once with `kubectl -n downloads delete job <name>` after reading its logs.
-- A job that never runs is not alerted on: the repo has no CronJob-staleness alert. Check with
-  `kubectl -n downloads get cronjob radarr-sweep radarr-sweep-full` (LAST SCHEDULE). Follow-up, not built
-  here: [#1903](https://github.com/TorStava/home-ops/issues/1903).
+- Staleness: the PrometheusRule [prometheusrule-sweep.yaml](../../kubernetes/apps/downloads/radarr/app/prometheusrule-sweep.yaml)
+  raises `RadarrSweepStale` (warning) when `radarr-sweep` has not succeeded for 54 h (Monday to Saturday runs leave a
+  2-day gap over the weekend) or `radarr-sweep-full` for 8 days 6 h, and also when a CronJob older than that has never
+  succeeded. `RadarrSweepSuspended` fires when either is suspended for 1 h (for example by hand during maintenance: remember to
+  unsuspend). Both need kube-state-metrics' CronJob metrics; the fixture is `scripts/tests/radarr-sweep-alerts.yaml`.
+  Check by hand with `kubectl -n downloads get cronjob radarr-sweep radarr-sweep-full` (LAST SCHEDULE, SUSPEND).
 
 ### Run now
 

@@ -34,6 +34,7 @@ RULES = {
     "truenas-alerts.yaml": f"{APPS}/external-services/truenas/app/prometheusrule.yaml",
     "scrutiny-alerts.yaml": f"{APPS}/observability/scrutiny/app/prometheusrule.yaml",
     "vm-alerts.yaml": f"{APPS}/observability/vm-monitoring/app/prometheusrule.yaml",
+    "radarr-sweep-alerts.yaml": f"{APPS}/downloads/radarr/app/prometheusrule-sweep.yaml",
 }
 
 
