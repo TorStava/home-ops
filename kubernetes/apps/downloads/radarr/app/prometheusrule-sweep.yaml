@@ -1,0 +1,46 @@
+---
+# Staleness of the Radarr sweep CronJobs (docs/runbooks/radarr-import-guard.md).
+# Daily runs Monday to Saturday, so its longest normal gap is 2 days (Saturday to Monday): 54 h leaves 6 h of slack.
+# The full sweep is weekly: 8 days + 6 h of slack.
+# A CronJob that never succeeded has no kube_cronjob_status_last_successful_time series, so that case uses its age.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: radarr-sweep
+spec:
+  groups:
+    - name: radarr-sweep
+      rules:
+        - alert: RadarrSweepStale
+          expr: |
+            (
+              time() - kube_cronjob_status_last_successful_time{namespace="downloads",cronjob="radarr-sweep"} > 54 * 3600
+            )
+            or
+            (
+              time() - kube_cronjob_status_last_successful_time{namespace="downloads",cronjob="radarr-sweep-full"} > (8 * 24 + 6) * 3600
+            )
+            or
+            (
+              (time() - kube_cronjob_created{namespace="downloads",cronjob="radarr-sweep"} > 54 * 3600)
+              unless on (namespace, cronjob) kube_cronjob_status_last_successful_time
+            )
+            or
+            (
+              (time() - kube_cronjob_created{namespace="downloads",cronjob="radarr-sweep-full"} > (8 * 24 + 6) * 3600)
+              unless on (namespace, cronjob) kube_cronjob_status_last_successful_time
+            )
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: 'CronJob {{ $labels.cronjob }} has not succeeded recently'
+            description: Fake-release checks are not running. See the Runtime sweep section of docs/runbooks/radarr-import-guard.md.
+        - alert: RadarrSweepSuspended
+          expr: kube_cronjob_spec_suspend{namespace="downloads",cronjob=~"radarr-sweep(-full)?"} == 1
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: 'CronJob {{ $labels.cronjob }} is suspended'
+            description: Unsuspend it with kubectl patch, or remove the suspend field from Git. See docs/runbooks/radarr-import-guard.md.

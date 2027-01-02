@@ -117,9 +117,12 @@ so no `RADARR_PATH_MAP` is set; the first run proves it (see below).
   fails (ntfy down, a missing or wrong token) no message arrives and only `KubeJobFailed` signals it; read the Job logs. A failed Job also raises
   `KubeJobFailed` (Pushover, repeats every 12 h) until the Job is gone: it is kept 1 day (`ttlSecondsAfterFinished`),
   or clear it at once with `kubectl -n downloads delete job <name>` after reading its logs.
-- A job that never runs is not alerted on: the repo has no CronJob-staleness alert. Check with
-  `kubectl -n downloads get cronjob radarr-sweep radarr-sweep-full` (LAST SCHEDULE). Follow-up, not built
-  here: [#1903](https://github.com/TorStava/home-ops/issues/1903).
+- Staleness: the PrometheusRule [prometheusrule-sweep.yaml](../../kubernetes/apps/downloads/radarr/app/prometheusrule-sweep.yaml)
+  raises `RadarrSweepStale` (warning) when `radarr-sweep` has not succeeded for 54 h (Monday to Saturday runs leave a
+  2-day gap over the weekend) or `radarr-sweep-full` for 8 days 6 h, and also when a CronJob older than that has never
+  succeeded. `RadarrSweepSuspended` fires when either is suspended for 1 h (for example by hand during maintenance: remember to
+  unsuspend). Both need kube-state-metrics' CronJob metrics; the fixture is `scripts/tests/radarr-sweep-alerts.yaml`.
+  Check by hand with `kubectl -n downloads get cronjob radarr-sweep radarr-sweep-full` (LAST SCHEDULE, SUSPEND).
 
 ### Run now
 
@@ -151,10 +154,13 @@ To update:
 
 ### Undo
 
-Remove `cronjob-sweep.yaml`, `externalsecret-sweep.yaml` and the `radarr-runtime-check` generator from
-`kustomization.yaml` (prune deletes the CronJobs). Pause without a PR:
+Remove `cronjob-sweep.yaml`, `externalsecret-sweep.yaml`, `prometheusrule-sweep.yaml` and the `radarr-runtime-check`
+generator from `kustomization.yaml` (prune deletes the CronJobs and the sweep alert rules). In the same PR delete
+`prometheusrule-sweep.yaml`, its `radarr-sweep-alerts.yaml` line in `RULES` (`scripts/test-alert-rules.py`) and the
+fixture `scripts/tests/radarr-sweep-alerts.yaml`, or the alert-rule test fails on the missing manifest. Pause without a PR:
 `for c in radarr-sweep radarr-sweep-full; do kubectl -n downloads patch cronjob $c -p '{"spec":{"suspend":true}}'; done`. The manifests do not set `suspend`, so Flux does not revert it: the pause lasts
-until you resume with the same patch and `"suspend":false`. Nothing alerts on a forgotten pause.
+until you resume with the same patch and `"suspend":false`. A forgotten pause alerts: `RadarrSweepSuspended` fires after 1 h suspended (Pushover warning, repeated every 12 h),
+and `RadarrSweepStale` follows once the last success is older than 54 h (`radarr-sweep`) or 8 d 6 h (`radarr-sweep-full`).
 
 ## Tests
 
