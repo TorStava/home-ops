@@ -34,7 +34,7 @@ production archive.
 
 ## Before you start
 
-- You need `kubectl` with admin access to the cluster and `jq`. In the repo's primary checkout, mise points
+- You need `kubectl` with admin access to the cluster, `jq` and bash. In the repo's primary checkout, mise points
   `KUBECONFIG` at `./kubeconfig`.
 - The scratch PVC is as large as the source's (`spec.storage.size`) and uses the same storage class. Check that the ZFS
   pool has room (see [storage inventory](../storage-inventory.md)).
@@ -42,9 +42,11 @@ production archive.
   it does, wait or scale down something non-critical first.
 - Never print secret values. The commands below copy Secret data with `jq` without showing it.
 
-Set the variables once in the shell you use for every step:
+Set the variables once in the shell you use for every step. The first line turns off history expansion, so the
+`!!` stop lines inside double quotes are not replaced by the previous command when you paste a block:
 
 ```sh
+set +H                        # no history expansion: the "!! ..." stop lines stay as written
 src_ns=database               # self-hosted for immich, slektly, turvis
 src=postgres-cluster          # the source Cluster
 scratch=cnpg-restore-check    # throwaway namespace, must not exist yet

@@ -16,6 +16,13 @@ on:
       - kubernetes/components/cnpg/**
       - kubernetes/apps/self-hosted/turvis/ks.yaml
       - kubernetes/apps/self-hosted/turvis/db/**
+      # Inputs the script reads its versions and manifests from (a Renovate bump of any of them runs the rehearsal).
+      - kubernetes/apps/database/cnpg/**
+      - kubernetes/apps/cert-manager/cert-manager/app/ocirepository.yaml
+      - kubernetes/apps/external-secrets/external-secrets/app/ocirepository.yaml
+      - kubernetes/apps/self-hosted/turvis/garage/helmrelease.yaml
+      - kubernetes/components/common/repos/app-template/**
+      - kubernetes/flux/cluster/ks.yaml
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
@@ -51,6 +58,12 @@ jobs:
             | awk -v f="flux_${FLUX_VERSION}_linux_amd64.tar.gz" '$2 == f { print $1 "  /tmp/flux.tgz" }' | sha256sum -c -
           tar -xzf /tmp/flux.tgz -C "$HOME/bin" flux
           curl -fsSLo "$HOME/bin/yq" "https://github.com/mikefarah/yq/releases/download/$YQ_VERSION/yq_linux_amd64"
+          # yq's checksums file has one column per hash; checksums_hashes_order names them (SHA-256 among them).
+          curl -fsSLo /tmp/yq-order "https://github.com/mikefarah/yq/releases/download/$YQ_VERSION/checksums_hashes_order"
+          col="$(awk '$0 == "SHA-256" { print NR + 1; exit }' /tmp/yq-order)"
+          [ -n "$col" ] || { echo "no SHA-256 column in yq's checksums_hashes_order"; exit 1; }
+          curl -fsSL "https://github.com/mikefarah/yq/releases/download/$YQ_VERSION/checksums" \
+            | awk -v c="$col" -v f="$HOME/bin/yq" '$1 == "yq_linux_amd64" { print $c "  " f }' | grep . | sha256sum -c -
           chmod +x "$HOME/bin/yq"
           chmod +x "$HOME/bin/kind"
           echo "$HOME/bin" >> "$GITHUB_PATH"

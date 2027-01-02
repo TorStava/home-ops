@@ -27,10 +27,14 @@ rehearsal at the end of this page.
 - **Save the recovery log while the Job exists.** CNPG deletes a completed recovery Job during reconciliation, and the
   Job retries a failed pod. Step 6 streams every pod's log to a file, starting before the resume.
 
-The commands need `kubectl` with admin access, `flux`, `helm`, `jq`, `yq` and bash (or zsh). Set these once, in every
-shell you use (a new terminal: run this block again; it reloads what earlier steps recorded):
+The commands need `kubectl` with admin access, `flux`, `helm`, `jq`, `yq` and bash (not zsh: the blocks rely on
+bash's word splitting of `$ks_apps` and `$deploys`). Set these once, in every shell you use (a new terminal: run this
+block again; it reloads what earlier steps recorded). Its first line turns off history expansion: in an interactive
+shell, `!!` inside double quotes (the stop lines) would otherwise be replaced by the previous command, and the block
+would run something else:
 
 ```sh rehearse=vars
+set +H                                  # no history expansion: the "!! ..." stop lines stay as written
 ns=self-hosted
 cluster=postgres-turvis                 # the Cluster, its ObjectStore and its Kustomization share this name
 ks_apps="turvis-keycloak turvis"        # Kustomizations and HelmReleases of the same name that use the database
@@ -589,23 +593,34 @@ them; keep the state file until then.
 Resume and reconcile each Kustomization first, so it applies PR 1 to the still suspended HelmRelease: a HelmRelease
 resumed before its new spec arrives would run the old values. Then resume the HelmRelease.
 
-Keycloak first. Its upgrade to the PR 1 values removes the public route. Check that before anything else:
+Keycloak first. Its upgrade to the PR 1 values removes the public route. The block starts Keycloak only when the
+Kustomization reconciled, the HelmRelease has the closed route, its upgrade succeeded and no route on the external
+gateway is left. Anything else leaves it at 0: Keycloak on the restored database behind the public route would bring
+back access removed after the target.
 
 ```sh rehearse=resume-keycloak
+ok=yes
 flux -n "$ns" resume kustomization turvis-keycloak
-flux -n "$ns" reconcile kustomization turvis-keycloak || echo "!! turvis-keycloak did not reconcile: stop"
-if [ "$(kubectl -n "$ns" get helmreleases.helm.toolkit.fluxcd.io turvis-keycloak \
+flux -n "$ns" reconcile kustomization turvis-keycloak || { ok=''; echo "!! turvis-keycloak did not reconcile: stop"; }
+if [ -n "$ok" ] && [ "$(kubectl -n "$ns" get helmreleases.helm.toolkit.fluxcd.io turvis-keycloak \
   -o jsonpath='{.spec.values.route.app.enabled}')" = false ]; then
   flux -n "$ns" resume helmrelease turvis-keycloak
-  flux -n "$ns" reconcile helmrelease turvis-keycloak --timeout=20m || echo "!! turvis-keycloak did not upgrade: stop"
-else
-  echo "!! the turvis-keycloak HelmRelease does not have PR 1's closed route: left suspended"
+  flux -n "$ns" reconcile helmrelease turvis-keycloak --timeout=20m \
+    || { ok=''; echo "!! turvis-keycloak did not upgrade: stop"; }
+elif [ -n "$ok" ]; then
+  ok=''; echo "!! the turvis-keycloak HelmRelease does not have PR 1's closed route: left suspended"
 fi
-public="$(kubectl -n "$ns" get httproutes.gateway.networking.k8s.io -l helm.toolkit.fluxcd.io/name=turvis-keycloak -o json \
-  | jq -r '.items[] | select(any(.spec.parentRefs[]; .name == "external")) | .metadata.name')"
-[ -z "$public" ] || echo "!! public route still there: $public"
-kubectl -n "$ns" scale deploy turvis-keycloak --replicas=1
-kubectl -n "$ns" rollout status deploy turvis-keycloak --timeout=15m
+routes="$(kubectl -n "$ns" get httproutes.gateway.networking.k8s.io -l helm.toolkit.fluxcd.io/name=turvis-keycloak -o json)" \
+  && public="$(jq -er '[.items[] | select(any(.spec.parentRefs[]; .name == "external")) | .metadata.name] | join(" ")' \
+    <<< "$routes")" || { ok=''; public='(the routes could not be read)'; }
+[ -z "$public" ] || { ok=''; echo "!! public route still there: $public"; }
+if [ -n "$ok" ]; then
+  kubectl -n "$ns" scale deploy turvis-keycloak --replicas=1
+  kubectl -n "$ns" rollout status deploy turvis-keycloak --timeout=15m
+else
+  echo "!! turvis-keycloak stays at 0: fix the cause, then run this block again"
+fi
+echo "turvis-keycloak replicas=$(kubectl -n "$ns" get deploy turvis-keycloak -o jsonpath='{.spec.replicas}')"
 ```
 
 Then, on the LAN-only admin console (master realm):
@@ -656,15 +671,23 @@ kubectl -n "$ns" scale deploy turvis-scheduler --replicas=1
 kubectl -n "$ns" rollout status deploy turvis-scheduler --timeout=10m
 ```
 
-Check the health endpoint and a sign-in through the LAN. Until PR 4, any Helm upgrade of `turvis` scales both
-Deployments back to 0; scale them again as above.
+Check the health endpoint (`/api/health`, 200 while the database answers) through a port-forward, as the app's
+route is external-only too: `kubectl -n "$ns" port-forward deploy/turvis-web 3000:3000`, then
+`curl -fsS http://localhost:3000/api/health`. A sign-in cannot work yet: the issuer
+(`auth.${SECRET_DOMAIN_TURVIS}`) and the Turvis app are served only by the external gateway, and PR 1 closed
+Keycloak's public route; the internal gateway serves only the internal domain. So web's OIDC calls fail until PR 4:
+a sign-in lands on the start page with the "login unavailable" notice. The previous image still starts: the probes
+check only `/api/health`, and web reads the issuer's discovery document on the first sign-in, not at start, and tries
+again after a failure. Until PR 4, any Helm upgrade of `turvis` scales both Deployments back to 0; scale them again as
+above.
 
 ## 10. PR 4: open sign-in, normal safeguards
 
 Only once access is reconciled and the sessions are gone: set `route.app` of `turvis-keycloak` back (remove
 `enabled: false`), put `upgrade.remediation.retries` of `turvis` back to `3`, remove `replicas: 0` from both
 controllers (the chart's default of 1 matches the live count), and put back Keycloak's `retries` if PR 1 changed it.
-After the merge, check that the public route is back and accepted. Then release Turvis pins again; keep the one-way
+After the merge, check that the public route is back and accepted, then sign in to Turvis once (the first sign-in
+since step 9; web fetches the issuer's discovery document now). Then release Turvis pins again; keep the one-way
 release out until it has a forward fix. Tell the users who signed up or changed data after the target: that data is
 gone.
 
@@ -682,5 +705,8 @@ one-way images, where the image check expects them, and step 10.
 reading a scratch bucket instead of Git, the real `postgres-turvis` Kustomization and `db/` folder, and small stand-ins
 for the two HelmReleases. It does the Git steps as file edits, injects a wrong target into PR 2, follows section 7 to
 the fresh backup and timeline, then retries the rollback and finishes steps 8 to 10. It never reads the live cluster.
-The [CNPG Rollback Rehearsal](../../.github/workflows/cnpg-rollback-rehearsal.yaml) workflow runs it on a change to
-this page, the script or the `cnpg` components.
+It pastes the `suspend` block into an interactive bash, where history expansion would change the `!!` lines, and
+leaves a stale public route for `resume-keycloak` to find, which must keep Keycloak at 0. The
+[CNPG Rollback Rehearsal](../../.github/workflows/cnpg-rollback-rehearsal.yaml) workflow runs it on a change to this
+page, the script, the `cnpg` components, the CNPG operator and plugin (`kubernetes/apps/database/cnpg/`), the
+`cluster-apps` Kustomization or any other file the script reads its versions from.

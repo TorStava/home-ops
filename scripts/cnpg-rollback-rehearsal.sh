@@ -5,7 +5,8 @@
 # What runs: CNPG and the Barman Cloud plugin at the repo's versions, Flux 2.10.2 reading a Bucket (a scratch Garage)
 # instead of Git, the real postgres-turvis Kustomization (from turvis/ks.yaml) and db/ folder, and two app-template
 # stand-ins for the turvis and turvis-keycloak HelmReleases. The runbook's `rehearse=<name>` blocks run as written,
-# after its `vars` block; the Git steps (PR 1 to 4) are edits of the local tree, uploaded to the bucket.
+# after its `vars` block (the suspend block pasted into an interactive bash); the Git steps (PR 1 to 4) are edits of
+# the local tree, uploaded to the bucket. A stale public route checks that resume-keycloak keeps Keycloak at 0.
 #
 # The run: prove the target with the scratch restore (restore-cnpg.md), stop the apps, PR 1, PR 2 with an injected
 # wrong target, fresh backup, WAL check, delete, a recovery that fails, section 7 back to the fresh backup and the
@@ -84,6 +85,7 @@ block() {
 
 # run NAME [EXPECT] [FILE]: the runbook's vars block, the overrides, then block NAME, in a fresh bash in $src (the
 # operator's shell). Every "!!" line fails the rehearsal, except when it matches EXPECT, which must then appear.
+# INTERACTIVE=1 run NAME ...: the same, pasted into an interactive bash (history expansion on, as in a terminal).
 overrides="first_bad='0004_one_way.sql'"
 run() {
   local name=$1 expect=${2:-} file=${3:-$runbook} body
@@ -97,8 +99,14 @@ run_script() {
   local name=$1 expect=$2 script=$3 out
   steps=$((steps + 1))
   out="$logs/$(printf '%02d' "$steps")-$name.log"
-  log "runbook block: $name"
-  (cd "$src" && HOME="$home" timeout "${BLOCK_TIMEOUT:-1500}" bash -c "$script") 2>&1 | tee "$out" || true
+  log "runbook block: $name${INTERACTIVE:+ (interactive bash)}"
+  if [ -n "${INTERACTIVE:-}" ]; then
+    # A block on stdin must not read stdin itself (kubectl exec -i, read): that would eat the lines after it.
+    (cd "$src" && HOME="$home" PS1='$ ' PS2='> ' timeout "${BLOCK_TIMEOUT:-1500}" bash --norc -i <<< "$script") 2>&1 \
+      | grep -v -e 'cannot set terminal process group' -e 'no job control in this shell' | tee "$out" || true
+  else
+    (cd "$src" && HOME="$home" timeout "${BLOCK_TIMEOUT:-1500}" bash -c "$script") 2>&1 | tee "$out" || true
+  fi
   { printf '\n### %s\n' "$(basename "$out" .log)"; cat "$out"; } >> "$logs/proof.txt"
   if [ -n "$expect" ]; then
     grep -qE "$expect" "$out" || die "block $name: expected a line matching '$expect'"
@@ -412,7 +420,11 @@ run_script scratch-proof '' "$scratch_script"
 expect_in scratch-proof 'recovery stopping before commit'
 expect_in scratch-proof 'newest migration: 0003_notes.sql, keycloak databases: 1'
 
-run suspend
+# Pasted into an interactive bash, as an operator does: without the vars block's `set +H`, history expansion replaces
+# the `!!` of the first stop line with the previous command and the checks after it never run.
+INTERACTIVE=1 run suspend
+expect_in suspend 'turvis-keycloak: deployed$'
+expect_in suspend '[^-]turvis: deployed$|^turvis: deployed$'
 run scale-down
 expect_in scale-down 'no client connections'
 
@@ -523,7 +535,26 @@ kubectl -n self-hosted get configmap postgres-turvis-recovery >/dev/null 2>&1 &&
 
 # --- Step 9: resume ----------------------------------------------------------------------------------------------------
 
+# A public route left on the external gateway (here a stale one, not Helm's): Keycloak must stay at 0.
+kubectl -n self-hosted apply -f - <<'EOF'
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: turvis-keycloak-stale
+  labels: {helm.toolkit.fluxcd.io/name: turvis-keycloak}
+spec:
+  parentRefs: [{name: external, namespace: kube-system, sectionName: https-turvis}]
+  hostnames: ["auth.turvis.example.com"]
+  rules: [{backendRefs: [{name: turvis-keycloak, port: 8080}]}]
+EOF
+run resume-keycloak '^!! (public route still there: turvis-keycloak-stale|turvis-keycloak stays at 0)'
+expect_in resume-keycloak 'turvis-keycloak stays at 0'
+expect_in resume-keycloak '^turvis-keycloak replicas=0$'
+[ "$(kubectl -n self-hosted get deploy turvis-keycloak -o jsonpath='{.spec.replicas}')" = 0 ] \
+  || die "Keycloak started with a public route left"
+kubectl -n self-hosted delete httproute turvis-keycloak-stale
 run resume-keycloak
+expect_in resume-keycloak '^turvis-keycloak replicas=1$'
 [ -n "$(kubectl -n self-hosted get httproutes.gateway.networking.k8s.io -l helm.toolkit.fluxcd.io/name=turvis-keycloak -o name)" ] \
   || die "no Keycloak route at all: the label selector in resume-keycloak finds nothing"
 run sessions
