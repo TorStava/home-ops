@@ -56,23 +56,30 @@ but deletes and blocklists nothing and does not count.
   on (needed when the grab came from an interactive search or its source is unknown); the movie must be
   monitored (an unmonitored movie is never searched, so the guard leaves its file). A message that says
   "Would NOT delete" (or a refused delete alert) names the setting that is wrong or says the movie is unmonitored.
-- ntfy token: the `radarr-guard` ExternalSecret was checked live on 2 Jan 2027: it is `SecretSynced` and the
-  Secret has the key `NTFY_TOKEN`, so alerts can be sent (see [Before the first merge](#before-the-first-merge)).
 - Check the connection exists (Radarr, Settings, Connect, "Radarr Guard", triggers On File Import and On File
   Upgrade). Run it now with
   `kubectl -n downloads create job --from=cronjob/radarr-guard-connection guard-connection-now`.
-- Post-merge check that the live flag reached the script: the dry run cannot prove it (an unset variable also
-  means dry run). After Reloader restarts Radarr, the next import line in `guard.log` must end `dry-run 0`; then
-  confirm the first live delete (or its alert) when a fake is imported.
-- The guard acts only on import, so the 2 fakes flagged in the dry run are not touched by going live. Delete and
-  blocklist them by hand in Radarr.
-- `guard.log` has one line per import: file minutes, expected minutes, verdict.
+- `guard.log` has one line per import: file minutes, expected minutes, verdict, dry-run 0|1. Anything the guard does next (a delete with its blocklist, a refusal, a failure) adds one more line, so a delete writes two.
 - The pinned image is known to have `ffprobe`, `curl`, `jq` and `timeout`; to recheck after an image bump:
   `kubectl -n downloads exec deploy/radarr -- sh -c 'command -v curl jq timeout; ls /app/bin/ffprobe'`.
 
+### Going live (Jan 2027)
+
+One-time steps from the switch to live; once done they need no repeat.
+
+- ntfy token: the `radarr-guard` ExternalSecret was checked live on 2 Jan 2027: it is `SecretSynced` and the
+  Secret has the key `NTFY_TOKEN`, so alerts can be sent (see [Before the first merge](#before-the-first-merge)).
+- Post-merge check that the live flag reached the script: the dry run cannot prove it (an unset variable also
+  means dry run). The Helm upgrade rolls the Radarr pod (`RADARR_GUARD_DRYRUN` is an inline env value, not a Secret or
+  ConfigMap, so Reloader is not involved). Wait for it with `kubectl -n downloads rollout status deploy/radarr`;
+  then the next import line in `guard.log` must end `dry-run 0`. Confirm the first live delete (or its alert) when a
+  fake is imported.
+- The guard acts only on import, so the 2 fakes flagged in the dry run are not touched by going live. Delete and
+  blocklist them by hand in Radarr.
+
 ## Undo
 
-- Back to dry run (stop deleting): set `RADARR_GUARD_DRYRUN` to `"1"` in the HelmRelease and merge (removing the variable has the same effect; the default is dry run). Reloader restarts Radarr.
+- Back to dry run (stop deleting): set `RADARR_GUARD_DRYRUN` to `"1"` in the HelmRelease and merge (removing the variable has the same effect; the default is dry run). The Helm upgrade rolls the Radarr pod (no Reloader: the value is inline); wait with `kubectl -n downloads rollout status deploy/radarr`.
 - Remove the guard: delete the connection in Radarr (Settings, Connect) and remove `cronjob-guard-connection.yaml`
   from the kustomization in the same PR, or the Job recreates it within the hour.
 - A wrongly deleted release: Radarr, Activity, Blocklist, remove the entry, then search the movie again.
