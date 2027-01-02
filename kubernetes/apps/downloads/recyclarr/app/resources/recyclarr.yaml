@@ -133,7 +133,7 @@ radarr:
         # x264 from groups outside the tiers is rejected. A floor of 1 was not
         # enough: Recyclarr adds the default streaming-service groups (MA,
         # CRiT, IMF 20, BCORE 15) and Repack/Proper score 5-7, so they cleared
-        # it. Tier groups score 1600-1800 (tier + Not MKV >= 700); x265 with
+        # it. Tier groups score 1600-1800 (tier + Not MKV >= 600); x265 with
         # No-RlsGroup or HEVC WEBRip >= 500; all stay above 100.
         # This is a partial guard: an x265-labelled fake scores 2000 and passes.
         # Real releases from groups outside the tiers (and Scene) are rejected
