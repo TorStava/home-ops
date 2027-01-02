@@ -58,6 +58,12 @@
       automerge: false,
     },
     {
+      description: "TubeArchivist bundles the bgutil-ytdlp-pot-provider yt-dlp plugin; a release can move its version while the server stays put, and a major mismatch turns the provider off silently (docs/bgutil-pot-provider.md), so never automerge; compare the bundled plugin version (backend/requirements.txt) with the server tag first",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["/bbilly1\\/tubearchivist/"],
+      automerge: false,
+    },
+    {
       description: "Pre-1.0 minors are breaking by convention; leave them for manual review",
       matchDatasources: ["docker"],
       matchUpdateTypes: ["minor"],
