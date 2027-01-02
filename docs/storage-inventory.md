@@ -63,7 +63,9 @@ Volumes close to full (above 60%, ZFS only; the NFS photo claim is covered in th
 
 Used size is `kubelet_volume_stats_used_bytes` at the time of the snapshot; `0.00` means under 10 MiB. "VolSync"
 means a ReplicationSource has the claim as its source. CNPG volumes are covered by the Barman Cloud plugin
-instead, see [Backups](backups.md). Cache and metrics volumes are not backed up on purpose.
+instead, see [Backups](backups.md). Cache and metrics volumes are not backed up on purpose. The VolSync column of
+`immich-pet-tagger` and `mkfd` was set to `yes` after #1637 added their sources; the other figures are from the
+snapshot.
 
 | Namespace | PVC | Class | Requested (GiB) | Used (GiB) | Used % | VolSync | Mounted | Note |
 | --- | --- | --- | ---: | ---: | ---: | --- | --- | --- |
@@ -115,11 +117,11 @@ instead, see [Backups](backups.md). Cache and metrics volumes are not backed up 
 | self-hosted | `frigate` | openebs-zfs-128k | 5 | 0.03 | 1 | yes | yes |  |
 | self-hosted | `homebox` | openebs-zfs-128k | 2 | 0.00 | 0 | yes | yes |  |
 | self-hosted | `immich-ml-cache` | openebs-zfs-256k | 25 | 18.60 | 74 | no | yes | cache |
-| self-hosted | `immich-pet-tagger` | openebs-zfs-256k | 10 | 0.00 | 0 | no | yes | VolSync sources-only since #1637; see backups.md |
+| self-hosted | `immich-pet-tagger` | openebs-zfs-256k | 10 | 0.00 | 0 | yes | yes | VolSync sources-only since #1637; see backups.md |
 | self-hosted | `immich-photos` | immich-nfs | 931.32 | 868.76 | 93 | no | yes | NFS; see note below |
 | self-hosted | `karakeep` | openebs-zfs-128k | 5 | 0.03 | 1 | yes | yes |  |
 | self-hosted | `localai` | openebs-zfs-128k | 30 | 9.72 | 32 | yes | yes |  |
-| self-hosted | `mkfd` | openebs-zfs-128k | 1 | 0.00 | 0 | no | yes | VolSync sources-only since #1637; see backups.md |
+| self-hosted | `mkfd` | openebs-zfs-128k | 1 | 0.00 | 0 | yes | yes | VolSync sources-only since #1637; see backups.md |
 | self-hosted | `n8n` | openebs-zfs-128k | 5 | 0.00 | 0 | yes | yes |  |
 | self-hosted | `ntfy` | openebs-zfs-128k | 2 | 0.00 | 0 | yes | yes |  |
 | self-hosted | `ollama` | openebs-zfs-128k | 30 | 12.46 | 42 | yes | yes |  |

@@ -335,8 +335,10 @@ ReplicationDestination from the template. Run from the repository root in bash.
 ### Into a new claim
 
 3. **Restore into `mkfd-restore-check`.** The app keeps running and `mkfd` is not touched. Run the block in
-   [Restore into a new claim](#restore-into-a-new-claim) with the values from step 1; it creates the claim
-   `mkfd-restore-check` (the live claim's size, class `$cache_sc`) and the ReplicationDestination
+   [Restore into a new claim](#restore-into-a-new-claim) with the values from step 1, **without its first line**
+   (`claim=...`): step 1 already exported `claim` (`mkfd`), and pasting that line would overwrite it with the literal
+   `...`, so `capacity` comes out empty and the claim is rejected. Start the paste at `capacity=`. The block creates
+   the claim `mkfd-restore-check` (the live claim's size, class `$cache_sc`) and the ReplicationDestination
    `mkfd-restore-check`. Wait for RESULT, then check the logs for `No eligible snapshots found`:
 
    ```bash
