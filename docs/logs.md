@@ -74,7 +74,9 @@ all severity `warning`, each firing on any matching line in the last hour:
 | `SlektlyNoticePassFailed` | `mail notice pass failed` |
 | `DirectGatewayErrorBurst` | one client address got over 30 answers with status 401 or 404 from the direct gateway in 10 minutes (`rules/direct-gateway.yaml`) |
 | `AuthentikFailedLoginBurst` | 10 or more `login_failed` events from Authentik in 10 minutes (`rules/cluster-logs.yaml`) |
-| `AppLogOutOfMemory` | any line with "out of memory", `OutOfMemory` or "oom kill" in any pod's log (Loki and Grafana left out) in 10 minutes |
+| `AppLogOutOfMemory` | any line with "out of memory", `OutOfMemory` or "oom kill" in any pod's log (Loki and Grafana left out) in 10 minutes. Karakeep is matched separately: its `Parse subprocess OOM killed` line is always left out (`KarakeepCrawlerOOM` covers it), and its other OOM lines, V8's `JavaScript heap out of memory` included, are muted only while a parser OOM is logged within 15 minutes. A lone heap OOM in Karakeep's web or workers process still alerts (s6 restarts it inside the container, so the restart count does not move). The Karakeep selector also covers the karakeep-chrome and meilisearch pods |
+| `KarakeepArchiveDiscarded` | `Discarding page archive` from Karakeep; not active yet, it stays silent until `CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB` is set (`namespace="self-hosted"`, `app="karakeep"`, `rules/karakeep.yaml`; runbook in `docs/runbooks/karakeep-ai.md`) |
+| `KarakeepCrawlerOOM` | `Parse subprocess OOM killed` from Karakeep (same file and runbook) |
 | `AppPanicOrFatal` | any line with `panic` or the word `fatal` in Slektly, Afterword or Turvis in 10 minutes |
 | `AppErrorBurst` | 10 or more error-level lines (`detected_level` error, fatal or critical) from one of those three apps in 10 minutes |
 

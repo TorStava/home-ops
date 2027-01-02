@@ -15,7 +15,14 @@ groups:
           summary: Many failed sign-ins in Authentik
           description: Authentik logged 10 or more failed sign-ins in the last 10 minutes. That looks like password guessing. Read the login_failed events in Authentik (Events) or in Loki; the username in the log line is masked.
       - alert: AppLogOutOfMemory
-        expr: sum(count_over_time({namespace=~".+", app!~"loki|grafana"} |~ "(?i)out of memory|OutOfMemory|oom.?kill" [10m])) > 0
+        # Karakeep is split out: its crawler parser (node --max-old-space-size, stderr inherited) logs "Parse subprocess OOM killed"
+        # and V8's "JavaScript heap out of memory", which KarakeepCrawlerOOM covers. The second term mutes Karakeep's other OOM lines (the V8 line included) only while a parser OOM is logged within 15 minutes. A lone heap OOM in the web or workers process still alerts: s6 restarts it inside the container, so the restart count does not move. The selector also covers the karakeep-chrome and meilisearch pods (same app label).
+        expr: |-
+          (sum(count_over_time({namespace=~".+", app!~"loki|grafana|karakeep"} |~ "(?i)out of memory|OutOfMemory|oom.?kill" [10m])) > 0)
+          or
+          ((sum(count_over_time({namespace="self-hosted", app="karakeep"} |~ "(?i)out of memory|OutOfMemory|oom.?kill" !~ "Parse subprocess OOM killed" [10m])) > 0)
+          unless
+          (sum(count_over_time({namespace="self-hosted", app="karakeep"} |= "Parse subprocess OOM killed" [15m])) > 0))
         labels:
           severity: warning
           app: cluster

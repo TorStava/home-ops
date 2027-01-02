@@ -46,3 +46,12 @@ configMapGenerator:
         loki_rule: "1"
       annotations:
         k8s-sidecar-target-directory: /rules/fake
+  - name: loki-rules-karakeep
+    files:
+      - karakeep.yaml=./rules/karakeep.yaml
+    options:
+      disableNameSuffixHash: true
+      labels:
+        loki_rule: "1"
+      annotations:
+        k8s-sidecar-target-directory: /rules/fake

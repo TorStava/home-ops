@@ -48,3 +48,9 @@ Pages behind a Cloudflare challenge cannot be crawled by the in-cluster browser.
 ## Regenerating tags
 
 In the Karakeep web UI go to Admin > Background jobs and regenerate the AI tags. Run it after changing the model or the output schema.
+
+## Alerts
+
+- `KarakeepArchiveDiscarded` (warning) fires when Karakeep logs `Discarding page archive`: a page archive was larger than `CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB` and was saved without an offline copy. To keep larger pages, raise the limit, or accept the loss for that page.
+- `KarakeepArchiveDiscarded` is not active yet: it stays silent until `CRAWLER_FULL_PAGE_ARCHIVE_MAX_SIZE_MB` is set in the karakeep `env` of the HelmRelease (default 0, check off).
+- `KarakeepCrawlerOOM` (warning) fires on `Parse subprocess OOM killed`. Fix: follow the memory rule in Settings (crawl slots x `CRAWLER_PARSER_MEM_LIMIT_MB` plus the main process stay under the container limit), and raise the container limit if you raise the heap. The generic `AppLogOutOfMemory` always ignores `Parse subprocess OOM killed` and mutes Karakeep's other OOM lines (V8's `JavaScript heap out of memory` from the parser included) only while a parser OOM is logged within 15 minutes. A lone heap OOM in the web or workers process still raises `AppLogOutOfMemory`; s6 restarts it inside the container, so the restart count does not move.
