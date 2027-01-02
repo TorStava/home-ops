@@ -102,7 +102,8 @@ so no `RADARR_PATH_MAP` is set; the first run proves it (see below).
   `KubeJobFailed` (Pushover, repeats every 12 h) until the Job is gone: it is kept 1 day (`ttlSecondsAfterFinished`),
   or clear it at once with `kubectl -n downloads delete job <name>` after reading its logs.
 - A job that never runs is not alerted on: the repo has no CronJob-staleness alert. Check with
-  `kubectl -n downloads get cronjob radarr-sweep radarr-sweep-full` (LAST SCHEDULE). Follow-up, not built here.
+  `kubectl -n downloads get cronjob radarr-sweep radarr-sweep-full` (LAST SCHEDULE). Follow-up, not built
+  here: [#1903](https://github.com/TorStava/home-ops/issues/1903).
 
 ### Run now
 
