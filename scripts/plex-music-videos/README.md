@@ -18,4 +18,7 @@ come from `../plex-courses/plex_courses.py`, which the CronJob's ConfigMap mount
   A new source (Tube Archivist, step 3) is one more `Source(...)` with its own parse function.
 - `run` always writes the report and creates the override file template; only `pilot` and `apply` link;
   only `apply` prunes. It refuses to run with an unreadable or empty source, no Plex tracks, a second run at the same time, or (for `apply`) a prune of more than 25 % of a mirror. A partial outage that drops only a few videos still prunes their links; originals are never touched.
+- A link this tool made earlier (state file, `L` lines) that is missing while its source is the same file is a
+  deletion in Plex: `apply` records it in `_plex/music-videos-hidden.tsv` and never links it again (guard:
+  `--max-delete-share` / `MV_MAX_DELETE_SHARE`). See the operator guide.
 - Tests: `scripts/tests/test_plex_music_videos.py`.

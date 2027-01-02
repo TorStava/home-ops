@@ -53,12 +53,17 @@ REPORT = "_plex/music-videos-report"
 OVERRIDES = "_plex/music-videos-overrides.tsv"
 MARKER = ".plex-music-videos-mirror"
 STATE = ".plex-music-videos-state.tsv"
+HIDDEN = "_plex/music-videos-hidden.tsv"
+RUNNING = "_plex/.music-videos.running"  # present while a run changes the mirrors; left behind by a crash
 UNKNOWN_SEASON = 9999
 UNKNOWN_TITLE = "Unknown year"
 SAMPLES = 15
 LOCK = "_plex/.music-videos.lock"
 MIN_FILES_FOR_PRUNE_GUARD = 20
 MAX_PRUNE_SHARE = 0.25
+MAX_DELETE_SHARE = 0.10   # share of a mirror's links that may vanish at once and still count as "deleted in Plex"
+DELETE_HANDFUL = 5        # a normal handful of deletions is always fine
+SMALL_MIRROR = 40         # in a mirror this small, one whole artist may vanish
 
 
 # --- sources: add a new one (e.g. Tube Archivist) as another Source -------------------------------
@@ -305,6 +310,7 @@ class State:
 
     def __init__(self):
         self.eps, self.names = {}, {}
+        self.links = {}  # (kind "M"|"G", target) -> (source path, source inode): links the last full apply left in place
 
     @classmethod
     def load(cls, path):
@@ -316,18 +322,21 @@ class State:
                     st.names[f[1]] = _unesc(f[2])
                 elif f[0] == "E" and len(f) == 5:
                     st.eps[(f[1], int(f[2]), _unesc(f[3]))] = int(f[4])
+                elif f[0] == "L" and len(f) == 5 and f[1] in ("M", "G"):
+                    st.links[(f[1], _unesc(f[2]))] = (_unesc(f[3]), int(f[4]))
         except FileNotFoundError:
             pass
         return st
 
     def copy(self):
         c = State()
-        c.eps, c.names = dict(self.eps), dict(self.names)
+        c.eps, c.names, c.links = dict(self.eps), dict(self.names), dict(self.links)
         return c
 
     def save(self, path):
         lines = [f"A\t{k}\t{pc.esc(v)}\n" for k, v in sorted(self.names.items())]
         lines += [f"E\t{a}\t{s}\t{pc.esc(src)}\t{e}\n" for (a, s, src), e in sorted(self.eps.items())]
+        lines += [f"L\t{k}\t{pc.esc(t)}\t{pc.esc(src)}\t{ino}\n" for (k, t), (src, ino) in sorted(self.links.items())]
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.writelines(lines)
@@ -492,6 +501,153 @@ def pick_pilot(entries, n=5):
             chosen.append(e)
             seen.add(e["akey"])
     return chosen
+
+
+# --- deleted in Plex ----------------------------------------------------------------------------------
+
+HIDDEN_HEADER = """# Videos deleted in Plex. The music video job hides these and never links them again.
+# One video per line, fields separated by TABs:  all|global  <TAB>  <source path>  <TAB>  note
+#   all     deleted from the TV Shows view: no link in either folder
+#   global  deleted from the global folder only: no global link, the TV Shows link stays
+# Delete a line to bring the video back on the next run. The source file is never touched.
+"""
+
+
+def load_hidden(path):
+    """Returns ({source: 'all'|'global'}, problems). 'all' wins when a source is listed twice."""
+    hidden, problems = {}, []
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except FileNotFoundError:
+        return hidden, problems
+    for n, line in enumerate(lines, 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = [c.strip() for c in line.split("\t")]
+        if len(cols) < 2 or cols[0] not in ("all", "global") or not cols[1]:
+            problems.append(f"hidden file line {n} ignored: needs all|global, a TAB and the source path")
+        elif hidden.get(cols[1]) != "all":
+            hidden[cols[1]] = cols[0]
+    return hidden, problems
+
+
+def record_hidden(path, new, notes):
+    """Add `new` ({source: kind}) to the hidden file, keeping its comments and lines; a global line upgrades to all."""
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except FileNotFoundError:
+        lines = HIDDEN_HEADER.splitlines()
+    out, done = [], set()
+    for line in lines:
+        cols = [c.strip() for c in line.split("\t")]
+        if len(cols) >= 2 and cols[0] in ("all", "global") and cols[1] in new:
+            done.add(cols[1])
+            if cols[0] == "global" and new[cols[1]] == "all":
+                line = f"all\t{cols[1]}\t{notes.get(cols[1], '')}"
+        out.append(line)
+    out += [f"{new[src]}\t{src}\t{notes.get(src, '')}" for src in sorted(new) if src not in done]
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(out) + "\n")
+    os.replace(tmp, path)
+
+
+def apply_hidden(plan, hidden):
+    """Drop 'all' videos from the plan (their episode numbers stay taken in the state) and their global link for 'global'."""
+    cur = plan.setdefault("hidden", {})
+    for src, kind in hidden.items():
+        if cur.get(src) != "all":
+            cur[src] = kind
+    keep = []
+    for e in plan["entries"]:
+        kind = hidden.get(e["src"])
+        if kind == "all":
+            plan["hidden_gone"] = plan.get("hidden_gone", 0) + 1
+            continue
+        if kind == "global":
+            e["global"], e["global_reason"] = None, "hidden: deleted in Plex"
+        keep.append(e)
+    plan["entries"] = keep
+
+
+def _stat_or_none(path):
+    try:
+        return os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as err:
+        sys.exit(f"cannot read {path}: {err.strerror}; refusing to continue (nothing is changed)")
+
+
+def _mirror_usable(root):
+    """The mirror exists, carries our marker and still holds a video. Raises SystemExit on an unreadable folder."""
+    if not os.path.isfile(os.path.join(root, MARKER)):
+        return False
+
+    def fail(err):
+        raise SystemExit(f"cannot read {err.filename}: {err.strerror}; refusing to continue (nothing is changed)")
+    return any(pc.is_video(f) for _r, _d, fs in os.walk(root, onerror=fail) for f in fs)
+
+
+def find_deleted(data, state, entries, glinks, mirror, glob_, limit):
+    """Links this tool made earlier that are gone while their source is unchanged: {'hidden': {src: kind}, 'notes', 'refused': [msg]}.
+
+    A link counts only when the current plan wants the very same target for the same source, and the source is the
+    same file as when the link was made (same inode, still a regular file). A prune, an artist folder rename, a
+    changed override or name parsing moves the target, and a replaced or renamed source changes the inode or path,
+    so none of them can be mistaken for a deletion. A mirror that is missing, has no marker or holds no video is
+    skipped. Too many links gone at once is refused (see DELETE_HANDFUL, SMALL_MIRROR, `limit`).
+    """
+    info = {e["src"]: e for e in entries}
+    kinds = {"M": ("the TV Shows mirror", mirror, {e["target"]: e["src"] for e in entries}),
+             "G": ("the global folder", glob_, {t: s for t, (s, _k) in glinks.items()})}
+    gone, refused = {"M": [], "G": []}, []
+    for kind, (name, root, wanted) in kinds.items():
+        check = []
+        for (k, tgt), (src, ino) in sorted(state.links.items()):
+            if k != kind or wanted.get(tgt) != src:
+                continue
+            st = _stat_or_none(os.path.join(data, src))
+            if st and stat.S_ISREG(st.st_mode) and st.st_ino == ino:
+                check.append((tgt, src))
+        if not check or not _mirror_usable(root):
+            continue
+        miss = [src for tgt, src in check if _stat_or_none(os.path.join(root, tgt)) is None]
+        if not miss:
+            continue
+        artists = {info[s]["akey"] for s in miss}
+        whole = len(artists) == 1 and len(check) <= SMALL_MIRROR and \
+            len(miss) == sum(1 for _t, s in check if info[s]["akey"] in artists)
+        if len(miss) > max(DELETE_HANDFUL, limit * len(check)) and not whole:
+            refused.append(f"{len(miss)} of {len(check)} links in {name} are gone at once (more than {limit:.0%} and more than "
+                           f"{DELETE_HANDFUL}), e.g. " + "; ".join(sorted(miss)[:3]) + ". Nothing is recorded or changed. "
+                           "If you deleted them on purpose, run once with --max-delete-share 1 "
+                           "(task kubernetes:plex-music-videos MODE=apply DELETE_SHARE=1); otherwise check the folder and Plex.")
+            continue
+        gone[kind] = miss
+    hidden, notes = {}, {}
+    for src in gone["G"]:
+        hidden[src] = "global"
+    for src in gone["M"]:
+        hidden[src] = "all"
+    for src in hidden:
+        e = info[src]
+        notes[src] = f"{date.today().isoformat()} {e['artist']} - {e['title']}".replace("\t", " ")
+    return {"hidden": hidden, "notes": notes, "refused": refused}
+
+
+def record_links(state, data, mirror, glob_, wanted, gwanted):
+    """Remember the links that now exist and are the source's own file: the baseline for the next run's deletion check."""
+    links = {}
+    for kind, root, w in (("M", mirror, wanted), ("G", glob_, gwanted)):
+        for tgt, src in w.items():
+            t, s = os.path.join(root, tgt), os.path.join(data, src)
+            try:
+                if os.path.samefile(t, s):
+                    links[(kind, tgt)] = (src, os.stat(s).st_ino)
+            except OSError:
+                pass
+    state.links = links
 
 
 # --- Plex API ----------------------------------------------------------------------------------------
@@ -705,7 +861,7 @@ def write_report(out, plan, mode, problems, clashes, pilot=None):
         [(e["src"], e["artist"], e["title"], e["year"] or "") for e in unmatched])
     tsv("unparsed.tsv", ["source", "reason"], plan["unparsed"])
     lines = [f"Music video mirror report, {date.today().isoformat()}, mode {mode}", "",
-             f"videos found:        {len(es) + len(plan['unparsed']) + len(plan['skipped'])}",
+             f"videos found:        {len(es) + len(plan['unparsed']) + len(plan['skipped']) + plan.get('hidden_gone', 0)}",
              f"  skipped (override): {len(plan['skipped'])}",
              f"  unparsed:           {len(plan['unparsed'])}   (unparsed.tsv)",
              f"  parsed:             {len(es)}   ({sum(1 for e in es if e['origin'] == 'override')} from overrides)",
@@ -713,7 +869,14 @@ def write_report(out, plan, mode, problems, clashes, pilot=None):
              f"      no global link:         {len(nolink)}   (reasons in matched.tsv)",
              f"    no track in Plex:       {len(unmatched)}   (unmatched.tsv; still in the TV Shows mirror)",
              f"  artists (shows):    {len({e['artist_dir'] for e in es})}",
-             f"  unknown year:       {sum(1 for e in es if e['season'] == UNKNOWN_SEASON)}   (Season {UNKNOWN_SEASON})"]
+             f"  unknown year:       {sum(1 for e in es if e['season'] == UNKNOWN_SEASON)}   (Season {UNKNOWN_SEASON})",
+             f"  hidden (deleted in Plex): {len(plan.get('hidden', {}))}   (listed below; a line in {HIDDEN} brings one back)"]
+    hidden, new = plan.get("hidden", {}), plan.get("hidden_new", {})
+    if hidden:
+        lines += ["", f"Hidden videos ({len(hidden)}; the source files are untouched):"] + \
+                 [f"  {k}  {s}{'   [new]' if s in new else ''}" for s, k in sorted(hidden.items())]
+    if new and mode != "apply":
+        lines += ["", f"Deleted in Plex since the last apply ({len(new)}): only recorded by `apply`, not by {mode}."]
     if clashes:
         lines += ["", f"Two videos for one track name ({len(clashes)}); the first was linked:"] + [f"  {s} -> {t}" for s, t in clashes[:SAMPLES]]
     if problems:
@@ -726,7 +889,7 @@ def write_report(out, plan, mode, problems, clashes, pilot=None):
         lines += ["", f"{title}:"] + [f"  {r}" for r in rows]
     with open(os.path.join(out, "summary.txt"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
-    return "\n".join(lines[:15])
+    return "\n".join(lines[:16])
 
 
 # --- commands ----------------------------------------------------------------------------------------
@@ -766,6 +929,8 @@ def cmd_run(a):
     ov_path = os.path.join(data, OVERRIDES)
     if not (0 <= a.max_prune_share <= 1):
         sys.exit("--max-prune-share must be between 0 and 1")
+    if not (0 <= getattr(a, "max_delete_share", MAX_DELETE_SHARE) <= 1):
+        sys.exit("--max-delete-share must be between 0 and 1")
     os.makedirs(os.path.dirname(ov_path), exist_ok=True)
     with open(os.path.join(data, LOCK), "w") as lock:  # a manual Job is not covered by the CronJob's concurrencyPolicy
         try:
@@ -791,6 +956,22 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
         sys.exit("Plex returned no music tracks; refusing to continue (nothing is changed)")
     state = State.load(os.path.join(mirror, STATE))
     plan = build_plan(files, srcs, rules, state, tracks, plex.artists())
+    hidden, hproblems = load_hidden(os.path.join(data, HIDDEN))
+    problems += hproblems
+    apply_hidden(plan, hidden)
+    newly, running = {}, os.path.join(data, RUNNING)
+    if os.path.exists(running):
+        print("an earlier run did not finish: no deletion in Plex is recorded in this run")
+    else:
+        found = find_deleted(data, state, plan["entries"], global_links(plan["entries"])[0], mirror, glob_,
+                             getattr(a, "max_delete_share", MAX_DELETE_SHARE))
+        if found["refused"] and a.mode == "apply":
+            sys.exit("refusing: " + " ".join(found["refused"]))
+        for msg in found["refused"]:
+            print(f"warning: apply would refuse: {msg}")
+        newly = found["hidden"]
+    apply_hidden(plan, newly)
+    plan["hidden_new"] = newly
     es = plan["entries"]
     pilot = pick_pilot(es) if a.mode == "pilot" else None
     linked = es if pilot is None else pilot
@@ -822,6 +1003,10 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
                               prune_mirror(mirror, set(wanted) | set(texts) | {MARKER, STATE}, dry=True, videos_only=True), a.max_prune_share)
         if os.path.exists(os.path.join(glob_, MARKER)):
             check_prune_share("the global folder", glob_, prune(glob_, set(gwanted) | {MARKER}, dry=True, videos_only=True), a.max_prune_share)
+    if a.mode in ("apply", "pilot"):
+        open(running, "w").close()  # a crash leaves it: the next run records no deletion
+    if a.mode == "apply" and newly:
+        record_hidden(os.path.join(data, HIDDEN), newly, found["notes"])
     made, kept, _ = link_all(mirror, wanted, data)
     nfo = write_texts(mirror, texts)
     plan["state"].save(os.path.join(mirror, STATE))  # every planned number, so a pilot keeps the preview's numbers
@@ -830,6 +1015,11 @@ def run_locked(a, data, mirror, glob_, report, ov_path):
     if a.mode == "apply":
         pruned = prune_mirror(mirror, set(wanted) | set(texts) | {MARKER, STATE})
         gpruned = prune(glob_, set(gwanted) | {MARKER})
+        record_links(plan["state"], data, mirror, glob_, wanted, gwanted)
+        plan["state"].save(os.path.join(mirror, STATE))
+    if a.mode in ("apply", "pilot"):
+        os.unlink(running)
+    print(f"hidden (deleted in Plex): {len(plan['hidden'])} videos, {len(newly) if a.mode == 'apply' else 0} new in this run")
     print(f"mirror: {len(linked)} videos, links created {made}, unchanged {kept}, nfo written {nfo}, pruned {pruned}")
     print(f"global: {len(gwanted)} links, created {gmade}, unchanged {gkept}, pruned {gpruned}")
     changed = {glinks[t][1] for t in gnew if glinks[t][1]}  # artists that got a new video link
@@ -899,6 +1089,8 @@ def main():
     r.add_argument("--mode", choices=["dry-run", "pilot", "apply"], default="dry-run")
     r.add_argument("--max-prune-share", type=float, default=float(os.environ.get("MV_MAX_PRUNE_SHARE") or MAX_PRUNE_SHARE),
                    help="apply refuses to prune more than this share of a mirror's files (default 0.25, or $MV_MAX_PRUNE_SHARE)")
+    r.add_argument("--max-delete-share", type=float, default=float(os.environ.get("MV_MAX_DELETE_SHARE") or MAX_DELETE_SHARE),
+                   help="apply refuses to record deletions when more than this share of a mirror's links (and more than 5) vanished at once (default 0.10, or $MV_MAX_DELETE_SHARE)")
     r.add_argument("--source", action="append", help="source folder under --data (default: the two collections)")
     po = sp.add_parser("posters")
     po.add_argument("--data", required=True)

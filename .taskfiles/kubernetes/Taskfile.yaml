@@ -73,11 +73,11 @@ tasks:
       - which kubectl xargs
 
   plex-music-videos:
-    desc: Run the music video mirror now, wait, print its log [MODE=dry-run|pilot|apply, default dry-run; PRUNE_SHARE=0..1 lifts the apply prune guard once]
+    desc: Run the music video mirror now, wait, print its log [MODE=dry-run|pilot|apply, default dry-run; PRUNE_SHARE=0..1 lifts the apply prune guard once; DELETE_SHARE=0..1 lifts the deleted-in-Plex guard once]
     cmds:
       - |
         kubectl --namespace downloads create job {{.JOB}} --from=cronjob/plex-music-videos --dry-run=client --output=json \
-          | jq --arg m {{.MODE}} --arg p '{{.PRUNE_SHARE}}' '.spec.template.spec.containers[0].env = ((.spec.template.spec.containers[0].env // []) | map(select(.name != "MV_MODE" and .name != "MV_MAX_PRUNE_SHARE")) + [{name: "MV_MODE", value: $m}] + (if $p == "" then [] else [{name: "MV_MAX_PRUNE_SHARE", value: $p}] end))' \
+          | jq --arg m {{.MODE}} --arg p '{{.PRUNE_SHARE}}' --arg d '{{.DELETE_SHARE}}' '.spec.template.spec.containers[0].env = ((.spec.template.spec.containers[0].env // []) | map(select(.name != "MV_MODE" and .name != "MV_MAX_PRUNE_SHARE" and .name != "MV_MAX_DELETE_SHARE")) + [{name: "MV_MODE", value: $m}] + (if $p == "" then [] else [{name: "MV_MAX_PRUNE_SHARE", value: $p}] end) + (if $d == "" then [] else [{name: "MV_MAX_DELETE_SHARE", value: $d}] end))' \
           | kubectl --namespace downloads create -f -
       - |
         rc=0
@@ -87,6 +87,7 @@ tasks:
     vars:
       MODE: '{{.MODE | default "dry-run"}}'
       PRUNE_SHARE: '{{.PRUNE_SHARE | default ""}}'
+      DELETE_SHARE: '{{.DELETE_SHARE | default ""}}'
       JOB:
         sh: echo plex-music-videos-manual-$(date +%s)
     preconditions:
@@ -94,4 +95,6 @@ tasks:
         msg: MODE must be dry-run, pilot or apply
       - sh: 'case "{{.PRUNE_SHARE}}" in "" | 0 | 1 | 0.[0-9]* | 1.0) true ;; *) false ;; esac'
         msg: PRUNE_SHARE must be a number from 0 to 1
+      - sh: 'case "{{.DELETE_SHARE}}" in "" | 0 | 1 | 0.[0-9]* | 1.0) true ;; *) false ;; esac'
+        msg: DELETE_SHARE must be a number from 0 to 1
       - which kubectl jq
