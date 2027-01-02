@@ -13,16 +13,20 @@ command -v jq >/dev/null 2>&1 || { echo "FAIL whisparr-setup: jq missing (the te
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
+# Every argv word of curl or jq holding a test secret is recorded in $LEAK (outside $FIX, which setup wipes).
+LEAK=$tmp/argv-leak
+export LEAK
 # Stub: fixture file $FIX/<METHOD>_<path with / and ? as _>; code file with the same name + .code (default 200).
 cat >"$tmp/bin/curl" <<'STUB'
 #!/bin/sh
+for w in "$@"; do case $w in *wkey* | *pkey* | *skey* | *qpass*) printf 'curl: %s\n' "$w" >>"$LEAK" ;; esac; done
 method=GET
 data=
 url=
 while [ $# -gt 0 ]; do
   case $1 in
     -X) method=$2; shift ;;
-    -d) echo 'secret in argv' >>"$FIX/argv-leak"; data=$2; shift ;;
+    -d) echo 'curl: request body in -d' >>"$LEAK"; data=$2; shift ;;
     --data-binary) data=$(cat "${2#@}"); shift ;;
     -K) cfg=$(cat); case $cfg in url*) url=${cfg#*\"}; url=${url%\"*} ;; esac ;;
     -m | -H | -w) shift ;;
@@ -40,6 +44,14 @@ if [ -f "$FIX/$key" ]; then cat "$FIX/$key"; else echo '[]'; fi
 printf '\n%s\n' "$(cat "$FIX/$key.code" 2>/dev/null || echo 200)"
 STUB
 chmod +x "$tmp/bin/curl"
+# jq wrapper: records secret argv words, then runs the real jq.
+real_jq=$(command -v jq)
+cat >"$tmp/bin/jq" <<STUB
+#!/bin/sh
+for w in "\$@"; do case \$w in *wkey* | *pkey* | *skey* | *qpass*) printf 'jq: %s\\n' "\$w" >>"\$LEAK" ;; esac; done
+exec "$real_jq" "\$@"
+STUB
+chmod +x "$tmp/bin/jq"
 cat >"$tmp/bin/sleep" <<'STUB'
 #!/bin/sh
 exit 0
@@ -132,6 +144,6 @@ check "empty key: exit 1" 1 "$?"
 PATH="$tmp/bin:$PATH" WHISPARR_API_KEY=w PROWLARR_API_KEY=p SABNZBD_API_KEY=s QBITTORRENT_USERNAME='' QBITTORRENT_PASSWORD='' sh "$script" >"$tmp/out" 2>&1
 check "empty qbit login: exit 1" 1 "$?"
 
-check "no request body in curl argv" 0 "$(cat "$FIX/argv-leak" 2>/dev/null | wc -l | tr -d ' ')"
+check "no secret or request body in curl or jq argv" "" "$(cat "$LEAK" 2>/dev/null)"
 
 exit $fail
