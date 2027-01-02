@@ -51,6 +51,9 @@ spec:
               # apply: approved preview and first manual apply on 2027-01-01. Switch back to dry-run for reports only.
               # `task kubernetes:plex-music-videos MODE=pilot|dry-run|apply` overrides it for one run.
               MV_MODE: apply
+              # Tube Archivist API (in-cluster; its ALLOWED_HOSTS covers this name). The token is TA_TOKEN from the secret.
+              # Remove this line to run without Tube Archivist videos.
+              TA_URL: http://tubearchivist-web.downloads.svc.cluster.local:8000
               # static ffmpeg + DejaVu fonts come from the image volume below
               PATH: /opt/ffmpeg:/usr/local/bin:/usr/bin:/bin
               PLEX_COURSES_FONT: /opt/ffmpeg/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf
